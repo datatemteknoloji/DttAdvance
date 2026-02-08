@@ -1,0 +1,551 @@
+#!/bin/bash
+#
+# DataCop Enterprise Platform - Installation Script
+# TR/EN language support
+#
+# Usage:
+#   cd /datacop
+#   chmod +x scripts/install.sh
+#   ./scripts/install.sh
+#
+# This script will:
+#   1. Ask for language selection (TR/EN)
+#   2. Collect user input (APP_BASE_DIR, APP_NAME, APP_DOMAIN)
+#   3. Generate secure passwords and keys automatically
+#   4. Create .env file with all values
+#   5. Create directory structure
+#   6. Setup syslog/rsyslog configuration
+#   7. Set proper file permissions
+#
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# Language (default: EN)
+LANG="en"
+
+# Colors for output (if terminal supports it)
+if [ -t 1 ]; then
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    YELLOW='\033[1;33m'
+    BLUE='\033[0;34m'
+    NC='\033[0m' # No Color
+else
+    RED=""
+    GREEN=""
+    YELLOW=""
+    BLUE=""
+    NC=""
+fi
+
+# ============================================================================
+# Translation Function
+# ============================================================================
+
+t() {
+    local key=$1
+    if [ "$LANG" = "tr" ]; then
+        case $key in
+            "title") echo "=== DataCop Enterprise Platform - Kurulum ===" ;;
+            "select_language") echo "Lütfen dil seçin:" ;;
+            "language_en") echo "1) English (EN)" ;;
+            "language_tr") echo "2) Türkçe (TR)" ;;
+            "language_prompt") echo "Seçim [1/2]: " ;;
+            "app_base_dir") echo "Uygulama ana dizini" ;;
+            "app_name") echo "Uygulama adı" ;;
+            "app_domain") echo "Domain (FQDN)" ;;
+            "root_password") echo "Root kullanıcı şifresi" ;;
+            "auto_detect") echo "Otomatik algılama" ;;
+            "generating") echo "Şifreler ve anahtarlar oluşturuluyor..." ;;
+            "creating_env") echo ".env dosyası oluşturuluyor..." ;;
+            "creating_dirs") echo "Dizin yapısı oluşturuluyor..." ;;
+            "setting_permissions") echo "Dosya izinleri ayarlanıyor..." ;;
+            "setup_syslog") echo "Syslog/rsyslog yapılandırması oluşturuluyor..." ;;
+            "syslog_dir_created") echo "Syslog dizini oluşturuldu" ;;
+            "syslog_file_created") echo "Syslog dosyası oluşturuldu" ;;
+            "rsyslog_config_created") echo "rsyslog konfigürasyonu oluşturuldu" ;;
+            "rsyslog_config_exists") echo "rsyslog konfigürasyonu zaten mevcut" ;;
+            "rsyslog_reloaded") echo "rsyslog servisi yeniden yüklendi" ;;
+            "completed") echo "Kurulum tamamlandı!" ;;
+            "env_file_location") echo ".env dosyası oluşturuldu:" ;;
+            "next_steps") echo "Sonraki adımlar:" ;;
+            "next_step_compose") echo "1. docker compose up -d --build --scale nginx=0" ;;
+            "next_step_http_access") echo "2. HTTP üzerinden erişim: http://IP:3000 (frontend) veya http://IP:8000 (backend API)" ;;
+            "next_step_certificates") echo "3. AD ve Nginx sertifikalarını oluşturun (UI'dan)" ;;
+            "next_step_nginx") echo "4. Nginx'i başlatın: docker compose up -d nginx" ;;
+            "next_step_https_access") echo "5. HTTPS üzerinden erişim: https://IP veya https://domain" ;;
+            "error_required") echo "Hata: Gerekli alan" ;;
+            "error_invalid") echo "Hata: Geçersiz değer" ;;
+            "cleaning_environment") echo "Mevcut ortam temizleniyor..." ;;
+        esac
+    else
+        case $key in
+            "title") echo "=== DataCop Enterprise Platform - Installation ===" ;;
+            "select_language") echo "Please select language:" ;;
+            "language_en") echo "1) English (EN)" ;;
+            "language_tr") echo "2) Türkçe (TR)" ;;
+            "language_prompt") echo "Choice [1/2]: " ;;
+            "app_base_dir") echo "Application base directory" ;;
+            "app_name") echo "Application name" ;;
+            "app_domain") echo "Domain (FQDN)" ;;
+            "root_password") echo "Root user password" ;;
+            "auto_detect") echo "Auto-detect" ;;
+            "generating") echo "Generating passwords and keys..." ;;
+            "creating_env") echo "Creating .env file..." ;;
+            "creating_dirs") echo "Creating directory structure..." ;;
+            "setting_permissions") echo "Setting file permissions..." ;;
+            "setup_syslog") echo "Setting up syslog/rsyslog configuration..." ;;
+            "syslog_dir_created") echo "Syslog directory created" ;;
+            "syslog_file_created") echo "Syslog file created" ;;
+            "rsyslog_config_created") echo "rsyslog configuration created" ;;
+            "rsyslog_config_exists") echo "rsyslog configuration already exists" ;;
+            "rsyslog_reloaded") echo "rsyslog service reloaded" ;;
+            "completed") echo "Installation completed!" ;;
+            "env_file_location") echo ".env file created at:" ;;
+            "next_steps") echo "Next steps:" ;;
+            "next_step_compose") echo "1. docker compose up -d --build --scale nginx=0" ;;
+            "next_step_http_access") echo "2. Access via HTTP: http://IP:3000 (frontend) or http://IP:8000 (backend API)" ;;
+            "next_step_certificates") echo "3. Create AD and Nginx certificates (via UI)" ;;
+            "next_step_nginx") echo "4. Start Nginx: docker compose up -d nginx" ;;
+            "next_step_https_access") echo "5. Access via HTTPS: https://IP or https://domain" ;;
+            "error_required") echo "Error: Required field" ;;
+            "error_invalid") echo "Error: Invalid value" ;;
+            "cleaning_environment") echo "Cleaning existing environment..." ;;
+        esac
+    fi
+}
+
+# ============================================================================
+# Language Selection
+# ============================================================================
+
+select_language() {
+    echo ""
+    echo "$(t title)"
+    echo ""
+    echo "$(t select_language)"
+    echo "$(t language_en)"
+    echo "$(t language_tr)"
+    read -p "$(t language_prompt)" lang_choice
+    
+    case $lang_choice in
+        1) LANG="en" ;;
+        2) LANG="tr" ;;
+        *) LANG="en" ;;  # Default: EN
+    esac
+    
+    echo ""
+}
+
+# ============================================================================
+# APP_NAME Normalization
+# ============================================================================
+
+normalize_app_name() {
+    local name="$1"
+    # Convert to lowercase
+    name=$(echo "$name" | tr '[:upper:]' '[:lower:]')
+    # Replace special chars with hyphens
+    name=$(echo "$name" | sed 's/[^a-z0-9]/-/g')
+    # Replace multiple hyphens with single
+    name=$(echo "$name" | sed 's/-\+/-/g')
+    # Remove leading/trailing hyphens
+    name=$(echo "$name" | sed 's/^-\|-$//g')
+    # Fallback
+    echo "${name:-datacop}"
+}
+
+# ============================================================================
+# Cleanup Existing Environment
+# ============================================================================
+
+cleanup_existing_environment() {
+    echo ""
+    echo "${BLUE}$(t cleaning_environment)${NC}"
+    
+    # Check if docker-compose.yml exists
+    if [ ! -f "${PROJECT_ROOT}/docker-compose.yml" ]; then
+        echo "  → docker-compose.yml not found, skipping cleanup"
+        return 0
+    fi
+    
+    # Check if Docker Compose is available
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "  → Docker not found, skipping cleanup"
+        return 0
+    fi
+    
+    # Determine project name from directory or use default
+    local project_name
+    project_name=$(basename "${PROJECT_ROOT}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g')
+    
+    cd "${PROJECT_ROOT}"
+    
+    # Check if containers exist (running or stopped)
+    local containers_exist
+    containers_exist=$(docker compose -p "${project_name}" ps -a -q 2>/dev/null | wc -l || echo "0")
+    
+    # Check if volumes exist (by checking docker compose config output)
+    local volumes_exist
+    volumes_exist=$(docker compose -p "${project_name}" config --volumes 2>/dev/null | while read vol; do
+        docker volume ls -q --filter "name=${project_name}_${vol}" 2>/dev/null | wc -l
+    done | awk '{sum+=$1} END {print sum+0}' || echo "0")
+    
+    if [ "$containers_exist" -gt 0 ] || [ "$volumes_exist" -gt 0 ]; then
+        echo "  → Stopping existing containers and removing volumes..."
+        docker compose -p "${project_name}" down -v 2>/dev/null || true
+        # Wait a bit for cleanup to complete
+        sleep 2
+        echo "${GREEN}✓${NC} Environment cleaned up"
+    else
+        echo "  → No existing containers or volumes found"
+    fi
+}
+
+# ============================================================================
+# User Input Collection
+# ============================================================================
+
+collect_user_input() {
+    echo ""
+    read -p "$(t app_base_dir) [${PROJECT_ROOT}]: " APP_BASE_DIR
+    APP_BASE_DIR=${APP_BASE_DIR:-${PROJECT_ROOT}}
+    
+    # Validate APP_BASE_DIR
+    if [ -z "$APP_BASE_DIR" ]; then
+        echo "${RED}$(t error_required): APP_BASE_DIR${NC}" >&2
+        exit 1
+    fi
+    
+    read -p "$(t app_name) [DataCop Enterprise Platform]: " APP_NAME
+    APP_NAME=${APP_NAME:-DataCop Enterprise Platform}
+    
+    # Validate APP_NAME
+    if [ -z "$APP_NAME" ]; then
+        echo "${RED}$(t error_required): APP_NAME${NC}" >&2
+        exit 1
+    fi
+    
+    read -p "$(t app_domain) [$(t auto_detect)]: " APP_DOMAIN
+    # Auto-detect if empty
+    if [ -z "$APP_DOMAIN" ]; then
+        APP_DOMAIN=$(hostname -f 2>/dev/null || echo "")
+    fi
+    
+    read -p "$(t root_password) [root123]: " ROOT_PASSWORD
+    ROOT_PASSWORD=${ROOT_PASSWORD:-root123}
+    
+    # Validate ROOT_PASSWORD
+    if [ -z "$ROOT_PASSWORD" ]; then
+        echo "${RED}$(t error_required): ROOT_PASSWORD${NC}" >&2
+        exit 1
+    fi
+}
+
+# ============================================================================
+# Generate Passwords and Keys
+# ============================================================================
+
+generate_secrets() {
+    echo ""
+    echo "${BLUE}$(t generating)${NC}"
+    
+    # Database passwords (base64, 32 bytes = 256 bits)
+    POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')
+    GRAFANA_DB_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')
+    GRAFANA_VMWARE_DB_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')
+    
+    # Security keys (hex, 32 bytes = 256 bits)
+    SECRET_KEY=$(openssl rand -hex 32 | tr -d '\n')
+    INTERNAL_API_TOKEN=$(openssl rand -hex 32 | tr -d '\n')
+    MASTER_ENCRYPTION_KEY=$(openssl rand -hex 32 | tr -d '\n')
+    
+    # Encryption Key (Fernet key, base64url encoded 32 bytes)
+    ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" 2>/dev/null || echo "")
+    if [ -z "$ENCRYPTION_KEY" ]; then
+        echo "${YELLOW}Warning: Python cryptography not available, generating ENCRYPTION_KEY with openssl${NC}" >&2
+        ENCRYPTION_KEY=$(openssl rand -base64 32 | tr -d '\n')
+    fi
+    
+    # Grafana admin password (base64, 16 bytes = 128 bits)
+    GRAFANA_ADMIN_PASSWORD=$(openssl rand -base64 16 | tr -d '\n')
+    
+    # Optional: Redis password
+    REDIS_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')
+    
+    # Optional: OWASP ZAP API key
+    OWASP_ZAP_API_KEY=$(openssl rand -hex 32 | tr -d '\n')
+}
+
+# ============================================================================
+# Create .env File
+# ============================================================================
+
+create_env_file() {
+    local env_file="${PROJECT_ROOT}/.env"
+    
+    echo ""
+    echo "${BLUE}$(t creating_env)${NC}"
+    
+    cat > "$env_file" << EOF
+# ============================================================================
+# DataCop Enterprise Platform - Environment Variables
+# Generated automatically by installation script (scripts/install.sh)
+# Date: $(date '+%Y-%m-%d %H:%M:%S')
+# ============================================================================
+
+# ========== APPLICATION CONFIG ==========
+APP_BASE_DIR=${APP_BASE_DIR}
+APP_NAME=${APP_NAME}
+REACT_APP_APP_NAME=${APP_NAME}
+APP_DOMAIN=${APP_DOMAIN}
+APP_HOSTNAME=
+APP_IP=
+
+# ========== ROOT USER PASSWORD ==========
+ROOT_PASSWORD=${ROOT_PASSWORD}
+
+# ========== DATABASE PASSWORDS ==========
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+POSTGRES_DB=datacop_db
+POSTGRES_HOST=postgres-auth-db
+POSTGRES_PORT=5432
+
+GRAFANA_DB_USER=grafana
+GRAFANA_DB_PASSWORD=${GRAFANA_DB_PASSWORD}
+GRAFANA_DB_NAME=grafana_db
+GRAFANA_DB_HOST=postgres-grafana-db
+GRAFANA_DB_PORT=5432
+
+GRAFANA_VMWARE_DB_USER=grafana_vmware
+GRAFANA_VMWARE_DB_PASSWORD=${GRAFANA_VMWARE_DB_PASSWORD}
+GRAFANA_VMWARE_DB_NAME=grafana_vmware_db
+GRAFANA_VMWARE_DB_HOST=postgres-grafana-vmware-db
+GRAFANA_VMWARE_DB_PORT=5432
+
+# ========== SECURITY KEYS ==========
+SECRET_KEY=${SECRET_KEY}
+ENCRYPTION_KEY=${ENCRYPTION_KEY}
+INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN}
+MASTER_ENCRYPTION_KEY=${MASTER_ENCRYPTION_KEY}
+MASTER_KEY_FILE=/etc/datacop/master.key
+
+# ========== GRAFANA ADMIN ==========
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+
+# ========== REDIS ==========
+REDIS_PASSWORD=${REDIS_PASSWORD}
+REDIS_HOST=redis
+REDIS_PORT=6379
+REDIS_DB=0
+
+# ========== NETWORK PORTS ==========
+BACKEND_PORT=8000
+FRONTEND_PORT=3000
+GRAFANA_PORT=3001
+NGINX_HTTP_PORT=80
+NGINX_HTTPS_PORT=443
+POSTGRES_AUTH_PORT=5432
+POSTGRES_GRAFANA_PORT=5433
+POSTGRES_GRAFANA_VMWARE_PORT=5434
+
+# ========== ANSIBLE WORKER ==========
+FASTAPI_BACKEND_CONTAINER=fastapi-backend
+
+# ========== OWASP ZAP ==========
+OWASP_ZAP_API_KEY=${OWASP_ZAP_API_KEY}
+OWASP_ZAP_PORT=8090
+EOF
+
+    echo "${GREEN}✓${NC} $(t env_file_location) ${env_file}"
+}
+
+# ============================================================================
+# Create Directory Structure
+# ============================================================================
+
+create_directories() {
+    echo ""
+    echo "${BLUE}$(t creating_dirs)${NC}"
+    
+    # Create directories in APP_BASE_DIR
+    mkdir -p "${APP_BASE_DIR}/backend/certs"
+    mkdir -p "${APP_BASE_DIR}/docker/nginx/ssl"
+    mkdir -p "${APP_BASE_DIR}/keytabs"
+    mkdir -p "${APP_BASE_DIR}/backup"
+    
+    # Create directories in project root
+    mkdir -p "${PROJECT_ROOT}/docker/prometheus/sd"
+    mkdir -p "${PROJECT_ROOT}/backend/certs"
+    
+    # Clean up any existing certificate/CSR/backup files from old installations
+    # This ensures a clean installation without old certificate data
+    echo "  → Cleaning up old certificate files..."
+    
+    # Remove CSR files (not certificates) - user will create new CSR via UI
+    find "${APP_BASE_DIR}/docker/nginx/ssl" -name "*.csr" -type f -delete 2>/dev/null || true
+    find "${PROJECT_ROOT}/docker/nginx/ssl" -name "*.csr" -type f -delete 2>/dev/null || true
+    
+    # Remove backup certificate files (from previous installations)
+    find "${APP_BASE_DIR}/backend/certs" -name "*.backup*" -type f -delete 2>/dev/null || true
+    find "${PROJECT_ROOT}/backend/certs" -name "*.backup*" -type f -delete 2>/dev/null || true
+    find "${APP_BASE_DIR}/docker/nginx/ssl" -name "*.backup*" -type f -delete 2>/dev/null || true
+    find "${PROJECT_ROOT}/docker/nginx/ssl" -name "*.backup*" -type f -delete 2>/dev/null || true
+    
+    # Remove any existing certificate files (user will create new ones via UI)
+    # Only remove if they exist to ensure clean installation
+    [ -f "${APP_BASE_DIR}/docker/nginx/ssl/cert.pem" ] && rm -f "${APP_BASE_DIR}/docker/nginx/ssl/cert.pem" && echo "    → Removed old Nginx certificate"
+    [ -f "${APP_BASE_DIR}/docker/nginx/ssl/key.pem" ] && rm -f "${APP_BASE_DIR}/docker/nginx/ssl/key.pem" && echo "    → Removed old Nginx private key"
+    [ -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" ] && rm -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" && echo "    → Removed old AD certificate"
+    [ -f "${PROJECT_ROOT}/backend/certs/ad-ca.pem" ] && rm -f "${PROJECT_ROOT}/backend/certs/ad-ca.pem" || true
+    
+    echo "${GREEN}✓${NC} Directory structure created and cleaned"
+}
+
+# ============================================================================
+# Setup Syslog/rsyslog
+# ============================================================================
+
+setup_syslog() {
+    local app_name_normalized=$(normalize_app_name "$APP_NAME")
+    local log_dir="/var/log/$app_name_normalized"
+    
+    echo ""
+    echo "${BLUE}$(t setup_syslog)${NC}"
+    
+    # Check if sudo is available
+    if ! command -v sudo >/dev/null 2>&1; then
+        echo "${YELLOW}Warning: sudo not available, skipping syslog setup${NC}" >&2
+        return 0
+    fi
+    
+    # Create log directory (sudo required)
+    if ! [ -d "$log_dir" ]; then
+        sudo mkdir -p "$log_dir"
+        echo "${GREEN}✓${NC} $(t syslog_dir_created): $log_dir"
+    fi
+    
+    # Create audit.log file (sudo required)
+    if ! [ -f "$log_dir/audit.log" ]; then
+        sudo touch "$log_dir/audit.log"
+        echo "${GREEN}✓${NC} $(t syslog_file_created): $log_dir/audit.log"
+    fi
+    
+    # Set permissions (sudo required)
+    # Try syslog:syslog first, fallback to root:root
+    if id "syslog" &>/dev/null; then
+        sudo chown syslog:syslog "$log_dir/audit.log" 2>/dev/null || sudo chown root:root "$log_dir/audit.log"
+    else
+        sudo chown root:root "$log_dir/audit.log"
+    fi
+    sudo chmod 640 "$log_dir/audit.log"
+    
+    # Setup rsyslog configuration
+    setup_rsyslog_config "$app_name_normalized" "$log_dir"
+}
+
+# ============================================================================
+# Setup rsyslog Configuration
+# ============================================================================
+
+setup_rsyslog_config() {
+    local app_name="$1"
+    local log_dir="$2"
+    local rsyslog_config="/etc/rsyslog.d/50-datacop.conf"
+    
+    # Check if rsyslog config already exists
+    if [ -f "$rsyslog_config" ]; then
+        echo "${YELLOW}⚠${NC} $(t rsyslog_config_exists): $rsyslog_config"
+        return 0
+    fi
+    
+    # Create rsyslog config (sudo required)
+    sudo tee "$rsyslog_config" > /dev/null <<EOF
+# DataCop Enterprise Platform - Audit Log Configuration
+# Generated automatically by installation script (scripts/install.sh)
+# Date: $(date '+%Y-%m-%d %H:%M:%S')
+# Log file: $log_dir/audit.log
+# Program name: $app_name (normalized from APP_NAME)
+
+# Template (legacy format)
+\$template DatacopAuditLog,"$log_dir/audit.log"
+
+# Audit log'ları yakala ve dosyaya yaz
+if \$programname == "$app_name" then \$DatacopAuditLog
+& stop
+EOF
+
+    echo "${GREEN}✓${NC} $(t rsyslog_config_created): $rsyslog_config"
+    
+    # Reload rsyslog service if it's active
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet rsyslog 2>/dev/null; then
+        sudo systemctl reload rsyslog
+        echo "${GREEN}✓${NC} $(t rsyslog_reloaded)"
+    elif command -v service >/dev/null 2>&1 && service rsyslog status >/dev/null 2>&1; then
+        sudo service rsyslog reload
+        echo "${GREEN}✓${NC} $(t rsyslog_reloaded)"
+    fi
+}
+
+# ============================================================================
+# Set Permissions
+# ============================================================================
+
+set_permissions() {
+    echo ""
+    echo "${BLUE}$(t setting_permissions)${NC}"
+    
+    local env_file="${PROJECT_ROOT}/.env"
+    
+    # Set .env file permissions (600 = rw-------)
+    chmod 600 "$env_file"
+    
+    echo "${GREEN}✓${NC} File permissions set"
+}
+
+# ============================================================================
+# Print Summary
+# ============================================================================
+
+print_summary() {
+    echo ""
+    echo "${GREEN}$(t completed)${NC}"
+    echo ""
+    echo "$(t env_file_location) ${PROJECT_ROOT}/.env"
+    echo ""
+    echo "$(t next_steps):"
+    echo "  $(t next_step_compose)"
+    echo "  $(t next_step_http_access)"
+    echo "  $(t next_step_certificates)"
+    echo "  $(t next_step_nginx)"
+    echo "  $(t next_step_https_access)"
+    echo ""
+    echo "${YELLOW}NOTE:${NC} Nginx will not start automatically during initial installation."
+    echo "      Access the application via HTTP (port 3000 or 8000) to configure certificates."
+    echo ""
+}
+
+# ============================================================================
+# Main Execution
+# ============================================================================
+
+main() {
+    select_language
+    cleanup_existing_environment
+    collect_user_input
+    generate_secrets
+    create_env_file
+    create_directories
+    setup_syslog
+    set_permissions
+    print_summary
+}
+
+# Run main function
+main "$@"
+

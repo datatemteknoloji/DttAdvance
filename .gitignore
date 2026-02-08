@@ -103,3 +103,6 @@ dummy
 celerybeat-schedule
 celerybeat.pid
 
+# Git backup
+.git.backup/
+

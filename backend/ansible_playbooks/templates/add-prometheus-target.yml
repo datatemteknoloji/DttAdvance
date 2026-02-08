@@ -1,0 +1,77 @@
+---
+# This file contains tasks to add a VM to Prometheus targets
+# It is designed to be included in other playbooks using include_tasks
+- name: Determine target IP address
+  set_fact:
+    target_ip: "{{ ansible_default_ipv4.address | default(ansible_host, true) | default(inventory_hostname, true) }}"
+    target_hostname: "{{ ansible_hostname | default(inventory_hostname, true) }}"
+
+- name: Debug - Display VM information
+  debug:
+    msg: |
+      VM Bilgileri:
+      - IP Adresi: {{ target_ip }}
+      - Hostname: {{ target_hostname }}
+      - ansible_host: {{ ansible_host }}
+      - ansible_hostname: {{ ansible_hostname }}
+      - ansible_default_ipv4.address: {{ ansible_default_ipv4.address | default('N/A') }}
+      - inventory_hostname: {{ inventory_hostname }}
+
+- name: Validate IP address
+  fail:
+    msg: "IP adresi belirlenemedi. Lütfen sunucunun IP adresini kontrol edin. target_ip='{{ target_ip | default('tanımsız') }}', ansible_host='{{ ansible_host | default('tanımsız') }}', ansible_default_ipv4.address='{{ ansible_default_ipv4.address | default('tanımsız') }}'"
+  when: target_ip is not defined or target_ip == "" or target_ip | length == 0
+
+- name: Add this VM to Prometheus targets via DataCop API
+  uri:
+    url: "http://fastapi-backend:8000/api/v1/grafana/add-prometheus-target-internal"
+    method: POST
+    headers:
+      Content-Type: "application/json"
+      X-Internal-Token: "{{ lookup('env', 'INTERNAL_API_TOKEN') | default('', true) }}"
+    body_format: json
+    body:
+      ip_address: "{{ target_ip }}"
+      hostname: "{{ target_hostname }}"
+      vm_name: "{{ target_hostname }}"
+    status_code: [200, 201]
+    timeout: 10
+  register: prometheus_add_target
+  delegate_to: localhost
+  ignore_errors: yes
+
+- name: Display API response
+  debug:
+    msg: "Prometheus target ekleme sonucu: {{ prometheus_add_target.json | default('Yanıt alınamadı') }}"
+  when: prometheus_add_target is defined
+
+- name: Reload Prometheus configuration via backend API
+  uri:
+    url: "http://fastapi-backend:8000/api/v1/grafana/reload-prometheus-internal"
+    method: POST
+    headers:
+      Content-Type: "application/json"
+      X-Internal-Token: "{{ lookup('env', 'INTERNAL_API_TOKEN') | default('', true) }}"
+    body_format: json
+    body: {}
+    status_code: [200, 201, 204]
+    timeout: 10
+  register: prometheus_reload
+  delegate_to: localhost
+  run_once: true
+  ignore_errors: yes
+
+- name: Display final result
+  debug:
+    msg: |
+      ============================================
+      Prometheus Target Ekleme Sonucu
+      ============================================
+      IP Adresi: {{ target_ip }}
+      Hostname: {{ target_hostname }}
+      Target: {{ target_ip }}:9100
+      Durum: {{ 'BAŞARILI' if (prometheus_add_target.status is defined and prometheus_add_target.status in [200, 201]) else 'BAŞARISIZ' }}
+      Prometheus Reload: {{ 'BAŞARILI' if (prometheus_reload.status is defined and prometheus_reload.status in [200, 204]) else 'BAŞARISIZ' }}
+      ============================================
+  when: prometheus_add_target is defined
+

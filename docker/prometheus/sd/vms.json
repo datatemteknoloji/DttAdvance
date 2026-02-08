@@ -1,0 +1,120 @@
+[
+  {
+    "targets": [
+      "192.168.1.202:9100"
+    ],
+    "labels": {
+      "instance": "minio2:9100",
+      "hostname": "minio2",
+      "vm_id": "543",
+      "vm_name": "minio2",
+      "ip_address": "192.168.1.202",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.67:9100"
+    ],
+    "labels": {
+      "instance": "enesapp:9100",
+      "hostname": "enesapp",
+      "vm_id": "549",
+      "vm_name": "enesapp",
+      "ip_address": "192.168.1.67",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.62:9100"
+    ],
+    "labels": {
+      "instance": "enesapp-clone:9100",
+      "hostname": "enesapp-clone",
+      "vm_id": "520",
+      "vm_name": "enesapp-clone",
+      "ip_address": "192.168.1.62",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.201:9100"
+    ],
+    "labels": {
+      "instance": "minio1:9100",
+      "hostname": "minio1",
+      "vm_id": "611",
+      "vm_name": "minio1",
+      "ip_address": "192.168.1.201",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.46:9100"
+    ],
+    "labels": {
+      "instance": "ahmet-test2:9100",
+      "hostname": "ahmet-test2",
+      "vm_id": "633",
+      "vm_name": "ahmet-test2",
+      "ip_address": "192.168.1.46",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.45:9100"
+    ],
+    "labels": {
+      "instance": "rhel94-awx-test:9100",
+      "hostname": "rhel94-awx-test",
+      "vm_id": "617",
+      "vm_name": "rhel94-awx-test",
+      "ip_address": "192.168.1.45",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.230:9100"
+    ],
+    "labels": {
+      "instance": "rhelcluster01:9100",
+      "hostname": "rhelcluster01",
+      "vm_id": "569",
+      "vm_name": "rhelcluster01",
+      "ip_address": "192.168.1.230",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.231:9100"
+    ],
+    "labels": {
+      "instance": "rhelcluster02:9100",
+      "hostname": "rhelcluster02",
+      "vm_id": "620",
+      "vm_name": "rhelcluster02",
+      "ip_address": "192.168.1.231",
+      "job": "node-exporter"
+    }
+  },
+  {
+    "targets": [
+      "192.168.1.64:9100"
+    ],
+    "labels": {
+      "instance": "9f1a0d92972f:9100",
+      "hostname": "9f1a0d92972f",
+      "vm_id": "0",
+      "vm_name": "9f1a0d92972f",
+      "ip_address": "192.168.1.64",
+      "job": "node-exporter",
+      "is_datacop_server": "true"
+    }
+  }
+]

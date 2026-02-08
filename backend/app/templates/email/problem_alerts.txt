@@ -1,0 +1,14 @@
+Problem Alert
+
+Dear User,
+
+A new problem has been detected:
+
+Problem Type: {{ problem_type }}
+Severity: {{ severity }}
+Description: {{ description }}
+{% if vm_name %}VM Name: {{ vm_name }}{% endif %}
+Detected At: {{ detected_at }}
+
+Please review and take appropriate action.
+

@@ -1,0 +1,399 @@
+version: '3.8'
+
+services:
+  # PostgreSQL - Auth/App DB
+  postgres-auth-db:
+    image: postgres:15-alpine
+    container_name: postgres-auth-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
+      POSTGRES_DB: ${POSTGRES_DB:-datacop_db}
+    command: postgres -c max_connections=200
+    volumes:
+      - postgres_auth_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_AUTH_PORT:-5432}:5432"
+    networks:
+      - datacop-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PostgreSQL - Grafana VMware DB (VMware Performance için)
+  postgres-grafana-vmware-db:
+    image: postgres:15-alpine
+    container_name: postgres-grafana-vmware-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${GRAFANA_VMWARE_DB_USER:-grafana_vmware}
+      POSTGRES_PASSWORD: ${GRAFANA_VMWARE_DB_PASSWORD:-grafana_vmware123}
+      POSTGRES_DB: ${GRAFANA_VMWARE_DB_NAME:-grafana_vmware_db}
+    volumes:
+      - postgres_grafana_vmware_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_GRAFANA_VMWARE_PORT:-5434}:5432"
+    networks:
+      - datacop-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U grafana_vmware"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - datacop-network
+    # Memory overcommit ayarı - Redis background save/replication için gerekli
+    # Not: Bu ayar host sistemde yapılmalı: sysctl vm.overcommit_memory=1
+    # veya /etc/sysctl.conf'a eklenmeli: vm.overcommit_memory = 1
+    # Docker Compose sysctls container seviyesinde çalışmıyor, host sistemde yapılmalı
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # FastAPI Backend
+  fastapi-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fastapi-backend
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
+      POSTGRES_DB: ${POSTGRES_DB:-datacop_db}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres-auth-db}
+      POSTGRES_PORT: 5432
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: 6379
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-datacop-internal-token}
+      ROOT_PASSWORD: ${ROOT_PASSWORD:-root123}
+      APP_NAME: ${APP_NAME:-DTTAdvance Enterprise Platform}
+      APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
+      APP_HOSTNAME: ${APP_HOSTNAME:-}
+      APP_IP: ${APP_IP:-}
+      APP_DOMAIN: ${APP_DOMAIN:-}
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-}
+      MASTER_KEY_FILE: ${MASTER_KEY_FILE:-/etc/datacop/master.key}
+      LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE1MG4xM0d3R2IxRkxlVjQrdklMbAowUXdld3J1R09NL2NqVm1FdFZDSlBnRUJWRmxCbHh6ZkJuRkh6aXdGdVZLYTZ0SEpPVjJFNTA2VU5QZUNUc1BlCnpZREMzcHN3WFlYR29xMUEzOWQvUDhSdjl5bitOZjNhMDVub3NtS3dmZGQzMU84QmlCQUhWWTBZZzkzdkJCcXIKNzZtZ2R6OGhPc2wzMW9HN1U5V0hsVVcycEY5UDRaaHZzQUltNlZiVnBoU3RCcXpqSzdwRFQwbFZsT3MwdEljcwpHaEJFdDhqdVVkUmt4RUFRSEpQWVQ5cnp0dGlpeGNzYStFZ1NCZEg0YlhzYlh4djZndWJKdzIwRHQxRlpKVVM4ClVKRHlaTVd6Ukp2NUQ5cVdtQzA5RWdlWmt6dlpGVWNVSjd3YUNEcjVXT1NlemF2RW8zS3RCajgwWHN5Q0pXaDIKSFFJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==}
+      # Grafana URL'leri artık kullanılmıyor - Backend request'ten dinamik olarak alıyor
+      # Bu environment variable'lar kaldırıldı çünkü:
+      # - Backend'de request headers'dan (X-Forwarded-Host veya host) hostname alınıyor
+      # - Bu sayede IP veya hostname ile erişim otomatik olarak çalışır
+      # - Kod değişikliği gerektirmeden yeni sunucuya taşınabilir
+      # GRAFANA_EXTERNAL_URL: https://192.168.1.64/grafana  # Kaldırıldı - kullanılmıyor
+      # GRAFANA_VMWARE_EXTERNAL_URL: https://192.168.1.64/grafana-vmware  # Kaldırıldı - kullanılmıyor
+    # vCenter IP mapping kaldırıldı - DNS kullanılıyor
+    # vCenter'lar UI'dan yönetiliyor ve database'de saklanıyor
+    # DNS varsa → DNS'den çözümler (extra_hosts gereksiz)
+    # DNS yoksa → Kullanıcı UI'dan vCenter'ı IP ile eklemeli (hostname yerine IP)
+    # extra_hosts kaldırıldı çünkü:
+    # - DNS varsa gereksiz (DNS zaten çözümler)
+    # - DNS yoksa kullanıcı IP ile eklemeli (container yeniden başlatmaya gerek yok)
+    volumes:
+      - ./backend:/app
+      - /etc/hosts:/etc/hosts_host:ro  # Host sistemin /etc/hosts'u (read-only)
+      # SSH key'leri container'a mount et (read-only)
+      # Not: Host'taki SSH key'lerin path'ini kontrol edin
+      # Linux: /root/.ssh veya /home/username/.ssh
+      # Windows: C:\Users\username\.ssh
+      - /root/.ssh:/root/.ssh:ro
+      # Syslog socket (Unix socket - rsyslog için)
+      # /dev/log bir symlink olduğu için gerçek socket'i mount ediyoruz
+      - /run/systemd/journal/dev-log:/dev/log:ro
+      # CA sertifikaları için (production'da otomatik mount edilir)
+      # AD CA sertifikası: ${APP_BASE_DIR}/backend/certs/ad-ca.pem → /app/certs/ad-ca.pem
+      # vCenter CA sertifikası: ${APP_BASE_DIR}/backend/certs/vcenter-ca.pem → /app/certs/vcenter-ca.pem
+      - ./backend/certs:/app/certs
+      # Kerberos keytab dosyaları için (APP_BASE_DIR kullanılıyor)
+      - ${APP_BASE_DIR:-/datacop}/keytabs:/app/keytabs
+      # Nginx SSL sertifikaları için (APP_BASE_DIR kullanılıyor)
+      - ./docker/nginx/ssl:${APP_BASE_DIR:-/datacop}/docker/nginx/ssl
+      # Nginx konfigürasyonu için (read-only, APP_BASE_DIR kullanılıyor)
+      - ./docker/nginx/nginx.conf:${APP_BASE_DIR:-/datacop}/docker/nginx/nginx.conf:ro
+      # Prometheus VMware config için (write access - backend'den güncellenecek)
+      - ./docker/prometheus-vmware/prometheus-vmware.yml:/tmp/prometheus-vmware-config.yml:rw
+      # VMware Exporter config.yml için (write access - backend'den güncellenecek)
+      - ./docker/prometheus-vmware/vmware-exporter-config.yml:/datacop/docker/prometheus-vmware/vmware-exporter-config.yml:rw
+      # Docker socket (VMware Exporter'ı restart etmek için - güvenlik riski, sadece gerekli durumlarda)
+      # Not: Production'da daha güvenli bir yöntem kullanılmalı (API endpoint, sidecar container, etc.)
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      postgres-auth-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - datacop-network
+    command: >
+      sh -c "
+        python scripts/sync_hosts.py &&
+        python scripts/wait_for_db.py &&
+        alembic upgrade head &&
+        python scripts/init_db.py &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      "
+
+  # React Frontend
+  react-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: react-frontend
+    restart: unless-stopped
+    environment:
+      REACT_APP_API_URL: https://localhost/api/v1
+      REACT_APP_BACKEND_PORT: ${BACKEND_PORT:-8000}
+      REACT_APP_FRONTEND_PORT: ${FRONTEND_PORT:-3000}
+      REACT_APP_GRAFANA_PORT: ${GRAFANA_PORT:-3001}
+      REACT_APP_HOSTNAME: ${APP_HOSTNAME:-}
+      REACT_APP_IP: ${APP_IP:-}
+      REACT_APP_DOMAIN: ${APP_DOMAIN:-}
+      REACT_APP_APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      - fastapi-backend
+    networks:
+      - datacop-network
+
+  # Celery Worker
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: celery-worker
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
+      POSTGRES_DB: ${POSTGRES_DB:-datacop_db}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres-auth-db}
+      POSTGRES_PORT: 5432
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: 6379
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      APP_NAME: ${APP_NAME:-DTTAdvance Enterprise Platform}
+      APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
+      APP_HOSTNAME: ${APP_HOSTNAME:-}
+      APP_IP: ${APP_IP:-}
+      APP_DOMAIN: ${APP_DOMAIN:-}
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-}
+      MASTER_KEY_FILE: ${MASTER_KEY_FILE:-/etc/datacop/master.key}
+    volumes:
+      - ./backend:/app
+      - /etc/hosts:/etc/hosts_host:ro  # Host sistemin /etc/hosts'u (read-only) - vCenter hostname resolution için
+    depends_on:
+      - postgres-auth-db
+      - redis
+    networks:
+      - datacop-network
+    command: celery -A celery_app worker --loglevel=info
+
+  # Celery Beat (Scheduler)
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: celery-beat
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
+      POSTGRES_DB: ${POSTGRES_DB:-datacop_db}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres-auth-db}
+      POSTGRES_PORT: 5432
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: 6379
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      APP_NAME: ${APP_NAME:-DTTAdvance Enterprise Platform}
+      APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
+      APP_HOSTNAME: ${APP_HOSTNAME:-}
+      APP_IP: ${APP_IP:-}
+      APP_DOMAIN: ${APP_DOMAIN:-}
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-}
+      MASTER_KEY_FILE: ${MASTER_KEY_FILE:-/etc/datacop/master.key}
+    volumes:
+      - ./backend:/app
+      - /etc/hosts:/etc/hosts_host:ro  # Host sistemin /etc/hosts'u (read-only) - vCenter hostname resolution için
+    depends_on:
+      - postgres-auth-db
+      - redis
+    networks:
+      - datacop-network
+    command: celery -A celery_app beat --loglevel=info
+
+  # ============================================
+  # VMware Performance Monitoring (Yeni Sistem)
+  # ============================================
+
+  # VMware Exporter (vCenter Metrikleri)
+  # Config File Mode: Çoklu vCenter desteği için config.yml dosyası kullanılıyor
+  # Backend otomatik olarak config.yml dosyasını günceller (tüm aktif vCenter'lar için)
+  # Prometheus section parametresi ile her vCenter için ayrı scrape yapar
+  vmware-exporter:
+    image: pryorda/vmware_exporter:latest
+    container_name: vmware-exporter
+    restart: unless-stopped
+    command:
+      - "-c"
+      - "/config.yml"
+    volumes:
+      # Config file mount - Backend'den dinamik olarak güncellenir
+      - ./docker/prometheus-vmware/vmware-exporter-config.yml:/config.yml:ro
+    # vCenter IP mapping kaldırıldı - DNS kullanılıyor
+    # vCenter'lar UI'dan yönetiliyor ve database'de saklanıyor
+    # DNS varsa → DNS'den çözümler (extra_hosts gereksiz)
+    # DNS yoksa → Kullanıcı UI'dan vCenter'ı IP ile eklemeli (hostname yerine IP)
+    ports:
+      - "9272:9272"
+    networks:
+      - datacop-network
+
+  # Prometheus VMware (VMware metrikleri için ayrı Prometheus)
+  prometheus-vmware:
+    image: prom/prometheus:latest
+    container_name: prometheus-vmware
+    restart: unless-stopped
+    volumes:
+      # Backend'den güncellenen config dosyasını mount et
+      - ./docker/prometheus-vmware/prometheus-vmware.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_vmware_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    ports:
+      - "9091:9090"
+    depends_on:
+      - vmware-exporter
+    networks:
+      - datacop-network
+
+  # Grafana VMware (VM Performance sayfası için)
+  grafana-vmware:
+    image: grafana/grafana:latest
+    container_name: grafana-vmware
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      GF_DATABASE_TYPE: postgres
+      GF_DATABASE_HOST: ${GRAFANA_VMWARE_DB_HOST:-postgres-grafana-vmware-db}:5432
+      GF_DATABASE_NAME: ${GRAFANA_VMWARE_DB_NAME:-grafana_vmware_db}
+      GF_DATABASE_USER: ${GRAFANA_VMWARE_DB_USER:-grafana_vmware}
+      GF_DATABASE_PASSWORD: ${GRAFANA_VMWARE_DB_PASSWORD:-grafana_vmware123}
+      # Nginx üzerinden subpath ile erişim için yapılandırma.
+      # Dinamik root_url: hem IP hem FQDN ile uyumlu.
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s/grafana-vmware"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      # Anonymous access için ayarlar
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_AUTH_ANONYMOUS_ORG_NAME: "Main Org."
+      # Iframe için güvenlik ayarları
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      # Proxy authentication için
+      GF_AUTH_PROXY_ENABLED: "false"
+      # Session ayarları
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+    volumes:
+      - grafana_vmware_data:/var/lib/grafana
+    # Port mapping kaldırıldı - sadece Nginx üzerinden erişim (daha güvenli)
+    # ports:
+    #   - "3002:3000"
+    depends_on:
+      - postgres-grafana-vmware-db
+      - prometheus-vmware
+    networks:
+      - datacop-network
+
+  # Nginx Reverse Proxy (SSL/TLS ile)
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    environment:
+      - TZ=Europe/Istanbul
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/nginx/ssl:/etc/nginx/ssl:ro
+    ports:
+      - "${NGINX_HTTP_PORT:-80}:80"
+      - "${NGINX_HTTPS_PORT:-443}:443"
+    depends_on:
+      - fastapi-backend
+      - react-frontend
+      - grafana-vmware
+    networks:
+      - datacop-network
+    restart: unless-stopped
+
+  # OWASP ZAP - Web Application Security Scanner
+  owasp-zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    container_name: owasp-zap
+    command: ["/bin/bash", "/app/owasp-zap-init.sh"]
+    environment:
+      ZAP_PORT: 8090
+      ZAP_HOST: 0.0.0.0
+      ZAP_API_KEY: ${OWASP_ZAP_API_KEY:-changeme-in-production}
+    volumes:
+      - ./docker/owasp-zap-init.sh:/app/owasp-zap-init.sh:ro
+    ports:
+      - "${OWASP_ZAP_PORT:-8090}:8090"
+    networks:
+      - datacop-network
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '1.0'
+        reservations:
+          memory: 1G
+          cpus: '0.5'
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090/JSON/core/view/version/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    restart: unless-stopped
+
+networks:
+  datacop-network:
+    driver: bridge
+
+volumes:
+  postgres_auth_data:
+  postgres_grafana_vmware_data:  # VMware Grafana DB için
+  redis_data:
+  grafana_vmware_data:  # VMware Grafana için
+  prometheus_vmware_data:  # VMware Prometheus için
+

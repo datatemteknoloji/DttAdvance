@@ -1,0 +1,11 @@
+Backup Completed
+
+Dear User,
+
+The backup operation has been completed successfully:
+
+Database: {{ database_name }}
+Status: {{ status }}
+Completed At: {{ completed_at }}
+{% if file_size %}File Size: {{ file_size }}{% endif %}
+

@@ -1,0 +1,65 @@
+# Core FastAPI dependencies
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+pydantic-settings==2.1.0
+python-multipart==0.0.6
+
+# Database
+sqlalchemy==2.0.23
+alembic==1.12.1
+psycopg2-binary==2.9.9
+
+# Authentication & Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==3.2.2
+cryptography==41.0.7
+
+# MFA (TOTP) & SSO (Kerberos)
+pyotp==2.9.0
+qrcode[pil]==7.4.2
+gssapi==1.8.3
+
+# PDF Generation
+weasyprint==67.0
+
+# Cache & Queue
+redis==5.0.1
+celery==5.3.4
+
+# VMware Integration
+pyvmomi==8.0.2.0.1
+
+# Ansible removed - no longer needed
+
+# WebSocket
+websockets==12.0
+
+# Export libraries
+python-docx==1.1.0
+openpyxl==3.1.2
+reportlab==4.0.7
+pandas==2.1.3
+
+# HTTP client
+httpx==0.25.2
+requests==2.31.0
+
+# LDAP/AD Integration
+ldap3==2.9.1
+
+# SSH Console
+paramiko==3.4.0
+scp==0.14.5
+
+# Utilities
+python-dotenv==1.0.0
+structlog==23.2.0
+prometheus-client==0.19.0
+PyYAML==6.0.1
+docker>=6.1.0,<8.0.0
+sqlmap>=1.7.0  # Docker Python client for managing containers (compatible with Docker Engine 20.10+)
+jinja2==3.1.2  # Template engine for email templates
+email-validator==2.1.1  # Email validation for Pydantic EmailStr
+

@@ -1,0 +1,13 @@
+# Cursor conversation history exports (50,000+ satır olan dosyalar)
+# Bu dosyalar Cursor'ın export ettiği conversation history'ler ve çok büyük oldukları için ignore ediliyor
+# Sadece 50,000 satır üstü olan dosyalar ignore ediliyor
+
+# 229,346 satır
+docs/cursor_iam_module_yetki_y_netimi.md
+
+# 75,125 satır
+docs/cursor_iso_synchronization_log_issue.md
+
+# 54,412 satır
+docs/cursor_kullan_c_host_yetkilendirme_kura.md
+

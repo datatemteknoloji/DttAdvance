@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}vCenter Sync Failure{% endblock %}
+
+{% block content %}
+<h2 style="color: #c0392b;">vCenter Sync Failure</h2>
+<p>Dear Administrator,</p>
+<p>The vCenter synchronization has failed:</p>
+<ul>
+    <li><strong>vCenter Name:</strong> {{ vcenter_name }}</li>
+    <li><strong>Error:</strong> {{ error_message }}</li>
+    <li><strong>Failed At:</strong> {{ failed_at }}</li>
+</ul>
+<p>Please check the vCenter connection and configuration.</p>
+{% endblock %}
+

@@ -1,0 +1,13 @@
+Security Event
+
+Dear User,
+
+A security event has been detected:
+
+Event Type: {{ event_type }}
+Description: {{ description }}
+IP Address: {{ ip_address }}
+Occurred At: {{ occurred_at }}
+
+If you did not perform this action, please contact your administrator immediately.
+

@@ -1,0 +1,12 @@
+vCenter Sync Failure
+
+Dear Administrator,
+
+The vCenter synchronization has failed:
+
+vCenter Name: {{ vcenter_name }}
+Error: {{ error_message }}
+Failed At: {{ failed_at }}
+
+Please check the vCenter connection and configuration.
+

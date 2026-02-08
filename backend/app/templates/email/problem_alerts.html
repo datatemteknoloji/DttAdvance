@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Problem Alert{% endblock %}
+
+{% block content %}
+<h2 style="color: #e74c3c;">Problem Alert</h2>
+<p>Dear User,</p>
+<p>A new problem has been detected:</p>
+<ul>
+    <li><strong>Problem Type:</strong> {{ problem_type }}</li>
+    <li><strong>Severity:</strong> {{ severity }}</li>
+    <li><strong>Description:</strong> {{ description }}</li>
+    {% if vm_name %}<li><strong>VM Name:</strong> {{ vm_name }}</li>{% endif %}
+    <li><strong>Detected At:</strong> {{ detected_at }}</li>
+</ul>
+<p>Please review and take appropriate action.</p>
+{% endblock %}
+

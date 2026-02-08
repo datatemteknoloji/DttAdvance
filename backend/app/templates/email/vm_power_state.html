@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}VM Power State Changed{% endblock %}
+
+{% block content %}
+<h2 style="color: #2c3e50;">VM Power State Changed</h2>
+<p>Dear User,</p>
+<p>The power state of the following VM has changed:</p>
+<ul>
+    <li><strong>VM Name:</strong> {{ vm_name }}</li>
+    <li><strong>Previous State:</strong> {{ previous_state }}</li>
+    <li><strong>Current State:</strong> {{ current_state }}</li>
+    <li><strong>Changed At:</strong> {{ changed_at }}</li>
+    <li><strong>Changed By:</strong> {{ username }} ({{ user_type }})</li>
+</ul>
+<p>You can view the VM details in the DataCop platform.</p>
+{% endblock %}
+

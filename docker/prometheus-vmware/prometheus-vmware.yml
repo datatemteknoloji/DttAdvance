@@ -1,0 +1,34 @@
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+  scrape_timeout: 55s
+  external_labels:
+    monitor: datacop-vmware-monitor
+    environment: production
+scrape_configs:
+- job_name: prometheus-vmware
+  static_configs:
+  - targets:
+    - localhost:9090
+    labels:
+      alias: prometheus-vmware
+- job_name: vmware-24-testvcenter1
+  metrics_path: /metrics
+  params:
+    section:
+    - vcenter_24
+  static_configs:
+  - targets:
+    - vcenter_24
+    labels:
+      vcenter_id: '24'
+      vcenter_name: testvcenter1
+      vcenter_hostname: vcenter.datatem.local
+  relabel_configs:
+  - source_labels:
+    - __address__
+    target_label: __param_section
+  - target_label: __address__
+    replacement: vmware-exporter:9272
+  scrape_interval: 120s
+  scrape_timeout: 110s

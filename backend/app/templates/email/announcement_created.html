@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}New Announcement{% endblock %}
+
+{% block content %}
+<h2 style="color: #3498db;">New Announcement</h2>
+<p>Dear User,</p>
+<p>A new announcement has been published:</p>
+<ul>
+    <li><strong>Title:</strong> {{ announcement_title }}</li>
+    <li><strong>Published At:</strong> {{ published_at }}</li>
+</ul>
+<div style="background-color: #ecf0f1; padding: 15px; border-radius: 5px; margin: 15px 0;">
+    {{ announcement_content }}
+</div>
+<p>Please review this announcement in the DataCop platform.</p>
+{% endblock %}
+

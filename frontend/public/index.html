@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DataCop Enterprise Platform</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔒</text></svg>" />
+    <!-- xterm.js for terminal emulation -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
+    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+    <!-- jQuery and jQuery UI for WMKS SDK -->
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://code.jquery.com/ui/1.12.1/jquery-ui.min.js"></script>
+    
+    <!-- Global WebSocket override - WMKS SDK yüklenmeden ÖNCE -->
+    <!-- Sadece WMKS (vmware-plugin) URL'leri için çalışır, normal WebSocket bağlantılarını etkilemez -->
+    <script>
+      console.log('[Global] Setting up WebSocket override...');
+      window.OriginalWebSocket = window.WebSocket;
+      window.WebSocket = function(url, protocols) {
+        console.log('[WS Override] Constructor called with URL:', url);
+        const webmksHost = window.__WMKS_HOST__;
+        const webmksPort = window.__WMKS_PORT__;
+        
+        // ÖNEMLİ: Normal WebSocket bağlantıları için port 3000'i kaldır
+        // Sadece /ws path'li URL'ler için (normal WebSocket bağlantıları)
+        if (url && typeof url === 'string') {
+          // Eğer URL /ws içeriyorsa ve port 3000 varsa, port'u kaldır (Nginx proxy kullanılacak)
+          if (url.includes('/ws') && url.includes(':3000')) {
+            const originalUrl = url;
+            url = url.replace(/:3000/g, '');
+            console.log('[WS Override] Removed port 3000 from /ws URL:', originalUrl, '->', url);
+          }
+          
+          // Sadece vmware-plugin içeren URL'leri değiştir (WMKS için)
+          if (webmksHost && webmksPort && url.includes('vmware-plugin')) {
+            const originalUrl = url;
+            url = url.replace(/wss?:\/\/vmware-plugin:\d+/gi, 'wss://' + webmksHost + ':' + webmksPort);
+            url = url.replace(/vmware-plugin/gi, webmksHost);
+            const hostPattern = webmksHost.replace(/\./g, '\\.');
+            const regex = new RegExp(hostPattern + ':\\d+');
+            if (url.indexOf(webmksHost) !== -1 && !url.match(regex)) {
+              const replaceRegex = new RegExp('(wss?://' + hostPattern + ')([/?])', 'g');
+              url = url.replace(replaceRegex, '$1:' + webmksPort + '$2');
+              console.log('[WS Override] Port added for WMKS:', originalUrl, '->', url);
+            }
+            if (originalUrl !== url) console.log('[WS Override] WMKS URL modified:', originalUrl, '->', url);
+          }
+        }
+        console.log('[WS Override] Creating WebSocket with URL:', url);
+        const ws = new window.OriginalWebSocket(url, protocols);
+        const originalOnError = ws.onerror;
+        ws.onerror = function(event) {
+          console.error('[WS Override] onerror. URL:', url, 'readyState:', ws.readyState);
+          if (originalOnError) originalOnError.call(ws, event);
+        };
+        const originalOnOpen = ws.onopen;
+        ws.onopen = function(event) {
+          console.log('[WS Override] onopen! URL:', url);
+          if (originalOnOpen) originalOnOpen.call(ws, event);
+        };
+        return ws;
+      };
+      window.WebSocket.prototype = window.OriginalWebSocket.prototype;
+      window.WebSocket.CONNECTING = window.OriginalWebSocket.CONNECTING;
+      window.WebSocket.OPEN = window.OriginalWebSocket.OPEN;
+      window.WebSocket.CLOSING = window.OriginalWebSocket.CLOSING;
+      window.WebSocket.CLOSED = window.OriginalWebSocket.CLOSED;
+      console.log('[Global] WebSocket override complete');
+    </script>
+    
+    <!-- WMKS SDK for HTML5 Console -->
+    <script src="/wmks/wmks.min.js"></script>
+</head>
+<body>
+    <div id="root"></div>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+

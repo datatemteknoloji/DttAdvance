@@ -1,0 +1,382 @@
+services:
+  # PostgreSQL - Auth/App DB
+  postgres-auth-db:
+    image: postgres:15-alpine
+    container_name: postgres-auth-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_DB: datacop_db
+    volumes:
+      - postgres_auth_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - datacop-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PostgreSQL - Grafana DB
+  postgres-grafana-db:
+    image: postgres:15-alpine
+    container_name: postgres-grafana-db
+    environment:
+      POSTGRES_USER: grafana
+      POSTGRES_PASSWORD: grafana123
+      POSTGRES_DB: grafana_db
+    volumes:
+      - postgres_grafana_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    networks:
+      - datacop-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U grafana"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - datacop-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # FastAPI Backend
+  fastapi-backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: fastapi-backend
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_DB: datacop_db
+      POSTGRES_HOST: postgres-auth-db
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SECRET_KEY: your-secret-key-change-in-production
+      ENCRYPTION_KEY: AewZcO6NnqGAFz41lpuNpSJdioyb7kVE25hziDeuP2Y=
+      PROMETHEUS_SD_DIR: /tmp/prometheus-sd
+      INTERNAL_API_TOKEN: datacop-internal-token
+    volumes:
+      - ../backend:/app
+      - ./prometheus/sd:/tmp/prometheus-sd
+      # Docker logs için Docker socket'i mount et (DevTools log viewer)
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Audit log dosyaları için host'un /var/log dizinini mount et
+      # NOT: OS üzerinde /var/log/datacop-enterprise-platform/ dizini ve audit.log, security.log dosyaları oluşturulmalıdır
+      # rsyslog servisi aktif olduğunda bu dosyalar otomatik oluşturulur, ancak yeni sunucu kurulumunda manuel oluşturulması gerekebilir:
+      # sudo mkdir -p /var/log/datacop-enterprise-platform
+      # sudo touch /var/log/datacop-enterprise-platform/audit.log
+      # sudo touch /var/log/datacop-enterprise-platform/security.log
+      # sudo chown syslog:syslog /var/log/datacop-enterprise-platform/*.log
+      # sudo chmod 640 /var/log/datacop-enterprise-platform/*.log
+      - /var/log/datacop-enterprise-platform:/var/log/datacop-enterprise-platform:ro
+      # Nginx SSL sertifikaları için dizin (opsiyonel - nginx kullanılıyorsa)
+      # NOT: Host'ta /datacop/docker/nginx/ssl dizini oluşturulmalıdır:
+      # sudo mkdir -p /datacop/docker/nginx/ssl
+      # sudo chown -R $(id -u):$(id -g) /datacop/docker/nginx/ssl
+      - /datacop/docker/nginx/ssl:/datacop/docker/nginx/ssl
+      # Nginx config dosyası (opsiyonel - nginx kullanılıyorsa)
+      # NOT: Nginx servisi aktifse bu mount gerekli değildir (nginx container'ında zaten var)
+      # - /datacop/docker/nginx/nginx.conf:/datacop/docker/nginx/nginx.conf:ro
+      # Prometheus-vmware config dosyaları (Backend'den dinamik güncellenir)
+      - ./prometheus-vmware:/datacop/docker/prometheus-vmware:rw
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres-auth-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - datacop-network
+    command: >
+      sh -c "
+        cd /app &&
+        python scripts/wait_for_db.py &&
+        alembic upgrade head &&
+        python scripts/init_db.py &&
+        python scripts/init_grafana.py &
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      "
+
+  # React Frontend
+  react-frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: react-frontend
+    environment:
+      REACT_APP_API_URL: http://localhost:8000/api/v1
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    ports:
+      - "3000:3000"
+    depends_on:
+      - fastapi-backend
+    networks:
+      - datacop-network
+
+  # Celery Worker
+  celery-worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: celery-worker
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_DB: datacop_db
+      POSTGRES_HOST: postgres-auth-db
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    volumes:
+      - ../backend:/app
+    depends_on:
+      - postgres-auth-db
+      - redis
+    networks:
+      - datacop-network
+    command: sh -c "cd /app && celery -A celery_app worker --loglevel=info"
+
+  # Celery Beat (Scheduler)
+  celery-beat:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: celery-beat
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_DB: datacop_db
+      POSTGRES_HOST: postgres-auth-db
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    volumes:
+      - ../backend:/app
+    depends_on:
+      - postgres-auth-db
+      - redis
+    networks:
+      - datacop-network
+    command: sh -c "cd /app && celery -A celery_app beat --loglevel=info"
+
+  # Ansible Worker
+  ansible-worker:
+    build:
+      context: ./ansible-worker
+      dockerfile: Dockerfile
+    container_name: ansible-worker
+    environment:
+      FASTAPI_BACKEND_URL: http://fastapi-backend:8000
+      INTERNAL_API_TOKEN: datacop-internal-token
+    volumes:
+      - ansible_workspace:/tmp/ansible
+      # Mount SSH keys for passwordless SSH to target VMs
+      - /root/.ssh:/root/.ssh:ro
+      - /root/.ssh/known_hosts:/root/.ssh/known_hosts
+      # Mount backend templates directory so Ansible can find template files
+      - ../backend/ansible_playbooks/templates:/app/templates:ro
+    ports:
+      - "8080:8080"
+    networks:
+      - datacop-network
+    privileged: true
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_DATABASE_TYPE: postgres
+      GF_DATABASE_HOST: postgres-grafana-db:5432
+      GF_DATABASE_NAME: grafana_db
+      GF_DATABASE_USER: grafana
+      GF_DATABASE_PASSWORD: grafana123
+      # Allow iframe embedding - empty string disables X-Frame-Options
+      GF_SERVER_X_FRAME_OPTIONS: ""
+      # Allow iframe embedding
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      # Cookie settings for iframe - use lax for better compatibility
+      GF_SECURITY_COOKIE_SAMESITE: "lax"
+      GF_SECURITY_COOKIE_SECURE: "false"
+      # CORS settings for iframe access
+      GF_SERVER_CORS_ALLOW_ORIGIN: "http://localhost:3000"
+      GF_SERVER_CORS_ALLOW_CREDENTIALS: "true"
+      # Root URL - leave empty for auto-detection (better for different IPs)
+      GF_SERVER_ROOT_URL: ""
+      GF_SERVER_SERVE_FROM_SUB_PATH: "false"
+      # Enable anonymous access with Editor role for iframe embedding
+      # This allows viewing dashboards in iframe without login
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Editor"
+      # Content Security Policy for iframe embedding
+      GF_SECURITY_CONTENT_SECURITY_POLICY: "frame-ancestors 'self' http://localhost:3000 http://127.0.0.1:3000;"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+    ports:
+      - "3001:3000"
+    depends_on:
+      - postgres-grafana-db
+    networks:
+      - datacop-network
+
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/sd:/etc/prometheus/sd:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - datacop-network
+    restart: unless-stopped
+
+  # Prometheus Node Exporter (Host için)
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    ports:
+      - "9100:9100"
+    networks:
+      - datacop-network
+
+  # VMware Exporter (vCenter Metrikleri)
+  # Config File Mode: Çoklu vCenter desteği için config.yml dosyası kullanılıyor
+  # Backend otomatik olarak config.yml dosyasını günceller (tüm aktif vCenter'lar için)
+  # Prometheus section parametresi ile her vCenter için ayrı scrape yapar
+  vmware-exporter:
+    image: pryorda/vmware_exporter:latest
+    container_name: vmware-exporter
+    restart: unless-stopped
+    command:
+      - "-c"
+      - "/config.yml"
+    volumes:
+      # Config file mount - Backend'den dinamik olarak güncellenir
+      - ./prometheus-vmware/vmware-exporter-config.yml:/config.yml:ro
+    ports:
+      - "9272:9272"
+    networks:
+      - datacop-network
+    depends_on:
+      - fastapi-backend
+
+  # OWASP ZAP - Web Application Security Scanner
+  owasp-zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    container_name: owasp-zap
+    command: ["/bin/bash", "/app/owasp-zap-init.sh"]
+    environment:
+      ZAP_PORT: 8090
+      ZAP_HOST: 0.0.0.0
+      ZAP_API_KEY: ${OWASP_ZAP_API_KEY:-changeme-in-production}
+    volumes:
+      - ./owasp-zap-init.sh:/app/owasp-zap-init.sh:ro
+    ports:
+      - "8090:8090"
+    networks:
+      - datacop-network
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '1.0'
+        reservations:
+          memory: 1G
+          cpus: '0.5'
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090/JSON/core/view/version/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    restart: unless-stopped
+
+  # SQLMap - SQL Injection Scanner (DEPRECATED)
+  # Note: SQLMap is deprecated in favor of OWASP ZAP
+  # This container is kept for backward compatibility
+  sqlmap:
+    image: python:3.11-slim
+    container_name: sqlmap
+    command: ["tail", "-f", "/dev/null"]  # Keep container running
+    networks:
+      - datacop-network
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '0.5'
+        reservations:
+          memory: 512M
+          cpus: '0.25'
+    restart: unless-stopped
+
+  # Nginx Reverse Proxy (Opsiyonel - Production için)
+  # Development'ta frontend (3000) ve backend (8000) doğrudan erişilebilir
+  # Production'da SSL termination ve tek entry point için kullanılır
+  # nginx:
+  #   image: nginx:alpine
+  #   container_name: nginx
+  #   volumes:
+  #     - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf
+  #   ports:
+  #     - "80:80"
+  #   depends_on:
+  #     - fastapi-backend
+  #     - react-frontend
+  #   networks:
+  #     - datacop-network
+
+networks:
+  datacop-network:
+    name: datacop_datacop-network
+    external: true
+
+volumes:
+  postgres_auth_data:
+  postgres_grafana_data:
+  redis_data:
+  grafana_data:
+  ansible_workspace:
+  prometheus_data:
+

@@ -1,0 +1,22 @@
+# DataCop Enterprise Platform - Audit Log Rotation
+# Log dosyası dinamik olarak /var/log/<app-name>/audit.log şeklinde oluşturulur
+# APP_NAME normalize edilince "datacop-enterprise-platform" olur
+# Bu konfigürasyon tüm olası app-name varyasyonlarını kapsar
+
+/var/log/datacop-enterprise-platform/audit.log
+/var/log/datacop-enterprise-platform/security.log
+{
+    daily
+    rotate 30
+    compress
+    delaycompress
+    dateext
+    missingok
+    notifempty
+    create 0640 root root
+    sharedscripts
+    postrotate
+        /usr/bin/systemctl -s HUP kill rsyslog.service >/dev/null 2>&1 || true
+    endscript
+}
+

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}Backup Completed{% endblock %}
+
+{% block content %}
+<h2 style="color: #27ae60;">Backup Completed</h2>
+<p>Dear User,</p>
+<p>The backup operation has been completed successfully:</p>
+<ul>
+    <li><strong>Database:</strong> {{ database_name }}</li>
+    <li><strong>Status:</strong> {{ status }}</li>
+    <li><strong>Completed At:</strong> {{ completed_at }}</li>
+    {% if file_size %}<li><strong>File Size:</strong> {{ file_size }}</li>{% endif %}
+</ul>
+{% endblock %}
+

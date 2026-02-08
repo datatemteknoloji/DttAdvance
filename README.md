@@ -3,6 +3,8 @@
 [![CI](https://github.com/datatemteknoloji/DttAdvance/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/datatemteknoloji/DttAdvance/actions/workflows/ci-cd.yml)
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg)](https://github.com/datatemteknoloji/DttAdvance)
 
+<!-- GitHub Actions CI/CD test -->
+
 Container-native, modüler monolit yapıda (microservice-ready), VMware/vCenter entegrasyonlu, Ansible destekli, FastAPI + React tabanlı enterprise platform.
 
 ## 📋 İçindekiler

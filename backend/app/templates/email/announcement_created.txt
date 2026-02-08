@@ -1,0 +1,14 @@
+New Announcement
+
+Dear User,
+
+A new announcement has been published:
+
+Title: {{ announcement_title }}
+Published At: {{ published_at }}
+
+Content:
+{{ announcement_content }}
+
+Please review this announcement in the DataCop platform.
+

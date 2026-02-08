@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}Security Event{% endblock %}
+
+{% block content %}
+<h2 style="color: #e67e22;">Security Event</h2>
+<p>Dear User,</p>
+<p>A security event has been detected:</p>
+<ul>
+    <li><strong>Event Type:</strong> {{ event_type }}</li>
+    <li><strong>Description:</strong> {{ description }}</li>
+    <li><strong>IP Address:</strong> {{ ip_address }}</li>
+    <li><strong>Occurred At:</strong> {{ occurred_at }}</li>
+</ul>
+<p>If you did not perform this action, please contact your administrator immediately.</p>
+{% endblock %}
+
