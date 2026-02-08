@@ -1,0 +1,105 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*.sublime-project
+*.sublime-workspace
+
+# Environment
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Docker
+.dockerignore
+docker/volumes/
+docker/containers/
+docker/rootfs/overlayfs/
+docker/buildkit/
+
+# Backup
+backup/full_backup_*/
+backup/.restore_temp_*/
+backup/*.zip
+backup/nohup.out
+backup/online_full_backup_*/
+
+# Build
+dist/
+build/
+*.egg-info/
+.next/
+out/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Testing
+coverage/
+.nyc_output/
+.pytest_cache/
+.coverage
+htmlcov/
+test-results/
+playwright-report/
+
+# Kerberos
+/kerberos/*.keytab
+keytabs/*.keytab
+*.keytab
+
+# License (PRIVATE KEYS - ASLA COMMIT ETMEYİN!)
+license_private_key.pem
+scripts/license_private_key.pem
+*.license
+testcustomer_license.json
+testcustomerenvironment_license.json
+enterprise.json
+scripts/enterprise.json
+scripts/testcustomer_license.json
+scripts/testcustomerenvironment_license.json
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+dummy
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
