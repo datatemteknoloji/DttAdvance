@@ -48,12 +48,9 @@ docker/containers/
 docker/rootfs/overlayfs/
 docker/buildkit/
 
-# Backup
-backup/full_backup_*/
-backup/.restore_temp_*/
-backup/*.zip
-backup/nohup.out
-backup/online_full_backup_*/
+# Backup (tüm backup klasörü ignore edilir, sadece README.md hariç tutulabilir)
+backup/
+!backup/README.md
 
 # Build
 dist/
@@ -75,14 +72,16 @@ htmlcov/
 test-results/
 playwright-report/
 
-# Kerberos
+# Kerberos (tüm keytabs klasörü ignore edilir)
+keytabs/
 /kerberos/*.keytab
-keytabs/*.keytab
 *.keytab
 
 # License (PRIVATE KEYS - ASLA COMMIT ETMEYİN!)
 license_private_key.pem
 scripts/license_private_key.pem
+license_public_key.pem
+scripts/license_public_key.pem
 *.license
 testcustomer_license.json
 testcustomerenvironment_license.json
