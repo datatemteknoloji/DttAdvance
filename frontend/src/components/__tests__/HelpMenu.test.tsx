@@ -5,15 +5,17 @@ import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import HelpMenu from '../HelpMenu';
-import * as api from '../../services/api';
+import api from '../../services/api';
 
 // Mock API
-jest.mock('../../services/api');
-const mockedApi = api as jest.Mocked<typeof api>;
+jest.mock('../../services/api', () => ({
+  __esModule: true,
+  default: {
+    get: jest.fn(),
+  },
+}));
 
-// Mock API response
-const mockApiGet = jest.fn();
-mockedApi.get = mockApiGet;
+const mockApiGet = (api.get as jest.Mock);
 
 // Mock LanguageContext
 jest.mock('../../contexts/LanguageContext', () => ({
@@ -41,7 +43,7 @@ describe('HelpMenu', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     // Default API response
-    mockApiGet.mockResolvedValue({
+    (mockApiGet as jest.Mock).mockResolvedValue({
       data: {
         app_name: 'DttAdvance Enterprise Platform',
         app_version: '1.0.0',
@@ -139,7 +141,7 @@ describe('HelpMenu', () => {
   });
 
   it('handles API error gracefully', async () => {
-    mockApiGet.mockRejectedValue(new Error('API Error'));
+    (mockApiGet as jest.Mock).mockRejectedValue(new Error('API Error'));
     
     renderComponent();
     

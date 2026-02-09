@@ -2,11 +2,12 @@
  * Jest setup file for React Testing Library
  * This file runs before each test file
  */
+import '@testing-library/jest-dom';
 
 // Mock window.matchMedia (required for Material-UI components)
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
-  value: jest.fn().mockImplementation(query => ({
+  value: jest.fn().mockImplementation((query: string) => ({
     matches: false,
     media: query,
     onchange: null,
