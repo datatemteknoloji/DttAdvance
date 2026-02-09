@@ -1,27 +1,69 @@
 #!/bin/bash
 # scripts/create_deployment_package.sh
 # Müşteri ortamına temiz deployment package oluşturur
-# Kullanım: bash scripts/create_deployment_package.sh [VERSION]
-# Örnek: bash scripts/create_deployment_package.sh v1.1.0
+# Kullanım: bash scripts/create_deployment_package.sh [VERSION] [TIMEOUT_SECONDS]
+# Örnek: bash scripts/create_deployment_package.sh v1.1.0 300
 
 set -e
 
 VERSION=${1:-"latest"}
+TIMEOUT=${2:-600}  # Default 10 dakika timeout
 OUTPUT_DIR="deployment_packages"
 PACKAGE_NAME="DttAdvance-${VERSION}"
 
+# Timeout function
+timeout_cmd() {
+    timeout "${TIMEOUT}" "$@" || {
+        echo "❌ İşlem timeout'a uğradı (${TIMEOUT} saniye)"
+        exit 1
+    }
+}
+
 echo "📦 Deployment package oluşturuluyor: ${PACKAGE_NAME}"
+echo "⏱️  Timeout: ${TIMEOUT} saniye"
+echo ""
+
+# Eski package'ı temizle (varsa)
+if [ -d "${OUTPUT_DIR}/${PACKAGE_NAME}" ]; then
+    echo "🧹 Eski package temizleniyor..."
+    rm -rf "${OUTPUT_DIR}/${PACKAGE_NAME}"
+fi
 
 # Çıktı dizini oluştur
 mkdir -p "${OUTPUT_DIR}/${PACKAGE_NAME}"
 
-# Gerekli dosyaları kopyala
-echo "📋 Dosyalar kopyalanıyor..."
+# Gerekli dosyaları kopyala (exclude ile)
+echo "📋 Dosyalar kopyalanıyor (node_modules, __pycache__, .git hariç)..."
 
-# Kaynak kod
-cp -r backend "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp -r frontend "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp -r docker "${OUTPUT_DIR}/${PACKAGE_NAME}/"
+# rsync kullan (daha hızlı ve exclude desteği var)
+if command -v rsync &> /dev/null; then
+    # Backend (__pycache__ hariç)
+    echo "  → backend/"
+    timeout_cmd rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.coverage' --exclude='htmlcov' --exclude='test_*.py' --exclude='*.log' backend/ "${OUTPUT_DIR}/${PACKAGE_NAME}/backend/"
+    
+    # Frontend (node_modules hariç)
+    echo "  → frontend/"
+    timeout_cmd rsync -a --exclude='node_modules' --exclude='.next' --exclude='out' --exclude='dist' --exclude='build' --exclude='*.log' --exclude='.pnp' --exclude='.pnp.js' frontend/ "${OUTPUT_DIR}/${PACKAGE_NAME}/frontend/"
+    
+    # Docker (volumes hariç)
+    echo "  → docker/"
+    timeout_cmd rsync -a --exclude='volumes' --exclude='containers' --exclude='rootfs' --exclude='buildkit' docker/ "${OUTPUT_DIR}/${PACKAGE_NAME}/docker/"
+else
+    # rsync yoksa tar kullan (daha yavaş ama çalışır)
+    echo "  ⚠️  rsync bulunamadı, tar kullanılıyor (daha yavaş olabilir)..."
+    
+    # Backend
+    echo "  → backend/"
+    timeout_cmd tar --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.coverage' --exclude='htmlcov' --exclude='test_*.py' --exclude='*.log' -cf - backend/ | tar -xf - -C "${OUTPUT_DIR}/${PACKAGE_NAME}/"
+    
+    # Frontend
+    echo "  → frontend/"
+    timeout_cmd tar --exclude='node_modules' --exclude='.next' --exclude='out' --exclude='dist' --exclude='build' --exclude='*.log' --exclude='.pnp' --exclude='.pnp.js' -cf - frontend/ | tar -xf - -C "${OUTPUT_DIR}/${PACKAGE_NAME}/"
+    
+    # Docker
+    echo "  → docker/"
+    timeout_cmd tar --exclude='volumes' --exclude='containers' --exclude='rootfs' --exclude='buildkit' -cf - docker/ | tar -xf - -C "${OUTPUT_DIR}/${PACKAGE_NAME}/"
+fi
 
 # Konfigürasyon
 cp docker-compose.yml "${OUTPUT_DIR}/${PACKAGE_NAME}/"
@@ -80,16 +122,18 @@ find "${OUTPUT_DIR}/${PACKAGE_NAME}" -name "RHEL9_SETUP.md" -delete 2>/dev/null 
 find "${OUTPUT_DIR}/${PACKAGE_NAME}" -name "PRODUCTION_INSTALLATION_GUIDE.html" -delete 2>/dev/null || true
 find "${OUTPUT_DIR}/${PACKAGE_NAME}" -name "PRODUCTION_INSTALLATION_GUIDE.pdf" -delete 2>/dev/null || true
 
-# __pycache__ ve node_modules temizle (deployment package'da olmamalı)
+# Son kontrol: __pycache__ ve node_modules temizle (eğer kopyalandıysa)
+echo "🧹 Son temizlik kontrolü..."
 find "${OUTPUT_DIR}/${PACKAGE_NAME}" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 find "${OUTPUT_DIR}/${PACKAGE_NAME}" -type d -name "node_modules" -exec rm -rf {} + 2>/dev/null || true
 find "${OUTPUT_DIR}/${PACKAGE_NAME}" -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true
 find "${OUTPUT_DIR}/${PACKAGE_NAME}" -type d -name ".coverage" -exec rm -rf {} + 2>/dev/null || true
+find "${OUTPUT_DIR}/${PACKAGE_NAME}" -type d -name ".git" -exec rm -rf {} + 2>/dev/null || true
 
-# Tar.gz oluştur
+# Tar.gz oluştur (timeout ile)
 echo "📦 Tar.gz arşivi oluşturuluyor..."
 cd "${OUTPUT_DIR}"
-tar -czf "${PACKAGE_NAME}.tar.gz" "${PACKAGE_NAME}"
+timeout_cmd tar -czf "${PACKAGE_NAME}.tar.gz" "${PACKAGE_NAME}"
 cd ..
 
 # Boyut bilgisi
