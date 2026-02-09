@@ -109,8 +109,9 @@ celerybeat.pid
 deployment_packages/
 
 # Development/Test Files (GitHub'da tutulmamalı)
-test_*.py
-test_*.sh
+# Note: tests/ directory is tracked, only root-level test files are ignored
+/test_*.py
+/test_*.sh
 TEST_*.md
 TEST_RESULTS*.md
 test-*.ps1
