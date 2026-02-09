@@ -20,6 +20,7 @@ import BackupSection from './BackupSection';
 import ProfileTab from '../../components/ProfileTab';
 import KeyManagement from './KeyManagement';
 import LicenseTab from './LicenseTab';
+import AboutTab from './AboutTab';
 
 const Settings: React.FC = () => {
   const { t } = useLanguage();
@@ -219,6 +220,7 @@ const Settings: React.FC = () => {
           <Tab label={t('settings.generalTab')} />
           <Tab label={t('settings.encryptionKeysTab')} />
           <Tab label={t('settings.licenseTab')} />
+          <Tab label={t('settings.aboutTab')} />
           {isDeveloper(user) && (
             <Tab label={t('settings.backupTab')} />
           )}
@@ -431,7 +433,11 @@ const Settings: React.FC = () => {
         <LicenseTab />
       )}
 
-      {activeTab === 4 && isDeveloper(user) && (
+      {activeTab === 4 && (
+        <AboutTab />
+      )}
+
+      {activeTab === 5 && isDeveloper(user) && (
         <BackupSection />
       )}
     </Box>

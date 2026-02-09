@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1 import auth, vcenter, vm, export, grafana, logs, problems, jobs, iam, settings, announcements, mfa, sso, docs, profile, backup, email, dev_tools, vmperformance, license
+from app.api.v1 import auth, vcenter, vm, export, grafana, logs, problems, jobs, iam, settings, announcements, mfa, sso, docs, profile, backup, email, dev_tools, vmperformance, license, about
 
 api_router = APIRouter()
 
@@ -42,5 +42,6 @@ api_router.include_router(email.router)
 api_router.include_router(dev_tools.router)
 api_router.include_router(vmperformance.router, prefix="/vmperformance", tags=["vmperformance"])
 api_router.include_router(license.router)
+api_router.include_router(about.router)
 
 
