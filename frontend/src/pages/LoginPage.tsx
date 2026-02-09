@@ -53,7 +53,7 @@ const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [ssoEnabled, setSsoEnabled] = useState(false);
   const [pageLoading, setPageLoading] = useState(true);
-  const [appName, setAppName] = useState<string>('DTTAdvance Enterprise Platform'); // Default value, will be updated from backend
+  const [appName, setAppName] = useState<string>('DttAdvance Enterprise Platform'); // Default value, will be updated from backend
   const [ssoAttempted, setSsoAttempted] = useState(false); // Track if SSO was already attempted
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null); // For countdown timer (in seconds)
   // Check skip flag immediately on component mount (before any SSO attempt)

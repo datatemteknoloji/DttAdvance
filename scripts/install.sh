@@ -77,6 +77,14 @@ t() {
             "next_step_certificates") echo "3. AD ve Nginx sertifikalarını oluşturun (UI'dan)" ;;
             "next_step_nginx") echo "4. Nginx'i başlatın: docker compose up -d nginx" ;;
             "next_step_https_access") echo "5. HTTPS üzerinden erişim: https://IP veya https://domain" ;;
+            "generating_certificate") echo "Self-signed SSL sertifikası oluşturuluyor..." ;;
+            "certificate_created") echo "Self-signed sertifika oluşturuldu" ;;
+            "certificate_failed") echo "Self-signed sertifika oluşturulamadı" ;;
+            "certificate_warning") echo "Bu bir self-signed sertifikadır. Tarayıcılar güvenlik uyarısı gösterecektir (bu normaldir)." ;;
+            "certificate_replace_note") echo "Daha sonra CA-signed sertifika ile değiştirebilirsiniz (UI'dan)." ;;
+            "next_step_compose_https") echo "1. docker compose up -d --build" ;;
+            "next_step_replace_certificate") echo "3. (Opsiyonel) CA-signed sertifika ile değiştirin (UI'dan)" ;;
+            "certificate_note") echo "Uygulama self-signed sertifika ile HTTPS üzerinden başlayacaktır." ;;
             "error_required") echo "Hata: Gerekli alan" ;;
             "error_invalid") echo "Hata: Geçersiz değer" ;;
             "cleaning_environment") echo "Mevcut ortam temizleniyor..." ;;
@@ -111,6 +119,14 @@ t() {
             "next_step_certificates") echo "3. Create AD and Nginx certificates (via UI)" ;;
             "next_step_nginx") echo "4. Start Nginx: docker compose up -d nginx" ;;
             "next_step_https_access") echo "5. Access via HTTPS: https://IP or https://domain" ;;
+            "generating_certificate") echo "Generating self-signed SSL certificate..." ;;
+            "certificate_created") echo "Self-signed certificate created" ;;
+            "certificate_failed") echo "Failed to generate self-signed certificate" ;;
+            "certificate_warning") echo "This is a self-signed certificate. Browsers will show a security warning (this is normal)." ;;
+            "certificate_replace_note") echo "You can replace it with a CA-signed certificate later (via UI)." ;;
+            "next_step_compose_https") echo "1. docker compose up -d --build" ;;
+            "next_step_replace_certificate") echo "3. (Optional) Replace with CA-signed certificate (via UI)" ;;
+            "certificate_note") echo "Application will start with HTTPS using self-signed certificate." ;;
             "error_required") echo "Error: Required field" ;;
             "error_invalid") echo "Error: Invalid value" ;;
             "cleaning_environment") echo "Cleaning existing environment..." ;;
@@ -242,6 +258,79 @@ collect_user_input() {
     if [ -z "$ROOT_PASSWORD" ]; then
         echo "${RED}$(t error_required): ROOT_PASSWORD${NC}" >&2
         exit 1
+    fi
+}
+
+# ============================================================================
+# Generate Self-Signed Certificate
+# ============================================================================
+
+generate_self_signed_certificate() {
+    local domain="$1"
+    local ssl_dir="${APP_BASE_DIR}/docker/nginx/ssl"
+    
+    echo ""
+    echo "${BLUE}$(t generating_certificate)${NC}"
+    
+    # Check if openssl is available
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo "${YELLOW}⚠${NC} openssl not found, skipping self-signed certificate generation" >&2
+        echo "    You can generate it later via UI (Settings → General → Nginx SSL Certificates)"
+        return 1
+    fi
+    
+    # Ensure SSL directory exists
+    mkdir -p "$ssl_dir"
+    
+    # Extract parent domain for wildcard (e.g., dttadvance.kocsistem.com.tr -> *.kocsistem.com.tr)
+    local parent_domain=""
+    if [[ "$domain" == *.* ]]; then
+        # Extract parent domain (everything after first dot)
+        parent_domain=$(echo "$domain" | sed 's/^[^.]*\.//')
+    else
+        parent_domain="$domain"
+    fi
+    
+    # Get subject info from environment variables or use defaults
+    local country="${CSR_COUNTRY:-TR}"
+    local state="${CSR_STATE:-Istanbul}"
+    local locality="${CSR_LOCALITY:-Istanbul}"
+    local organization="${CSR_ORGANIZATION:-${APP_NAME}}"
+    
+    # Build SAN (Subject Alternative Names)
+    local san_ext="DNS:${domain}"
+    
+    # Add wildcard for parent domain
+    if [ -n "$parent_domain" ] && [ "$parent_domain" != "$domain" ]; then
+        san_ext="${san_ext},DNS:*.${parent_domain}"
+    fi
+    
+    # Add IP address if APP_IP is set (will be empty during installation, but check anyway)
+    if [ -n "${APP_IP:-}" ] && [[ "$APP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        san_ext="${san_ext},IP:${APP_IP}"
+    fi
+    
+    # Generate self-signed certificate
+    if openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+        -keyout "${ssl_dir}/key.pem" \
+        -out "${ssl_dir}/cert.pem" \
+        -subj "/C=${country}/ST=${state}/L=${locality}/O=${organization}/CN=${domain}" \
+        -addext "subjectAltName=${san_ext}" 2>/dev/null; then
+        
+        # Set proper permissions
+        chmod 644 "${ssl_dir}/cert.pem"
+        chmod 600 "${ssl_dir}/key.pem"
+        
+        echo "${GREEN}✓${NC} $(t certificate_created): ${domain}"
+        echo "    Certificate: ${ssl_dir}/cert.pem"
+        echo "    Private Key: ${ssl_dir}/key.pem"
+        echo "    ${YELLOW}⚠${NC} $(t certificate_warning)"
+        echo "    $(t certificate_replace_note)"
+        return 0
+    else
+        echo "${RED}✗${NC} $(t certificate_failed)" >&2
+        echo "    You can generate it later via UI (Settings → General → Nginx SSL Certificates)" >&2
+        return 1
     fi
 }
 
@@ -397,8 +486,9 @@ create_directories() {
     find "${APP_BASE_DIR}/docker/nginx/ssl" -name "*.backup*" -type f -delete 2>/dev/null || true
     find "${PROJECT_ROOT}/docker/nginx/ssl" -name "*.backup*" -type f -delete 2>/dev/null || true
     
-    # Remove any existing certificate files (user will create new ones via UI)
+    # Remove any existing certificate files (user will create new ones via UI or script)
     # Only remove if they exist to ensure clean installation
+    # Note: Self-signed certificate will be created after this, so we clean old ones first
     [ -f "${APP_BASE_DIR}/docker/nginx/ssl/cert.pem" ] && rm -f "${APP_BASE_DIR}/docker/nginx/ssl/cert.pem" && echo "    → Removed old Nginx certificate"
     [ -f "${APP_BASE_DIR}/docker/nginx/ssl/key.pem" ] && rm -f "${APP_BASE_DIR}/docker/nginx/ssl/key.pem" && echo "    → Removed old Nginx private key"
     [ -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" ] && rm -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" && echo "    → Removed old AD certificate"
@@ -518,15 +608,30 @@ print_summary() {
     echo ""
     echo "$(t env_file_location) ${PROJECT_ROOT}/.env"
     echo ""
-    echo "$(t next_steps):"
-    echo "  $(t next_step_compose)"
-    echo "  $(t next_step_http_access)"
-    echo "  $(t next_step_certificates)"
-    echo "  $(t next_step_nginx)"
-    echo "  $(t next_step_https_access)"
-    echo ""
-    echo "${YELLOW}NOTE:${NC} Nginx will not start automatically during initial installation."
-    echo "      Access the application via HTTP (port 3000 or 8000) to configure certificates."
+    
+    # Check if certificate exists
+    if [ -f "${APP_BASE_DIR}/docker/nginx/ssl/cert.pem" ] && [ -f "${APP_BASE_DIR}/docker/nginx/ssl/key.pem" ]; then
+        echo "${GREEN}✓${NC} Self-signed SSL certificate generated"
+        echo ""
+        echo "$(t next_steps):"
+        echo "  $(t next_step_compose_https)"
+        echo "  $(t next_step_https_access)"
+        echo "  $(t next_step_replace_certificate)"
+        echo ""
+        echo "${YELLOW}NOTE:${NC} $(t certificate_note)"
+        echo "      $(t certificate_warning)"
+        echo "      $(t certificate_replace_note)"
+    else
+        echo "$(t next_steps):"
+        echo "  $(t next_step_compose)"
+        echo "  $(t next_step_http_access)"
+        echo "  $(t next_step_certificates)"
+        echo "  $(t next_step_nginx)"
+        echo "  $(t next_step_https_access)"
+        echo ""
+        echo "${YELLOW}NOTE:${NC} No SSL certificate generated. Nginx will not start automatically."
+        echo "      Access the application via HTTP (port 3000 or 8000) to configure certificates."
+    fi
     echo ""
 }
 
@@ -539,8 +644,30 @@ main() {
     cleanup_existing_environment
     collect_user_input
     generate_secrets
-    create_env_file
+    
+    # Create directories first (needed for certificate generation)
     create_directories
+    
+    # Generate self-signed certificate if domain/hostname is available
+    CERTIFICATE_GENERATED=0
+    if [ -n "$APP_DOMAIN" ] && [ "$APP_DOMAIN" != "localhost" ]; then
+        if generate_self_signed_certificate "$APP_DOMAIN"; then
+            CERTIFICATE_GENERATED=1
+        fi
+    else
+        # Try to get hostname from system as fallback
+        local system_hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo "")
+        if [ -n "$system_hostname" ] && [ "$system_hostname" != "localhost" ] && [ "$system_hostname" != "localhost.localdomain" ]; then
+            if generate_self_signed_certificate "$system_hostname"; then
+                CERTIFICATE_GENERATED=1
+            fi
+        else
+            echo "${YELLOW}⚠${NC} No domain/hostname provided, skipping self-signed certificate generation"
+            echo "    You can generate it later via UI (Settings → General → Nginx SSL Certificates)"
+        fi
+    fi
+    
+    create_env_file
     setup_syslog
     set_permissions
     print_summary

@@ -716,7 +716,7 @@ const translations: Record<Language, Record<string, string>> = {
     'iam.userType': 'Kullanıcı Tipi',
     
     // Login
-    'login.title': 'DataCop Enterprise Platform',
+    'login.title': 'DttAdvance Enterprise Platform',
     'login.subtitle': 'Lütfen giriş yapın',
     'login.username': 'Kullanıcı Adı',
     'login.password': 'Şifre',
@@ -1902,7 +1902,7 @@ const translations: Record<Language, Record<string, string>> = {
     'iam.userType': 'User Type',
     
     // Login
-    'login.title': 'DataCop Enterprise Platform',
+    'login.title': 'DttAdvance Enterprise Platform',
     'login.subtitle': 'Please log in',
     'login.username': 'Username',
     'login.password': 'Password',

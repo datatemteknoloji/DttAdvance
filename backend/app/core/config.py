@@ -20,7 +20,7 @@ logger = get_logger(__name__)
 
 class Settings(BaseSettings):
     # ========== APPLICATION CONFIG ==========
-    APP_NAME: str = Field(default="DTTAdvance Enterprise Platform", description="Application name")
+    APP_NAME: str = Field(default="DttAdvance Enterprise Platform", description="Application name")
     APP_VERSION: str = Field(default="1.0.0", description="Application version")
     APP_BASE_DIR: str = Field(default="/datacop", description="Application base directory")
     APP_HOSTNAME: Optional[str] = Field(default=None, description="Application hostname (auto-detect if None)")
