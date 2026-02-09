@@ -129,13 +129,13 @@ class PDFService:
 <body>
     <div class="header">
         <h1>{title}</h1>
-        <p class="date">DataCop Enterprise Platform - {datetime.now().strftime('%Y-%m-%d')}</p>
+        <p class="date">DttAdvance Enterprise Platform - {datetime.now().strftime('%Y-%m-%d')}</p>
     </div>
     <div class="content">
         {content}
     </div>
     <div class="footer">
-        <p>DataCop Enterprise Platform &copy; {datetime.now().year}</p>
+        <p>DttAdvance Enterprise Platform &copy; {datetime.now().year}</p>
     </div>
 </body>
 </html>
@@ -1860,7 +1860,6 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>IAM (Identity and Access Management):</strong> Active Directory entegrasyonu, kullanıcı/grup yönetimi, rol tabanlı erişim kontrolü</li>
     <li><strong>Performans İzleme:</strong> VM performans metrikleri, Grafana entegrasyonu</li>
     <li><strong>Güvenlik:</strong> SSO (Single Sign-On), MFA (Multi-Factor Authentication), audit logging</li>
-    <li><strong>Otomasyon:</strong> Zamanlanmış görevler, otomatik senkronizasyon</li>
 </ul>
 
 <h2>2. Sistem Gereksinimleri</h2>
@@ -2631,7 +2630,6 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
 
 <h3>12.3 Grafana Entegrasyonu</h3>
 <ul>
-    <li><strong>Node Exporter:</strong> VM'lerde çalışan Node Exporter'dan metrikler</li>
     <li><strong>Prometheus-vmware:</strong> VMware exporter'dan VM metrikleri</li>
     <li><strong>Grafana Dashboards:</strong> VM Performance ve VM Monitoring sayfalarında kullanılır</li>
 </ul>
@@ -2690,7 +2688,6 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>IAM (Identity and Access Management):</strong> Active Directory integration, user/group management, role-based access control</li>
     <li><strong>Performance Monitoring:</strong> VM performance metrics, Grafana integration</li>
     <li><strong>Security:</strong> SSO (Single Sign-On), MFA (Multi-Factor Authentication), audit logging</li>
-    <li><strong>Automation:</strong> Scheduled tasks, automatic synchronization</li>
 </ul>
 
 <h2>2. System Requirements</h2>
@@ -3461,7 +3458,6 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
 
 <h3>12.3 Grafana Integration</h3>
 <ul>
-    <li><strong>Node Exporter:</strong> Metrics from Node Exporter running on VMs</li>
     <li><strong>Prometheus-vmware:</strong> VM metrics from VMware exporter</li>
     <li><strong>Grafana Dashboards:</strong> Used in VM Performance and VM Monitoring pages</li>
 </ul>
