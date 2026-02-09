@@ -105,3 +105,39 @@ celerybeat.pid
 # Git backup
 .git.backup/
 
+# Deployment packages (müşteri ortamına gönderilecek paketler)
+deployment_packages/
+
+# Development/Test Files (GitHub'da tutulmamalı)
+test_*.py
+test_*.sh
+TEST_*.md
+TEST_RESULTS*.md
+test-*.ps1
+vms.json
+
+# Cursor IDE Files
+.cursorignore
+.cursorrules
+cursor_*.md
+docs/cursor_*.md
+
+# Development Documentation (müşteri için gerekli değil)
+CHROME_EXTENSION_ERRORS.md
+FRONTEND_TROUBLESHOOTING.md
+WEBSOCKET_FIX_PLAN.md
+TEST_CORS_HARDENING.md
+TEST_CSRF_*.md
+TEST_WEBSOCKET_SECURITY.md
+DEPENDENCIES.md
+NGINX.md
+START.md
+RHEL9_SETUP.md
+
+# Restore Scripts (development için)
+restore_*.sh
+
+# HTML/PDF Guides (opsiyonel, eğer sadece development için ise)
+PRODUCTION_INSTALLATION_GUIDE.html
+PRODUCTION_INSTALLATION_GUIDE.pdf
+
