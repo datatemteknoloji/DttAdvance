@@ -398,8 +398,65 @@ async def login(
     mfa_remember_token: Optional[str] = Cookie(None)
 ):
     """
-    Standard username/password login.
-    Falls back to this when SSO is not available.
+    Standard username/password login endpoint.
+    
+    Authenticates a user with username and password. Supports both local users and AD users.
+    Falls back to this endpoint when SSO is not available or disabled.
+    
+    **Request:**
+    - Content-Type: `application/x-www-form-urlencoded`
+    - Body parameters:
+      - `username` (required): Username (local user or AD username)
+      - `password` (required): User password
+    
+    **Response (200 OK):**
+    ```json
+    {
+      "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+      "token_type": "bearer",
+      "role": "admin",
+      "username": "root",
+      "requires_mfa": false
+    }
+    ```
+    
+    **Response (200 OK - MFA Required):**
+    ```json
+    {
+      "requires_mfa": true,
+      "requires_mfa_setup": false,
+      "mfa_token": "temporary-mfa-token-for-verification"
+    }
+    ```
+    
+    **Error Responses:**
+    - `401 Unauthorized`: Invalid username or password
+    - `429 Too Many Requests`: Rate limit exceeded (too many failed login attempts)
+    - `500 Internal Server Error`: Server error during authentication
+    
+    **Rate Limiting:**
+    - 5 requests per minute per username/IP
+    - Failed attempts are tracked and may result in temporary lockout
+    
+    **Authentication Flow:**
+    1. Check rate limiting
+    2. Authenticate user (local or AD)
+    3. Check MFA requirements
+    4. Return access token or MFA challenge
+    
+    **Examples:**
+    
+    ```bash
+    # Local user login
+    curl -X POST "http://localhost:8000/api/v1/auth/login" \
+      -H "Content-Type: application/x-www-form-urlencoded" \
+      -d "username=root&password=root123"
+    
+    # AD user login
+    curl -X POST "http://localhost:8000/api/v1/auth/login" \
+      -H "Content-Type: application/x-www-form-urlencoded" \
+      -d "username=user@domain.local&password=password123"
+    ```
     """
     try:
         # Username ve password'u temizle

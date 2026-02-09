@@ -339,7 +339,50 @@ async def list_vms(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """VM listesi (RBAC filtreli)"""
+    """
+    Get list of VMs with RBAC filtering.
+    
+    Returns all VMs that the current user has access to based on IAM permissions.
+    Admin users see all VMs, customer users see only VMs assigned to their host targets.
+    
+    **Authentication:** Required (JWT token)
+    
+    **Authorization:**
+    - Admin users: See all VMs
+    - Customer users: See only VMs with matching host targets
+    
+    **Response (200 OK):**
+    ```json
+    [
+      {
+        "id": 1,
+        "name": "VM-001",
+        "vcenter_name": "VCENTER01",
+        "ip_address": "192.168.1.100",
+        "power_state": "POWERED_ON",
+        "cpu_count": 4,
+        "memory_mb": 8192,
+        "os_version": "Ubuntu 22.04",
+        "tags": [{"name": "environment", "value": "production"}],
+        "iso_mounted": false,
+        "iso_mounted_path": null,
+        "disk_count": 2,
+        "disk_total_gb": 100.5,
+        "vm_tools_version": "12.0.0"
+      }
+    ]
+    ```
+    
+    **Error Responses:**
+    - `401 Unauthorized`: Missing or invalid authentication token
+    - `403 Forbidden`: User does not have permission to view VMs
+    
+    **Example:**
+    ```bash
+    curl -X GET "http://localhost:8000/api/v1/vms" \
+      -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+    ```
+    """
     vm_service = VMService(db)
     vms = vm_service.get_all_vms(user=current_user)
     
@@ -454,7 +497,52 @@ async def get_vm(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """VM detayları"""
+    """
+    Get detailed information about a specific VM.
+    
+    Returns detailed VM information including power state, hardware configuration,
+    and metadata. Access is controlled by IAM permissions (host targets).
+    
+    **Authentication:** Required (JWT token)
+    
+    **Authorization:**
+    - Admin users: Can access any VM
+    - Customer users: Can only access VMs with matching host targets
+    
+    **Path Parameters:**
+    - `vm_id` (integer, required): VM ID
+    
+    **Response (200 OK):**
+    ```json
+    {
+      "id": 1,
+      "name": "VM-001",
+      "vcenter_name": "VCENTER01",
+      "ip_address": "192.168.1.100",
+      "power_state": "POWERED_ON",
+      "cpu_count": 4,
+      "memory_mb": 8192,
+      "os_version": "Ubuntu 22.04",
+      "tags": [{"name": "environment", "value": "production"}],
+      "iso_mounted": false,
+      "iso_mounted_path": null,
+      "disk_count": 2,
+      "disk_total_gb": 100.5,
+      "vm_tools_version": "12.0.0"
+    }
+    ```
+    
+    **Error Responses:**
+    - `401 Unauthorized`: Missing or invalid authentication token
+    - `403 Forbidden`: User does not have permission to access this VM
+    - `404 Not Found`: VM not found or user does not have access
+    
+    **Example:**
+    ```bash
+    curl -X GET "http://localhost:8000/api/v1/vms/1" \
+      -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+    ```
+    """
     vm_service = VMService(db)
     vm = vm_service.get_vm_by_id(vm_id, user=current_user)
     
@@ -561,7 +649,58 @@ async def power_action(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """VM power işlemleri - Tüm power seçenekleri için tek endpoint"""
+    """
+    Perform power operations on a VM (power on, off, restart, suspend).
+    
+    This endpoint supports all power operations: power on, power off, restart, and suspend.
+    Access and permissions are controlled by IAM (host targets and host permissions).
+    
+    **Authentication:** Required (JWT token)
+    
+    **Authorization:**
+    - Admin users: Can perform power operations on any VM
+    - Customer users: Must have power permission and matching host targets
+    
+    **Request Body:**
+    ```json
+    {
+      "vm_id": 1,
+      "action": "power_on"  // Options: "power_on", "power_off", "restart", "suspend"
+    }
+    ```
+    
+    **Response (200 OK):**
+    ```json
+    {
+      "success": true,
+      "message": "VM power operation completed successfully",
+      "vm_id": 1,
+      "action": "power_on",
+      "power_state": "POWERED_ON"
+    }
+    ```
+    
+    **Error Responses:**
+    - `400 Bad Request`: Invalid action or VM ID
+    - `401 Unauthorized`: Missing or invalid authentication token
+    - `403 Forbidden`: User does not have power permission for this VM
+    - `404 Not Found`: VM not found or user does not have access
+    - `500 Internal Server Error`: vCenter connection error or operation failed
+    
+    **Power Actions:**
+    - `power_on`: Start the VM
+    - `power_off`: Shut down the VM (hard shutdown)
+    - `restart`: Restart the VM
+    - `suspend`: Suspend the VM
+    
+    **Example:**
+    ```bash
+    curl -X POST "http://localhost:8000/api/v1/vms/power" \
+      -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"vm_id": 1, "action": "power_on"}'
+    ```
+    """
     vm_service = VMService(db)
     
     # Önce VM'yi al (audit log için VM adını kullanacağız)
@@ -911,7 +1050,66 @@ async def create_snapshot(
     current_user: User = Depends(get_current_user),
     language: str = Query("tr", description="Kullanıcı dili (tr/en)"),
 ):
-    """Snapshot oluştur (async task ile)"""
+    """
+    Create a VM snapshot (asynchronous operation).
+    
+    Creates a snapshot of a VM. This is an asynchronous operation that runs in the background.
+    The operation returns a task ID that can be used to track progress.
+    
+    **Authentication:** Required (JWT token)
+    
+    **Authorization:**
+    - Admin users: Can create snapshots for any VM
+    - Customer users: Must have snapshot permission and matching host targets
+    
+    **Request Body:**
+    ```json
+    {
+      "vm_id": 1,
+      "snapshot_name": "Pre-update snapshot",
+      "description": "Snapshot before system update",
+      "include_memory": false
+    }
+    ```
+    
+    **Query Parameters:**
+    - `language` (string, optional): User language for messages ("tr" or "en", default: "tr")
+    
+    **Response (200 OK):**
+    ```json
+    {
+      "task_id": "snapshot-task-12345",
+      "status": "started",
+      "message": "Snapshot creation started",
+      "vm_id": 1
+    }
+    ```
+    
+    **Error Responses:**
+    - `400 Bad Request`: Invalid request parameters
+    - `401 Unauthorized`: Missing or invalid authentication token
+    - `403 Forbidden`: User does not have snapshot permission for this VM
+    - `404 Not Found`: VM not found or user does not have access
+    - `500 Internal Server Error`: vCenter connection error or operation failed
+    
+    **Note:**
+    - Snapshot creation is asynchronous. Use the returned `task_id` to check progress.
+    - `include_memory` option creates a memory snapshot (larger, but preserves VM state)
+    - Without `include_memory`, only disk state is saved
+    
+    **Example:**
+    ```bash
+    curl -X POST "http://localhost:8000/api/v1/vms/snapshot?language=en" \
+      -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "vm_id": 1,
+        "snapshot_name": "Pre-update snapshot",
+        "description": "Snapshot before system update",
+        "include_memory": false
+      }'
+    ```
+    """
     vm_service = VMService(db)
     
     # Önce VM'yi al (permission kontrolü için)

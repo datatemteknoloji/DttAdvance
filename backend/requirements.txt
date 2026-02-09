@@ -63,3 +63,8 @@ sqlmap>=1.7.0  # Docker Python client for managing containers (compatible with D
 jinja2==3.1.2  # Template engine for email templates
 email-validator==2.1.1  # Email validation for Pydantic EmailStr
 
+# Testing
+pytest==7.4.3
+pytest-asyncio==0.21.1
+httpx==0.25.2  # Already listed above, but needed for TestClient
+
