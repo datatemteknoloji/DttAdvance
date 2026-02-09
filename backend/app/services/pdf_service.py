@@ -4,8 +4,9 @@ Generates PDF documentation for SSO and MFA setup using WeasyPrint
 """
 import io
 import os
+import re
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List, Tuple
 
 from app.core.logging import get_logger
 
@@ -98,7 +99,11 @@ class PDFService:
             raise RuntimeError("WeasyPrint is not installed")
         
         content = self._get_general_setup_content(language)
-        html_content = self._wrap_html(content, self._get_general_setup_title(language))
+        # Generate table of contents from content
+        toc = self._generate_table_of_contents(content, language)
+        # Prepend TOC to content
+        content_with_toc = toc + content
+        html_content = self._wrap_html(content_with_toc, self._get_general_setup_title(language))
         
         return self._generate_pdf(html_content)
     
@@ -286,6 +291,46 @@ body {
         if language == "en":
             return "General Setup and User Guide"
         return "Genel Kurulum ve Kullanım Rehberi"
+    
+    def _generate_table_of_contents(self, content: str, language: str) -> str:
+        """
+        Generate table of contents from HTML content by parsing headings
+        
+        Args:
+            content: HTML content with headings
+            language: 'tr' for Turkish, 'en' for English
+        
+        Returns:
+            HTML table of contents
+        """
+        # Extract headings with their levels, numbers and text
+        headings: List[Tuple[int, str, str]] = []
+        
+        # Pattern to match h2, h3, h4 tags and extract number and text
+        # Matches: <h2>1. Title</h2>, <h3>1.1 Subtitle</h3>, <h4>1.1.1 Sub-subtitle</h4>
+        pattern = r'<h([2-4])>(\d+(?:\.\d+)*)\.\s*(.+?)</h[2-4]>'
+        
+        for match in re.finditer(pattern, content):
+            level = int(match.group(1))  # 2, 3, or 4
+            number = match.group(2)  # e.g., "1", "1.1", "1.1.1"
+            text = match.group(3).strip()  # Title text
+            
+            headings.append((level, number, text))
+        
+        if not headings:
+            return ""
+        
+        # Generate TOC HTML
+        toc_title = "İçindekiler" if language == "tr" else "Table of Contents"
+        toc_html = f'<h2>{toc_title}</h2>\n<ol>\n'
+        
+        for level, number, text in headings:
+            # Format: 1. Title, 1.1 Subtitle, 1.1.1 Sub-subtitle
+            toc_html += f'<li><strong>{number}. {text}</strong></li>\n'
+        
+        toc_html += '</ol>\n'
+        
+        return toc_html
     
     def _get_sso_content(self, language: str) -> str:
         """Get SSO documentation content"""
@@ -1846,26 +1891,6 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     def _get_general_setup_content_tr(self) -> str:
         """Turkish general setup guide content"""
         return """
-<h2>İçindekiler</h2>
-<ol>
-    <li><strong>Uygulama Hakkında</strong> - Uygulamanın amacı ve temel özellikleri</li>
-    <li><strong>Sistem Gereksinimleri</strong> - Donanım, yazılım ve dış bağımlılık gereksinimleri</li>
-    <li><strong>Port Gereksinimleri</strong> - Dış portlar, vCenter, AD, SMTP ve internal portlar</li>
-    <li><strong>Ortam Hazırlığı</strong> - İşletim sistemi kurulumu, güncelleme ve Docker kurulumu</li>
-    <li><strong>Uygulama Kurulumu</strong> - Uygulamanın kurulum adımları</li>
-    <li><strong>vCenter Yönetimi</strong> - vCenter ekleme, kullanıcı yetkileri ve işlemler</li>
-    <li><strong>VM Listesi Yönetimi</strong> - Admin ve Customer panel VM listesi işlemleri</li>
-    <li><strong>VM Performans İzleme</strong> - VM Performance sayfası ve çalışma mantığı</li>
-    <li><strong>VM Monitoring</strong> - VM Monitoring sayfası ve çalışma mantığı</li>
-    <li><strong>IAM Modülü</strong> - Kullanıcı/grup yönetimi, AD konfigürasyonu ve yetkiler</li>
-    <li><strong>Güvenlik Ayarları</strong> - SSO, MFA, Security Config, Certificates, Nginx SSL, Email Settings</li>
-    <li><strong>Audit Logs</strong> - Audit log sayfası ve çalışma mantığı</li>
-    <li><strong>Settings Sayfası</strong> - Profile, General, Encryption Keys, Backup tab'ları</li>
-    <li><strong>Ek Bilgiler</strong> - WebSocket, Celery background tasks, Grafana entegrasyonu</li>
-    <li><strong>Sorun Giderme</strong> - vCenter, AD ve VM işlem sorunları</li>
-    <li><strong>Destek ve Kaynaklar</strong> - Yardım menüsü ve log dosyaları</li>
-</ol>
-
 <h2>1. Uygulama Hakkında</h2>
 <p>
     Bu uygulama, VMware vCenter ortamlarında sanal makine (VM) yönetimi, izleme ve otomasyon 
@@ -2410,7 +2435,7 @@ sudo ss -tuln | grep :443
     Uygulama dosyaları aşağıdaki yapıda olmalıdır:
 </p>
 <pre>
-/datacop/
+app_directory/
 ├── docker-compose.yml
 ├── .env.example
 ├── backend/
@@ -2435,22 +2460,23 @@ sudo ss -tuln | grep :443
 </p>
 <pre>
 # SCP ile aktarım örneği
-scp -r /local/path/to/datacop root@server-ip:/datacop
+scp -r /local/path/to/app_directory root@server-ip:app_directory
 
 # veya SFTP ile
 sftp root@server-ip
-put -r /local/path/to/datacop /datacop
+put -r /local/path/to/app_directory app_directory
 </pre>
 
 <h3>5.3 Kurulum Script'i Çalıştırma</h3>
 <p>
-    Uygulama, kurulum script'i ile otomatik olarak yapılandırılır:
+    Uygulama, kurulum script'i ile otomatik olarak yapılandırılır. 
+    Script, kurulum sürecini adım adım yönetir ve gerekli tüm yapılandırmaları otomatik olarak yapar.
 </p>
 
-<h4>5.3.1 Kurulum Script'i</h4>
+<h4>5.3.1 Kurulum Script'i Çalıştırma</h4>
 <pre>
 # Kurulum dizinine git
-cd /datacop
+cd app_directory
 
 # Kurulum script'ini çalıştırılabilir yap
 chmod +x scripts/install.sh
@@ -2459,68 +2485,119 @@ chmod +x scripts/install.sh
 sudo ./scripts/install.sh
 </pre>
 
-<h4>5.3.2 Kurulum Script'i Parametreleri</h4>
+<h4>5.3.2 Dil Seçimi</h4>
 <p>
-    Kurulum script'i sırasında aşağıdaki bilgiler istenir:
+    Script başladığında önce dil seçimi yapılır:
 </p>
 <ul>
-    <li><strong>APP_BASE_DIR:</strong> Uygulama temel dizini (varsayılan: /datacop)</li>
-    <li><strong>APP_NAME:</strong> Uygulama adı (varsayılan: DttAdvance Enterprise Platform)</li>
-    <li><strong>APP_DOMAIN:</strong> Uygulama domain'i (örn: appname.domain.local)</li>
-    <li><strong>ROOT_PASSWORD:</strong> Root kullanıcı şifresi</li>
+    <li><strong>1) English (EN)</strong> - İngilizce</li>
+    <li><strong>2) Türkçe (TR)</strong> - Türkçe</li>
+</ul>
+<p>
+    Varsayılan dil İngilizce'dir.
+</p>
+
+<h4>5.3.3 Kullanıcı Girdileri</h4>
+<p>
+    Script sırasında aşağıdaki bilgiler istenir:
+</p>
+<ul>
+    <li><strong>APP_BASE_DIR:</strong> Uygulama temel dizini (varsayılan: script'in bulunduğu dizin)</li>
+    <li><strong>APP_NAME:</strong> Uygulama adı (varsayılan: DataCop Enterprise Platform)</li>
+    <li><strong>APP_DOMAIN:</strong> Uygulama domain'i (FQDN). Boş bırakılırsa sistem hostname'i otomatik algılanır</li>
+    <li><strong>ROOT_PASSWORD:</strong> Root kullanıcı şifresi (varsayılan: root123)</li>
 </ul>
 
+<h4>5.3.4 Otomatik İşlemler</h4>
+<p>
+    Script aşağıdaki işlemleri otomatik olarak yapar:
+</p>
+<ol>
+    <li><strong>Şifre ve Key Oluşturma:</strong>
+        <ul>
+            <li>Database şifreleri (PostgreSQL, Grafana, Grafana VMware)</li>
+            <li>Güvenlik key'leri (SECRET_KEY, INTERNAL_API_TOKEN, MASTER_ENCRYPTION_KEY)</li>
+            <li>Encryption key (Fernet key)</li>
+            <li>Grafana admin şifresi</li>
+            <li>Redis şifresi</li>
+            <li>OWASP ZAP API key</li>
+        </ul>
+    </li>
+    <li><strong>Dizin Yapısı Oluşturma:</strong>
+        <ul>
+            <li>backend/certs</li>
+            <li>docker/nginx/ssl</li>
+            <li>keytabs</li>
+            <li>backup</li>
+            <li>docker/prometheus/sd</li>
+        </ul>
+    </li>
+    <li><strong>Self-Signed SSL Sertifikası Oluşturma:</strong>
+        <ul>
+            <li>Eğer APP_DOMAIN veya sistem hostname'i mevcutsa, otomatik olarak self-signed sertifika oluşturulur</li>
+            <li>Sertifika wildcard domain desteği ile oluşturulur (örn: *.domain.local)</li>
+            <li>Sertifika ve private key <code>docker/nginx/ssl/</code> dizinine kaydedilir</li>
+        </ul>
+    </li>
+    <li><strong>.env Dosyası Oluşturma:</strong>
+        <ul>
+            <li>Tüm environment variable'lar otomatik oluşturulur</li>
+            <li>Şifreler ve key'ler güvenli şekilde .env dosyasına yazılır</li>
+            <li>.env dosyası izinleri 600 (rw-------) olarak ayarlanır</li>
+        </ul>
+    </li>
+    <li><strong>Syslog/rsyslog Yapılandırması:</strong>
+        <ul>
+            <li>Log dizini oluşturulur: <code>/var/log/$app_name_normalized/</code></li>
+            <li>Audit log dosyası oluşturulur: <code>/var/log/$app_name_normalized/audit.log</code></li>
+            <li>rsyslog konfigürasyonu oluşturulur: <code>/etc/rsyslog.d/50-datacop.conf</code></li>
+            <li>rsyslog servisi yeniden yüklenir</li>
+        </ul>
+    </li>
+    <li><strong>Dosya İzinleri Ayarlama:</strong>
+        <ul>
+            <li>.env dosyası: 600 (rw-------)</li>
+            <li>SSL sertifikaları: uygun izinler</li>
+        </ul>
+    </li>
+</ol>
+
 <div class="note">
-    <strong>Not:</strong> Kurulum script'i otomatik olarak:
-    <ul>
-        <li>.env dosyası oluşturur</li>
-        <li>Gerekli dizinleri oluşturur</li>
-        <li>Dosya izinlerini ayarlar</li>
-        <li>rsyslog yapılandırmasını yapar</li>
-    </ul>
+    <strong>Not:</strong> Script, mevcut ortamı temizler (varsa eski container'lar ve volume'ler). 
+    Bu işlem güvenli bir şekilde yapılır ve sadece mevcut kurulum varsa çalışır.
 </div>
 
-<h3>5.4 SSL Sertifika Yapılandırması</h3>
+<h3>5.4 Container'ları Başlatma</h3>
 <p>
-    İlk kurulumda SSL sertifikaları olmadığı için Nginx başlatılmaz. 
-    Sertifikaları yükledikten sonra Nginx'i başlatın:
+    Kurulum script'i tamamlandıktan sonra container'ları başlatın:
 </p>
 
-<h4>5.4.1 Self-Signed Sertifika (Test İçin)</h4>
-<ol>
-    <li>Uygulamaya root kullanıcı ile giriş yapın (HTTP üzerinden, port 3000 veya 8000)</li>
-    <li>Settings → General → Nginx SSL Certificates sayfasına gidin</li>
-    <li>"Generate Self-Signed Certificate" butonuna tıklayın</li>
-    <li>Domain bilgilerini girin ve sertifikayı oluşturun</li>
-    <li>Nginx container'ını başlatın: <code>docker compose up -d nginx</code></li>
-</ol>
-
-<h4>5.4.2 Production Sertifikası (CSR ile)</h4>
-<ol>
-    <li>Settings → General → Nginx SSL Certificates sayfasına gidin</li>
-    <li>"Generate CSR" butonuna tıklayın</li>
-    <li>Domain ve SAN bilgilerini girin</li>
-    <li>CSR'ı indirin ve CA'ya gönderin</li>
-    <li>CA'dan gelen sertifikayı yükleyin</li>
-    <li>Nginx container'ını başlatın: <code>docker compose up -d nginx</code></li>
-</ol>
-
-<h3>5.5 Container'ları Başlatma</h3>
+<h4>5.4.1 İlk Başlatma</h4>
 <p>
-    SSL sertifikaları yüklendikten sonra tüm container'ları başlatın:
+    Script, self-signed sertifika oluşturulduysa tüm container'ları (Nginx dahil) başlatabilirsiniz:
 </p>
-
-<h4>5.5.1 İlk Başlatma</h4>
 <pre>
-# Tüm container'ları başlat (Nginx hariç, sertifikalar yoksa)
-cd /datacop
+# Tüm container'ları başlat (Nginx dahil, sertifika mevcutsa)
+cd app_directory
 docker compose up -d --build
-
-# Nginx'i başlat (sertifikalar yüklendikten sonra)
-docker compose up -d nginx
 </pre>
 
-<h4>5.5.2 Container Durumunu Kontrol Etme</h4>
+<p>
+    Eğer sertifika oluşturulmadıysa (domain/hostname yoksa), Nginx hariç başlatın:
+</p>
+<pre>
+# Tüm container'ları başlat (Nginx hariç)
+cd app_directory
+docker compose up -d --build --scale nginx=0
+</pre>
+
+<div class="note">
+    <strong>Not:</strong> Script otomatik olarak self-signed sertifika oluşturmaya çalışır. 
+    Eğer domain veya hostname mevcutsa, sertifika otomatik oluşturulur ve tüm container'lar birlikte başlatılabilir. 
+    Sertifika oluşturulamadıysa, HTTP üzerinden (port 3000 veya 8000) erişip UI'dan sertifika oluşturabilirsiniz.
+</div>
+
+<h4>5.4.2 Container Durumunu Kontrol Etme</h4>
 <pre>
 # Tüm container'ların durumunu kontrol et
 docker compose ps
@@ -2532,23 +2609,34 @@ docker compose logs -f
 docker compose logs -f fastapi-backend
 </pre>
 
-<h3>5.6 İlk Giriş</h3>
+<h3>5.5 İlk Giriş</h3>
 <p>
     Uygulama kurulumu tamamlandıktan sonra:
 </p>
 <ol>
-    <li>Tarayıcıda uygulama URL'sine gidin (HTTPS: https://appname.domain.local)</li>
+    <li>Tarayıcıda uygulama URL'sine gidin:
+        <ul>
+            <li><strong>HTTPS:</strong> https://appname.domain.local (sertifika oluşturulduysa)</li>
+            <li><strong>HTTP:</strong> http://server-ip:3000 (frontend) veya http://server-ip:8000 (backend API) (sertifika yoksa)</li>
+        </ul>
+    </li>
     <li>Root kullanıcı ile giriş yapın (kurulum script'inde belirlediğiniz şifre ile)</li>
     <li>İlk girişte root şifresini değiştirmeniz önerilir (Settings → Profile)</li>
     <li>vCenter ve AD yapılandırmasını yapın</li>
 </ol>
 
-<h3>5.7 Kurulum Sonrası Kontroller</h3>
+<div class="note">
+    <strong>Not:</strong> Self-signed sertifika kullanılıyorsa, tarayıcılar güvenlik uyarısı gösterecektir. 
+    Bu normaldir ve "Advanced" → "Proceed to site" ile devam edebilirsiniz. 
+    Production ortamında CA-signed sertifika kullanmanız önerilir.
+</div>
+
+<h3>5.6 Kurulum Sonrası Kontroller</h3>
 <p>
     Kurulum sonrası aşağıdaki kontrolleri yapın:
 </p>
 
-<h4>5.7.1 Container Kontrolleri</h4>
+<h4>5.6.1 Container Kontrolleri</h4>
 <pre>
 # Tüm container'ların çalıştığını kontrol et
 docker compose ps
@@ -2556,7 +2644,7 @@ docker compose ps
 # Her container'ın "Up" durumunda olduğunu doğrulayın
 </pre>
 
-<h4>5.7.2 Servis Kontrolleri</h4>
+<h4>5.6.2 Servis Kontrolleri</h4>
 <pre>
 # Backend API erişilebilirliği
 curl -k https://localhost/api/v1/health
@@ -2568,7 +2656,7 @@ curl -k https://localhost/
 docker compose logs nginx | tail -20
 </pre>
 
-<h4>5.7.3 Database Kontrolleri</h4>
+<h4>5.6.3 Database Kontrolleri</h4>
 <pre>
 # PostgreSQL container'larının çalıştığını kontrol et
 docker compose ps | grep postgres
@@ -2576,6 +2664,20 @@ docker compose ps | grep postgres
 # Database bağlantısını test et (backend container içinden)
 docker compose exec fastapi-backend python -c "from app.core.database import engine; engine.connect(); print('OK')"
 </pre>
+
+<h3>5.7 Production Sertifikası (Opsiyonel)</h3>
+<p>
+    Self-signed sertifika yerine CA-signed sertifika kullanmak istiyorsanız:
+</p>
+<ol>
+    <li>Uygulamaya root kullanıcı ile giriş yapın</li>
+    <li>Settings → General → Nginx SSL Certificates sayfasına gidin</li>
+    <li>"Generate CSR" butonuna tıklayın</li>
+    <li>Domain ve SAN bilgilerini girin</li>
+    <li>CSR'ı indirin ve CA'ya gönderin</li>
+    <li>CA'dan gelen sertifikayı yükleyin</li>
+    <li>Nginx container'ını yeniden başlatın: <code>docker compose restart nginx</code></li>
+</ol>
 
 <h2>6. vCenter Yönetimi</h2>
 
@@ -3135,26 +3237,6 @@ docker compose exec fastapi-backend python -c "from app.core.database import eng
     def _get_general_setup_content_en(self) -> str:
         """English general setup guide content"""
         return """
-<h2>Table of Contents</h2>
-<ol>
-    <li><strong>About the Application</strong> - Application purpose and core features</li>
-    <li><strong>System Requirements</strong> - Hardware, software and external dependency requirements</li>
-    <li><strong>Port Requirements</strong> - External ports, vCenter, AD, SMTP and internal ports</li>
-    <li><strong>Environment Preparation</strong> - Operating system installation, updates and Docker installation</li>
-    <li><strong>Application Installation</strong> - Application installation steps</li>
-    <li><strong>vCenter Management</strong> - vCenter addition, user permissions and operations</li>
-    <li><strong>VM List Management</strong> - Admin and Customer panel VM list operations</li>
-    <li><strong>VM Performance Monitoring</strong> - VM Performance page and how it works</li>
-    <li><strong>VM Monitoring</strong> - VM Monitoring page and how it works</li>
-    <li><strong>IAM Module</strong> - User/group management, AD configuration and permissions</li>
-    <li><strong>Security Settings</strong> - SSO, MFA, Security Config, Certificates, Nginx SSL, Email Settings</li>
-    <li><strong>Audit Logs</strong> - Audit log page and how it works</li>
-    <li><strong>Settings Page</strong> - Profile, General, Encryption Keys, Backup tabs</li>
-    <li><strong>Additional Information</strong> - WebSocket, Celery background tasks, Grafana integration</li>
-    <li><strong>Troubleshooting</strong> - vCenter, AD and VM operation issues</li>
-    <li><strong>Support and Resources</strong> - Help menu and log files</li>
-</ol>
-
 <h2>1. About the Application</h2>
 <p>
     This application is an enterprise platform designed for virtual machine (VM) management, 
@@ -3699,7 +3781,7 @@ sudo ss -tuln | grep :443
     Application files should be in the following structure:
 </p>
 <pre>
-/datacop/
+app_directory/
 ├── docker-compose.yml
 ├── .env.example
 ├── backend/
@@ -3724,22 +3806,23 @@ sudo ss -tuln | grep :443
 </p>
 <pre>
 # SCP transfer example
-scp -r /local/path/to/datacop root@server-ip:/datacop
+scp -r /local/path/to/app_directory root@server-ip:app_directory
 
 # or using SFTP
 sftp root@server-ip
-put -r /local/path/to/datacop /datacop
+put -r /local/path/to/app_directory app_directory
 </pre>
 
 <h3>5.3 Running Installation Script</h3>
 <p>
-    The application is configured automatically with the installation script:
+    The application is configured automatically with the installation script. 
+    The script manages the installation process step by step and automatically performs all necessary configurations.
 </p>
 
-<h4>5.3.1 Installation Script</h4>
+<h4>5.3.1 Running Installation Script</h4>
 <pre>
 # Go to installation directory
-cd /datacop
+cd app_directory
 
 # Make installation script executable
 chmod +x scripts/install.sh
@@ -3748,68 +3831,119 @@ chmod +x scripts/install.sh
 sudo ./scripts/install.sh
 </pre>
 
-<h4>5.3.2 Installation Script Parameters</h4>
+<h4>5.3.2 Language Selection</h4>
 <p>
-    The following information is requested during the installation script:
+    When the script starts, language selection is made first:
 </p>
 <ul>
-    <li><strong>APP_BASE_DIR:</strong> Application base directory (default: /datacop)</li>
-    <li><strong>APP_NAME:</strong> Application name (default: DttAdvance Enterprise Platform)</li>
-    <li><strong>APP_DOMAIN:</strong> Application domain (e.g., appname.domain.local)</li>
-    <li><strong>ROOT_PASSWORD:</strong> Root user password</li>
+    <li><strong>1) English (EN)</strong> - English</li>
+    <li><strong>2) Türkçe (TR)</strong> - Turkish</li>
+</ul>
+<p>
+    Default language is English.
+</p>
+
+<h4>5.3.3 User Inputs</h4>
+<p>
+    The following information is requested during the script:
+</p>
+<ul>
+    <li><strong>APP_BASE_DIR:</strong> Application base directory (default: directory where script is located)</li>
+    <li><strong>APP_NAME:</strong> Application name (default: DataCop Enterprise Platform)</li>
+    <li><strong>APP_DOMAIN:</strong> Application domain (FQDN). If left empty, system hostname is auto-detected</li>
+    <li><strong>ROOT_PASSWORD:</strong> Root user password (default: root123)</li>
 </ul>
 
+<h4>5.3.4 Automatic Operations</h4>
+<p>
+    The script automatically performs the following operations:
+</p>
+<ol>
+    <li><strong>Password and Key Generation:</strong>
+        <ul>
+            <li>Database passwords (PostgreSQL, Grafana, Grafana VMware)</li>
+            <li>Security keys (SECRET_KEY, INTERNAL_API_TOKEN, MASTER_ENCRYPTION_KEY)</li>
+            <li>Encryption key (Fernet key)</li>
+            <li>Grafana admin password</li>
+            <li>Redis password</li>
+            <li>OWASP ZAP API key</li>
+        </ul>
+    </li>
+    <li><strong>Directory Structure Creation:</strong>
+        <ul>
+            <li>backend/certs</li>
+            <li>docker/nginx/ssl</li>
+            <li>keytabs</li>
+            <li>backup</li>
+            <li>docker/prometheus/sd</li>
+        </ul>
+    </li>
+    <li><strong>Self-Signed SSL Certificate Generation:</strong>
+        <ul>
+            <li>If APP_DOMAIN or system hostname is available, self-signed certificate is automatically generated</li>
+            <li>Certificate is created with wildcard domain support (e.g., *.domain.local)</li>
+            <li>Certificate and private key are saved to <code>docker/nginx/ssl/</code> directory</li>
+        </ul>
+    </li>
+    <li><strong>.env File Creation:</strong>
+        <ul>
+            <li>All environment variables are automatically created</li>
+            <li>Passwords and keys are securely written to .env file</li>
+            <li>.env file permissions are set to 600 (rw-------)</li>
+        </ul>
+    </li>
+    <li><strong>Syslog/rsyslog Configuration:</strong>
+        <ul>
+            <li>Log directory is created: <code>/var/log/$app_name_normalized/</code></li>
+            <li>Audit log file is created: <code>/var/log/$app_name_normalized/audit.log</code></li>
+            <li>rsyslog configuration is created: <code>/etc/rsyslog.d/50-datacop.conf</code></li>
+            <li>rsyslog service is reloaded</li>
+        </ul>
+    </li>
+    <li><strong>File Permissions Setting:</strong>
+        <ul>
+            <li>.env file: 600 (rw-------)</li>
+            <li>SSL certificates: appropriate permissions</li>
+        </ul>
+    </li>
+</ol>
+
 <div class="note">
-    <strong>Note:</strong> The installation script automatically:
-    <ul>
-        <li>Creates .env file</li>
-        <li>Creates required directories</li>
-        <li>Sets file permissions</li>
-        <li>Configures rsyslog</li>
-    </ul>
+    <strong>Note:</strong> The script cleans existing environment (if old containers and volumes exist). 
+    This operation is performed safely and only runs if an existing installation is found.
 </div>
 
-<h3>5.4 SSL Certificate Configuration</h3>
+<h3>5.4 Starting Containers</h3>
 <p>
-    On first installation, Nginx is not started because SSL certificates are not available. 
-    After uploading certificates, start Nginx:
+    After the installation script is completed, start the containers:
 </p>
 
-<h4>5.4.1 Self-Signed Certificate (For Testing)</h4>
-<ol>
-    <li>Log in to the application with root user (via HTTP, port 3000 or 8000)</li>
-    <li>Go to Settings → General → Nginx SSL Certificates page</li>
-    <li>Click "Generate Self-Signed Certificate" button</li>
-    <li>Enter domain information and create certificate</li>
-    <li>Start Nginx container: <code>docker compose up -d nginx</code></li>
-</ol>
-
-<h4>5.4.2 Production Certificate (With CSR)</h4>
-<ol>
-    <li>Go to Settings → General → Nginx SSL Certificates page</li>
-    <li>Click "Generate CSR" button</li>
-    <li>Enter domain and SAN information</li>
-    <li>Download CSR and send to CA</li>
-    <li>Upload certificate received from CA</li>
-    <li>Start Nginx container: <code>docker compose up -d nginx</code></li>
-</ol>
-
-<h3>5.5 Starting Containers</h3>
+<h4>5.4.1 Initial Startup</h4>
 <p>
-    After SSL certificates are uploaded, start all containers:
+    If the script generated a self-signed certificate, you can start all containers (including Nginx):
 </p>
-
-<h4>5.5.1 Initial Startup</h4>
 <pre>
-# Start all containers (except Nginx, if certificates are not available)
-cd /datacop
+# Start all containers (including Nginx, if certificate exists)
+cd app_directory
 docker compose up -d --build
-
-# Start Nginx (after certificates are uploaded)
-docker compose up -d nginx
 </pre>
 
-<h4>5.5.2 Checking Container Status</h4>
+<p>
+    If certificate was not generated (no domain/hostname), start without Nginx:
+</p>
+<pre>
+# Start all containers (except Nginx)
+cd app_directory
+docker compose up -d --build --scale nginx=0
+</pre>
+
+<div class="note">
+    <strong>Note:</strong> The script automatically attempts to generate a self-signed certificate. 
+    If domain or hostname is available, certificate is automatically generated and all containers can be started together. 
+    If certificate generation failed, you can access via HTTP (port 3000 or 8000) and create certificate from UI.
+</div>
+
+<h4>5.4.2 Checking Container Status</h4>
 <pre>
 # Check status of all containers
 docker compose ps
@@ -3821,23 +3955,34 @@ docker compose logs -f
 docker compose logs -f fastapi-backend
 </pre>
 
-<h3>5.6 First Login</h3>
+<h3>5.5 First Login</h3>
 <p>
     After application installation is complete:
 </p>
 <ol>
-    <li>Navigate to application URL in browser (HTTPS: https://appname.domain.local)</li>
+    <li>Navigate to application URL in browser:
+        <ul>
+            <li><strong>HTTPS:</strong> https://appname.domain.local (if certificate was generated)</li>
+            <li><strong>HTTP:</strong> http://server-ip:3000 (frontend) or http://server-ip:8000 (backend API) (if no certificate)</li>
+        </ul>
+    </li>
     <li>Log in with root user (password set during installation script)</li>
     <li>It is recommended to change root password on first login (Settings → Profile)</li>
     <li>Configure vCenter and AD</li>
 </ol>
 
-<h3>5.7 Post-Installation Checks</h3>
+<div class="note">
+    <strong>Note:</strong> If using self-signed certificate, browsers will show a security warning. 
+    This is normal and you can proceed by clicking "Advanced" → "Proceed to site". 
+    It is recommended to use CA-signed certificate in production environments.
+</div>
+
+<h3>5.6 Post-Installation Checks</h3>
 <p>
     After installation, perform the following checks:
 </p>
 
-<h4>5.7.1 Container Checks</h4>
+<h4>5.6.1 Container Checks</h4>
 <pre>
 # Check all containers are running
 docker compose ps
@@ -3845,7 +3990,7 @@ docker compose ps
 # Verify each container is in "Up" status
 </pre>
 
-<h4>5.7.2 Service Checks</h4>
+<h4>5.6.2 Service Checks</h4>
 <pre>
 # Backend API accessibility
 curl -k https://localhost/api/v1/health
@@ -3857,7 +4002,7 @@ curl -k https://localhost/
 docker compose logs nginx | tail -20
 </pre>
 
-<h4>5.7.3 Database Checks</h4>
+<h4>5.6.3 Database Checks</h4>
 <pre>
 # Check PostgreSQL containers are running
 docker compose ps | grep postgres
@@ -3865,6 +4010,20 @@ docker compose ps | grep postgres
 # Test database connection (from backend container)
 docker compose exec fastapi-backend python -c "from app.core.database import engine; engine.connect(); print('OK')"
 </pre>
+
+<h3>5.7 Production Certificate (Optional)</h3>
+<p>
+    If you want to use CA-signed certificate instead of self-signed certificate:
+</p>
+<ol>
+    <li>Log in to the application with root user</li>
+    <li>Go to Settings → General → Nginx SSL Certificates page</li>
+    <li>Click "Generate CSR" button</li>
+    <li>Enter domain and SAN information</li>
+    <li>Download CSR and send to CA</li>
+    <li>Upload certificate received from CA</li>
+    <li>Restart Nginx container: <code>docker compose restart nginx</code></li>
+</ol>
 
 <h2>6. vCenter Management</h2>
 
