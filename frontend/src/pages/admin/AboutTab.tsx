@@ -201,6 +201,7 @@ const AboutTab: React.FC = () => {
             <Chip
               label={getLicenseStatusLabel(aboutInfo.license_status)}
               color={getLicenseStatusColor(aboutInfo.license_status) as any}
+              variant="filled"
               size="small"
               icon={
                 aboutInfo.license_status === 'active' ? (
@@ -211,6 +212,21 @@ const AboutTab: React.FC = () => {
                   <InfoIcon />
                 )
               }
+              sx={{
+                fontWeight: 600,
+                ...(aboutInfo.license_status === 'active' && {
+                  backgroundColor: theme.palette.success.main,
+                  color: theme.palette.success.contrastText,
+                }),
+                ...(aboutInfo.license_status === 'grace_period' && {
+                  backgroundColor: theme.palette.warning.main,
+                  color: theme.palette.warning.contrastText,
+                }),
+                ...(aboutInfo.license_status === 'locked' && {
+                  backgroundColor: theme.palette.error.main,
+                  color: theme.palette.error.contrastText,
+                }),
+              }}
             />
           </Box>
           {aboutInfo.license_type && (
@@ -252,7 +268,19 @@ const AboutTab: React.FC = () => {
             <Chip
               label={aboutInfo.environment}
               color={aboutInfo.environment === 'production' ? 'success' : 'warning'}
+              variant="filled"
               size="small"
+              sx={{
+                fontWeight: 600,
+                ...(aboutInfo.environment === 'production' && {
+                  backgroundColor: theme.palette.success.main,
+                  color: theme.palette.success.contrastText,
+                }),
+                ...(aboutInfo.environment === 'development' && {
+                  backgroundColor: theme.palette.warning.main,
+                  color: theme.palette.warning.contrastText,
+                }),
+              }}
             />
           </Box>
           {aboutInfo.installation_date && (

@@ -220,10 +220,10 @@ const Settings: React.FC = () => {
           <Tab label={t('settings.generalTab')} />
           <Tab label={t('settings.encryptionKeysTab')} />
           <Tab label={t('settings.licenseTab')} />
-          <Tab label={t('settings.aboutTab')} />
           {isDeveloper(user) && (
             <Tab label={t('settings.backupTab')} />
           )}
+          <Tab label={t('settings.aboutTab')} />
         </Tabs>
       </Box>
 
@@ -433,12 +433,12 @@ const Settings: React.FC = () => {
         <LicenseTab />
       )}
 
-      {activeTab === 4 && (
-        <AboutTab />
+      {activeTab === 4 && isDeveloper(user) && (
+        <BackupSection />
       )}
 
-      {activeTab === 5 && isDeveloper(user) && (
-        <BackupSection />
+      {((activeTab === 4 && !isDeveloper(user)) || (activeTab === 5 && isDeveloper(user))) && (
+        <AboutTab />
       )}
     </Box>
   );
