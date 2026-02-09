@@ -84,6 +84,24 @@ class PDFService:
         
         return self._generate_pdf(html_content)
     
+    def generate_general_setup_guide(self, language: str = "tr") -> bytes:
+        """
+        Generate general setup guide PDF
+        
+        Args:
+            language: 'tr' for Turkish, 'en' for English
+        
+        Returns:
+            PDF file as bytes
+        """
+        if not WEASYPRINT_AVAILABLE:
+            raise RuntimeError("WeasyPrint is not installed")
+        
+        content = self._get_general_setup_content(language)
+        html_content = self._wrap_html(content, self._get_general_setup_title(language))
+        
+        return self._generate_pdf(html_content)
+    
     def _generate_pdf(self, html_content: str) -> bytes:
         """Generate PDF from HTML content"""
         try:
@@ -263,6 +281,12 @@ body {
             return "Multi-Factor Authentication (MFA) Setup Guide"
         return "Çok Faktörlü Kimlik Doğrulama (MFA) Kurulum Rehberi"
     
+    def _get_general_setup_title(self, language: str) -> str:
+        """Get general setup guide title"""
+        if language == "en":
+            return "General Setup and User Guide"
+        return "Genel Kurulum ve Kullanım Rehberi"
+    
     def _get_sso_content(self, language: str) -> str:
         """Get SSO documentation content"""
         if language == "en":
@@ -280,6 +304,12 @@ body {
         if language == "en":
             return self._get_sso_admin_content_en()
         return self._get_sso_admin_content_tr()
+    
+    def _get_general_setup_content(self, language: str) -> str:
+        """Get general setup guide content"""
+        if language == "en":
+            return self._get_general_setup_content_en()
+        return self._get_general_setup_content_tr()
     
     def _get_sso_content_tr(self) -> str:
         """Turkish SSO documentation"""
@@ -864,7 +894,7 @@ automatically. No additional settings are required.</p>
 <h4>Yöntem 1: setspn Komutu ile (PowerShell veya CMD)</h4>
 <pre>
 # Service account için SPN oluştur
-setspn -A HTTP/datacop.domain.com DOMAIN\\svc-datacop
+setspn -A HTTP/appname.domain.com DOMAIN\\svc-datacop
 
 # SPN'in oluşturulduğunu doğrula
 setspn -L DOMAIN\\svc-datacop
@@ -876,12 +906,12 @@ setspn -L DOMAIN\\svc-datacop
     <li>Service account'u bulun</li>
     <li>Sağ tıklayın → Properties</li>
     <li><code>servicePrincipalName</code> özelliğini düzenleyin</li>
-    <li><code>HTTP/datacop.domain.com</code> ekleyin</li>
+    <li><code>HTTP/appname.domain.com</code> ekleyin</li>
 </ol>
 
 <div class="warning">
     <strong>Uyarı:</strong> SPN formatı çok önemlidir. Hostname ve domain adı tam olarak 
-    eşleşmelidir. Örnek: <code>HTTP/datacop.sirket.local</code>
+    eşleşmelidir. Örnek: <code>HTTP/appname.domain.local</code>
 </div>
 
 <h3>3.3 Keytab Dosyası Oluşturma</h3>
@@ -893,7 +923,7 @@ setspn -L DOMAIN\\svc-datacop
     <li>Command Prompt'u <strong>Administrator</strong> olarak açın</li>
     <li>Aşağıdaki komutu çalıştırın:
 <pre>
-ktpass -princ HTTP/datacop.domain.com@DOMAIN.COM ^
+ktpass -princ HTTP/appname.domain.com@DOMAIN.COM ^
        -mapuser DOMAIN\\svc-datacop ^
        -pass PASSWORD ^
        -out C:\\temp\\http.keytab ^
@@ -924,8 +954,8 @@ kinit svc-datacop@DOMAIN.COM
     <li>Keytab oluşturun:
 <pre>
 ktutil
-addent -password -p HTTP/datacop.domain.com@DOMAIN.COM -k 1 -e aes256-cts-hmac-sha1-96
-addent -password -p HTTP/datacop.domain.com@DOMAIN.COM -k 1 -e aes128-cts-hmac-sha1-96
+addent -password -p HTTP/appname.domain.com@DOMAIN.COM -k 1 -e aes256-cts-hmac-sha1-96
+addent -password -p HTTP/appname.domain.com@DOMAIN.COM -k 1 -e aes128-cts-hmac-sha1-96
 wkt http.keytab
 quit
 </pre>
@@ -1012,7 +1042,7 @@ quit
 <div class="note">
     <strong>Not:</strong> Wildcard formatı (<code>*.domain.local</code>) kullanarak, domain'inizin 
     tüm alt domain'lerini ve hostname'lerini tek seferde allowlist'e ekleyebilirsiniz. 
-    Örneğin <code>*.domain.local</code> değeri, <code>datacop.domain.local</code>, 
+    Örneğin <code>*.domain.local</code> değeri, <code>appname.domain.local</code>, 
     <code>server1.domain.local</code> gibi tüm hostname'leri kapsar.
 </div>
 
@@ -1108,7 +1138,7 @@ Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies
 <h4>Adım 8: SSO Testi</h4>
 <ol>
     <li>Group Policy uygulandıktan sonra, client makinede tarayıcıyı açın</li>
-    <li>DataCop uygulamasının URL'sine gidin (örn: <code>https://datacop.domain.local</code>)</li>
+    <li>Uygulamanın URL'sine gidin (örn: <code>https://appname.domain.local</code>)</li>
     <li>SSO'nun otomatik olarak çalıştığını doğrulayın:
         <ul>
             <li>Kullanıcı adı/şifre formu gösterilmemeli</li>
@@ -1188,7 +1218,7 @@ klist -kt /app/keytabs/http.keytab
 <ol>
     <li>Keytab ile ticket almayı test edin:
 <pre>
-kinit -kt /app/keytabs/http.keytab HTTP/datacop.domain.com@DOMAIN.COM
+kinit -kt /app/keytabs/http.keytab HTTP/appname.domain.com@DOMAIN.COM
 klist
 </pre>
     </li>
@@ -1205,7 +1235,7 @@ klist
     <li>Aşağıdaki bilgileri girin:
         <ul>
             <li><strong>Kerberos Realm:</strong> <code>DOMAIN.COM</code> (büyük harfle)</li>
-            <li><strong>Service Principal Name (SPN):</strong> <code>HTTP/datacop.domain.com</code></li>
+            <li><strong>Service Principal Name (SPN):</strong> <code>HTTP/appname.domain.com</code></li>
             <li><strong>Keytab Path:</strong> <code>/app/keytabs/http.keytab</code></li>
         </ul>
     </li>
@@ -1243,8 +1273,8 @@ klist
     </tr>
     <tr>
         <td>"SPN already exists" hatası</td>
-        <td>Mevcut SPN'i kontrol edin: <code>setspn -Q HTTP/datacop.domain.com</code><br>
-        Gerekirse mevcut SPN'i silin: <code>setspn -D HTTP/datacop.domain.com DOMAIN\\user</code></td>
+        <td>Mevcut SPN'i kontrol edin: <code>setspn -Q HTTP/appname.domain.com</code><br>
+        Gerekirse mevcut SPN'i silin: <code>setspn -D HTTP/appname.domain.com DOMAIN\\user</code></td>
     </tr>
     <tr>
         <td>Keytab oluşturulamıyor</td>
@@ -1370,7 +1400,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
 <h4>Method 1: Using setspn Command (PowerShell or CMD)</h4>
 <pre>
 # Create SPN for service account
-setspn -A HTTP/datacop.domain.com DOMAIN\\svc-datacop
+setspn -A HTTP/appname.domain.com DOMAIN\\svc-datacop
 
 # Verify SPN was created
 setspn -L DOMAIN\\svc-datacop
@@ -1382,12 +1412,12 @@ setspn -L DOMAIN\\svc-datacop
     <li>Find the service account</li>
     <li>Right-click → Properties</li>
     <li>Edit the <code>servicePrincipalName</code> property</li>
-    <li>Add <code>HTTP/datacop.domain.com</code></li>
+    <li>Add <code>HTTP/appname.domain.com</code></li>
 </ol>
 
 <div class="warning">
     <strong>Warning:</strong> SPN format is critical. Hostname and domain name must match exactly. 
-    Example: <code>HTTP/datacop.company.local</code>
+    Example: <code>HTTP/appname.domain.local</code>
 </div>
 
 <h3>3.3 Creating Keytab File</h3>
@@ -1399,7 +1429,7 @@ setspn -L DOMAIN\\svc-datacop
     <li>Open Command Prompt as <strong>Administrator</strong></li>
     <li>Run the following command:
 <pre>
-ktpass -princ HTTP/datacop.domain.com@DOMAIN.COM ^
+ktpass -princ HTTP/appname.domain.com@DOMAIN.COM ^
        -mapuser DOMAIN\\svc-datacop ^
        -pass PASSWORD ^
        -out C:\\temp\\http.keytab ^
@@ -1430,8 +1460,8 @@ kinit svc-datacop@DOMAIN.COM
     <li>Create keytab:
 <pre>
 ktutil
-addent -password -p HTTP/datacop.domain.com@DOMAIN.COM -k 1 -e aes256-cts-hmac-sha1-96
-addent -password -p HTTP/datacop.domain.com@DOMAIN.COM -k 1 -e aes128-cts-hmac-sha1-96
+addent -password -p HTTP/appname.domain.com@DOMAIN.COM -k 1 -e aes256-cts-hmac-sha1-96
+addent -password -p HTTP/appname.domain.com@DOMAIN.COM -k 1 -e aes128-cts-hmac-sha1-96
 wkt http.keytab
 quit
 </pre>
@@ -1513,7 +1543,7 @@ quit
 </ol>
 
 <div class="note">
-    <strong>Note:</strong> Using wildcard format (<code>*.domain.local</code>) allows you to add all sub-domains and hostnames of your domain to the allowlist in one go. For example, the value <code>*.domain.local</code> covers <code>datacop.domain.local</code>, <code>server1.domain.local</code>, and all other hostnames.
+    <strong>Note:</strong> Using wildcard format (<code>*.domain.local</code>) allows you to add all sub-domains and hostnames of your domain to the allowlist in one go. For example, the value <code>*.domain.local</code> covers <code>appname.domain.local</code>, <code>server1.domain.local</code>, and all other hostnames.
 </div>
 
 <h4>Step 5: Applying the GPO</h4>
@@ -1604,7 +1634,7 @@ Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies
 <h4>Step 8: SSO Test</h4>
 <ol>
     <li>After Group Policy is applied, open your browser on the client machine</li>
-    <li>Navigate to the DataCop application's URL (e.g., <code>https://datacop.domain.local</code>)</li>
+    <li>Navigate to the application's URL (e.g., <code>https://appname.domain.local</code>)</li>
     <li>Verify that SSO works automatically:
         <ul>
             <li>Username/password form should not be displayed</li>
@@ -1682,7 +1712,7 @@ klist -kt /app/keytabs/http.keytab
 <ol>
     <li>Test getting ticket with keytab:
 <pre>
-kinit -kt /app/keytabs/http.keytab HTTP/datacop.domain.com@DOMAIN.COM
+kinit -kt /app/keytabs/http.keytab HTTP/appname.domain.com@DOMAIN.COM
 klist
 </pre>
     </li>
@@ -1699,7 +1729,7 @@ klist
     <li>Enter the following information:
         <ul>
             <li><strong>Kerberos Realm:</strong> <code>DOMAIN.COM</code> (uppercase)</li>
-            <li><strong>Service Principal Name (SPN):</strong> <code>HTTP/datacop.domain.com</code></li>
+            <li><strong>Service Principal Name (SPN):</strong> <code>HTTP/appname.domain.com</code></li>
             <li><strong>Keytab Path:</strong> <code>/app/keytabs/http.keytab</code></li>
         </ul>
     </li>
@@ -1737,8 +1767,8 @@ klist
     </tr>
     <tr>
         <td>"SPN already exists" error</td>
-        <td>Check existing SPN: <code>setspn -Q HTTP/datacop.domain.com</code><br>
-        If needed, delete existing SPN: <code>setspn -D HTTP/datacop.domain.com DOMAIN\\user</code></td>
+        <td>Check existing SPN: <code>setspn -Q HTTP/appname.domain.com</code><br>
+        If needed, delete existing SPN: <code>setspn -D HTTP/appname.domain.com DOMAIN\\user</code></td>
     </tr>
     <tr>
         <td>Cannot create keytab</td>
@@ -1810,6 +1840,1666 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Kerberos documentation: <code>man krb5.conf</code></li>
     <li>Microsoft SPN documentation: https://docs.microsoft.com/en-us/windows/win32/ad/service-principal-names</li>
     <li>ktpass command help: <code>ktpass /?</code></li>
+</ul>
+"""
+    
+    def _get_general_setup_content_tr(self) -> str:
+        """Turkish general setup guide content"""
+        return """
+<h2>1. Uygulama Hakkında</h2>
+<p>
+    Bu uygulama, VMware vCenter ortamlarında sanal makine (VM) yönetimi, izleme ve otomasyon 
+    işlemlerini gerçekleştirmek için tasarlanmış kurumsal bir platformdur. Uygulama, kullanıcı 
+    yönetimi, yetkilendirme, güvenlik ve performans izleme özellikleri sunar.
+</p>
+
+<h3>1.1 Temel Özellikler</h3>
+<ul>
+    <li><strong>VM Yönetimi:</strong> VM'lerin listelenmesi, güç yönetimi, snapshot işlemleri, ISO mount/disconnect</li>
+    <li><strong>vCenter Entegrasyonu:</strong> Çoklu vCenter desteği, otomatik senkronizasyon</li>
+    <li><strong>IAM (Identity and Access Management):</strong> Active Directory entegrasyonu, kullanıcı/grup yönetimi, rol tabanlı erişim kontrolü</li>
+    <li><strong>Performans İzleme:</strong> VM performans metrikleri, Grafana entegrasyonu</li>
+    <li><strong>Güvenlik:</strong> SSO (Single Sign-On), MFA (Multi-Factor Authentication), audit logging</li>
+    <li><strong>Otomasyon:</strong> Zamanlanmış görevler, otomatik senkronizasyon</li>
+</ul>
+
+<h2>2. Sistem Gereksinimleri</h2>
+
+<h3>2.1 Donanım Gereksinimleri</h3>
+<table>
+    <tr>
+        <th>Kriter</th>
+        <th>Minimum</th>
+        <th>Önerilen</th>
+    </tr>
+    <tr>
+        <td>CPU</td>
+        <td>4 core</td>
+        <td>8 core+</td>
+    </tr>
+    <tr>
+        <td>RAM</td>
+        <td>8GB</td>
+        <td>16GB+</td>
+    </tr>
+    <tr>
+        <td>Disk Alanı</td>
+        <td>20GB boş</td>
+        <td>50GB+ boş</td>
+    </tr>
+    <tr>
+        <td>Network</td>
+        <td>1 Gbps (internal)</td>
+        <td>1 Gbps+ (internal)</td>
+    </tr>
+</table>
+
+<h3>2.2 Yazılım Gereksinimleri</h3>
+<ul>
+    <li><strong>İşletim Sistemi:</strong> RHEL 9.4 veya uyumlu Linux dağıtımları</li>
+    <li><strong>Docker:</strong> 24.0+</li>
+    <li><strong>Docker Compose:</strong> V2 plugin</li>
+    <li><strong>Python:</strong> 3.11+ (backend için)</li>
+    <li><strong>Node.js:</strong> 18+ (frontend için, container içinde)</li>
+</ul>
+
+<h3>2.3 Dış Bağımlılıklar</h3>
+<ul>
+    <li><strong>VMware vCenter:</strong> vCenter Server erişimi (opsiyonel, VM yönetimi için)</li>
+    <li><strong>Active Directory:</strong> AD Server erişimi (opsiyonel, IAM için)</li>
+    <li><strong>SMTP Server:</strong> E-posta gönderimi için (opsiyonel)</li>
+    <li><strong>DNS:</strong> Hostname çözümleme (önerilir)</li>
+</ul>
+
+<h2>3. Port Gereksinimleri</h2>
+
+<h3>3.1 Dış Portlar (External Access)</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Servis</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Açıklama</th>
+    </tr>
+    <tr>
+        <td>80</td>
+        <td>HTTP</td>
+        <td>Client (Browser)</td>
+        <td>Nginx Container</td>
+        <td>TCP</td>
+        <td>HTTPS'e yönlendirme</td>
+    </tr>
+    <tr>
+        <td>443</td>
+        <td>HTTPS</td>
+        <td>Client (Browser)</td>
+        <td>Nginx Container</td>
+        <td>TCP</td>
+        <td>Ana uygulama erişimi</td>
+    </tr>
+</table>
+
+<h3>3.2 vCenter Bağlantı Portları</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Servis</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Açıklama</th>
+    </tr>
+    <tr>
+        <td>443</td>
+        <td>vCenter API</td>
+        <td>Backend Container</td>
+        <td>vCenter Server</td>
+        <td>TCP/HTTPS</td>
+        <td>vCenter API bağlantıları (outbound)</td>
+    </tr>
+</table>
+
+<h3>3.3 Active Directory Bağlantı Portları</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Servis</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Açıklama</th>
+    </tr>
+    <tr>
+        <td>389</td>
+        <td>LDAP</td>
+        <td>Backend Container</td>
+        <td>AD Server</td>
+        <td>TCP</td>
+        <td>LDAP sorguları (outbound)</td>
+    </tr>
+    <tr>
+        <td>636</td>
+        <td>LDAPS</td>
+        <td>Backend Container</td>
+        <td>AD Server</td>
+        <td>TCP/TLS</td>
+        <td>Güvenli LDAP sorguları (outbound, SSL kullanılıyorsa)</td>
+    </tr>
+    <tr>
+        <td>88</td>
+        <td>Kerberos</td>
+        <td>Backend Container</td>
+        <td>AD Server (KDC)</td>
+        <td>TCP/UDP</td>
+        <td>Kerberos authentication (SSO için, outbound)</td>
+    </tr>
+    <tr>
+        <td>464</td>
+        <td>Kerberos Password</td>
+        <td>Backend Container</td>
+        <td>AD Server (KDC)</td>
+        <td>TCP/UDP</td>
+        <td>Kerberos password change (SSO için, outbound)</td>
+    </tr>
+</table>
+
+<h3>3.4 SMTP Bağlantı Portları</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Servis</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Açıklama</th>
+    </tr>
+    <tr>
+        <td>25</td>
+        <td>SMTP</td>
+        <td>Backend Container</td>
+        <td>SMTP Server</td>
+        <td>TCP</td>
+        <td>E-posta gönderimi (outbound)</td>
+    </tr>
+    <tr>
+        <td>587</td>
+        <td>SMTP (TLS)</td>
+        <td>Backend Container</td>
+        <td>SMTP Server</td>
+        <td>TCP/TLS</td>
+        <td>Güvenli e-posta gönderimi (outbound, STARTTLS)</td>
+    </tr>
+    <tr>
+        <td>465</td>
+        <td>SMTP (SSL)</td>
+        <td>Backend Container</td>
+        <td>SMTP Server</td>
+        <td>TCP/SSL</td>
+        <td>Güvenli e-posta gönderimi (outbound, SSL)</td>
+    </tr>
+</table>
+
+<h3>3.5 Internal Portlar (Container Network)</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Servis</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Açıklama</th>
+    </tr>
+    <tr>
+        <td>8000</td>
+        <td>Backend API</td>
+        <td>Nginx Container</td>
+        <td>Backend Container</td>
+        <td>TCP</td>
+        <td>API istekleri (internal)</td>
+    </tr>
+    <tr>
+        <td>3000</td>
+        <td>Frontend</td>
+        <td>Nginx Container</td>
+        <td>Frontend Container</td>
+        <td>TCP</td>
+        <td>Frontend istekleri (internal)</td>
+    </tr>
+    <tr>
+        <td>5432</td>
+        <td>PostgreSQL (Auth)</td>
+        <td>Backend Container</td>
+        <td>PostgreSQL Container</td>
+        <td>TCP</td>
+        <td>Ana veritabanı (internal)</td>
+    </tr>
+    <tr>
+        <td>5433</td>
+        <td>PostgreSQL (Grafana)</td>
+        <td>Grafana Container</td>
+        <td>PostgreSQL Container</td>
+        <td>TCP</td>
+        <td>Grafana veritabanı (internal)</td>
+    </tr>
+    <tr>
+        <td>5434</td>
+        <td>PostgreSQL (Grafana VMware)</td>
+        <td>Grafana Container</td>
+        <td>PostgreSQL Container</td>
+        <td>TCP</td>
+        <td>Grafana VMware veritabanı (internal)</td>
+    </tr>
+    <tr>
+        <td>6379</td>
+        <td>Redis</td>
+        <td>Backend, Celery Containers</td>
+        <td>Redis Container</td>
+        <td>TCP</td>
+        <td>Cache ve queue (internal)</td>
+    </tr>
+    <tr>
+        <td>9090</td>
+        <td>Prometheus</td>
+        <td>Grafana Container</td>
+        <td>Prometheus Container</td>
+        <td>TCP</td>
+        <td>Metrik sorguları (internal)</td>
+    </tr>
+    <tr>
+        <td>9091</td>
+        <td>Prometheus VMware</td>
+        <td>Grafana Container</td>
+        <td>Prometheus VMware Container</td>
+        <td>TCP</td>
+        <td>VMware metrik sorguları (internal)</td>
+    </tr>
+</table>
+
+<h2>4. vCenter Yönetimi</h2>
+
+<h3>4.1 vCenter Ekleme</h3>
+<p>
+    <strong>Konum:</strong> Admin Panel → vCenter Management
+</p>
+<ol>
+    <li><strong>vCenter Bilgileri:</strong>
+        <ul>
+            <li>Environment Name: vCenter'ın tanımlayıcı adı (örn: VCENTER01)</li>
+            <li>vCenter Name: vCenter'ın görünen adı</li>
+            <li>Hostname: vCenter server hostname veya IP adresi</li>
+            <li>Port: vCenter API portu (varsayılan: 443)</li>
+            <li>Username: vCenter kullanıcı adı</li>
+            <li>Password: vCenter şifresi</li>
+            <li>ISO Path: ISO dosyalarının datastore path'i (opsiyonel)</li>
+        </ul>
+    </li>
+    <li><strong>Bağlantı Testi:</strong> vCenter eklemeden önce "Test Connection" butonu ile bağlantıyı test edin</li>
+    <li><strong>Kaydetme:</strong> Bilgileri girdikten sonra "Save" butonuna tıklayın</li>
+</ol>
+
+<h3>4.2 vCenter Kullanıcı Yetkileri</h3>
+<p>
+    vCenter'da kullanılan kullanıcı hesabının aşağıdaki yetkilere sahip olması gerekir:
+</p>
+<ul>
+    <li><strong>Read:</strong> VM listesi, VM bilgileri, vCenter yapılandırması</li>
+    <li><strong>VirtualMachine.Config:</strong> VM yapılandırma değişiklikleri (ISO mount, snapshot)</li>
+    <li><strong>VirtualMachine.Interact:</strong> VM güç yönetimi (Power On/Off/Restart/Suspend)</li>
+    <li><strong>VirtualMachine.State:</strong> VM durum değişiklikleri</li>
+    <li><strong>VirtualMachine.Snapshot:</strong> Snapshot oluşturma ve silme</li>
+    <li><strong>Datastore.Browse:</strong> Datastore içeriğini görüntüleme (ISO listesi için)</li>
+    <li><strong>Datastore.FileManagement:</strong> ISO dosyası yükleme (opsiyonel)</li>
+</ul>
+
+<div class="note">
+    <strong>Not:</strong> Minimum yetkiler için "Read-only" rolü yeterli değildir. 
+    VM yönetimi için yukarıdaki yetkilere sahip özel bir rol oluşturulmalıdır.
+</div>
+
+<h3>4.3 vCenter İşlemleri</h3>
+<ul>
+    <li><strong>VM Senkronizasyonu:</strong> "Sync VMs" butonu ile vCenter'dan VM'ler çekilir</li>
+    <li><strong>Bağlantı Testi:</strong> "Test Connection" butonu ile vCenter bağlantısı test edilir</li>
+    <li><strong>Düzenleme:</strong> vCenter bilgileri düzenlenebilir (şifre değişikliği dahil)</li>
+    <li><strong>Silme:</strong> vCenter silinebilir (ilişkili VM'ler de silinir)</li>
+    <li><strong>Sertifika Yönetimi:</strong> vCenter CA sertifikası yüklenebilir (SSL doğrulama için)</li>
+</ul>
+
+<h2>5. VM Listesi Yönetimi</h2>
+
+<h3>5.1 Admin Panel - VM Listesi</h3>
+<p>
+    <strong>Konum:</strong> Admin Panel → VM List
+</p>
+<p>
+    Admin kullanıcıları tüm vCenter'lardaki tüm VM'leri görüntüleyebilir ve yönetebilir.
+</p>
+
+<h4>5.1.1 VM İşlemleri</h4>
+<ul>
+    <li><strong>Güç Yönetimi:</strong>
+        <ul>
+            <li>Power On: VM'yi açma</li>
+            <li>Power Off: VM'yi kapatma</li>
+            <li>Restart: VM'yi yeniden başlatma</li>
+            <li>Suspend: VM'yi askıya alma</li>
+        </ul>
+    </li>
+    <li><strong>Snapshot İşlemleri:</strong>
+        <ul>
+            <li>Snapshot Oluşturma: VM'nin anlık görüntüsünü alma</li>
+            <li>Snapshot Listesi: Mevcut snapshot'ları görüntüleme</li>
+            <li>Snapshot Silme: Snapshot'ları silme</li>
+        </ul>
+    </li>
+    <li><strong>ISO İşlemleri:</strong>
+        <ul>
+            <li>ISO Mount: ISO dosyasını VM'ye bağlama</li>
+            <li>ISO Disconnect: ISO bağlantısını kesme</li>
+            <li>ISO Upload: Yeni ISO dosyası yükleme</li>
+            <li>Mevcut ISO Listesi: Datastore'daki ISO'ları görüntüleme</li>
+        </ul>
+    </li>
+    <li><strong>Console Erişimi:</strong>
+        <ul>
+            <li>VMRC: VMware Remote Console (desktop client)</li>
+            <li>HTML5: Web tabanlı console (browser)</li>
+            <li>Text Console: SSH console (WebSocket)</li>
+        </ul>
+    </li>
+    <li><strong>VM Detayları:</strong> VM özet bilgileri, hardware, snapshots, performans metrikleri</li>
+    <li><strong>VM Refresh:</strong> Tek bir VM'nin bilgilerini vCenter'dan yenileme</li>
+</ul>
+
+<h3>5.2 Customer Panel - VM Listesi</h3>
+<p>
+    <strong>Konum:</strong> Customer Panel → VM List
+</p>
+<p>
+    Customer kullanıcıları sadece kendilerine yetki verilmiş VM'leri görüntüleyebilir. 
+    Yetkilendirme IAM modülü üzerinden yapılır (Host Targets ve Host Permissions).
+</p>
+
+<h4>5.2.1 Yetkilendirme</h4>
+<ul>
+    <li><strong>Host Targets:</strong> Kullanıcıya atanan host target'lar (VMware tag'leri)</li>
+    <li><strong>Host Permissions:</strong>
+        <ul>
+            <li>Console Permission: Console erişim yetkisi</li>
+            <li>Power Permission: Güç yönetimi yetkisi</li>
+            <li>ISO Permission: ISO mount/disconnect yetkisi</li>
+            <li>Snapshot Permission: Snapshot oluşturma/silme yetkisi</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>5.2.2 Filtreleme</h4>
+<ul>
+    <li><strong>Power State Filtresi:</strong> "Tümü göster" checkbox'ı ile tüm VM'ler veya sadece açık VM'ler gösterilir</li>
+    <li><strong>Arama:</strong> VM adı, IP adresi, vCenter adı ile arama yapılabilir</li>
+    <li><strong>Sıralama:</strong> Kolon başlıklarına tıklayarak sıralama yapılabilir</li>
+</ul>
+
+<h2>6. VM Performans İzleme</h2>
+
+<h3>6.1 VM Performance Sayfası</h3>
+<p>
+    <strong>Konum:</strong> Admin Panel → VM Performance
+</p>
+<p>
+    Bu sayfa, tüm VM'lerin performans metriklerini Grafana dashboard'u üzerinden gösterir.
+</p>
+
+<h4>6.1.1 Çalışma Mantığı</h4>
+<ul>
+    <li>VMware vSphere Overview Dashboard kullanılır</li>
+    <li>Prometheus-vmware'dan metrikler çekilir</li>
+    <li>Grafana iframe içinde gösterilir</li>
+    <li>Dark theme ve refresh interval ayarlanabilir</li>
+</ul>
+
+<h4>6.1.2 Dashboard Özellikleri</h4>
+<ul>
+    <li>CPU, Memory, Network metrikleri</li>
+    <li>Datacenter, Host, VM, Datastore filtreleme</li>
+    <li>Real-time güncelleme</li>
+    <li>Fullscreen mod</li>
+</ul>
+
+<h2>7. VM Monitoring</h2>
+
+<h3>7.1 VM Monitoring Sayfası</h3>
+<p>
+    <strong>Konum:</strong> Customer Panel → VM Monitoring
+</p>
+<p>
+    Bu sayfa, yetkili VM'lerin performans grafiklerini gösterir.
+</p>
+
+<h4>7.1.1 Çalışma Mantığı</h4>
+<ul>
+    <li>Sadece yetkili VM'ler gösterilir (IAM ile filtreli)</li>
+    <li>Prometheus-vmware'dan metrikler çekilir</li>
+    <li>Plotly grafikleri kullanılır</li>
+    <li>CPU, Memory, Network metrikleri gösterilir</li>
+</ul>
+
+<h4>7.1.2 Özellikler</h4>
+<ul>
+    <li>Çoklu VM seçimi ve karşılaştırma</li>
+    <li>Metrik filtreleme (CPU, Memory, Network)</li>
+    <li>Zaman aralığı seçimi</li>
+    <li>Fullscreen mod</li>
+    <li>Real-time güncelleme</li>
+</ul>
+
+<h2>8. IAM Modülü</h2>
+
+<h3>8.1 IAM Modülü Nedir?</h3>
+<p>
+    IAM (Identity and Access Management) modülü, kullanıcı ve grup yönetimi, yetkilendirme 
+    ve Active Directory entegrasyonu için kullanılır.
+</p>
+<p>
+    <strong>Konum:</strong> Admin Panel → IAM Module
+</p>
+
+<h3>8.2 Kullanıcı Türleri</h3>
+<ul>
+    <li><strong>AD Users:</strong> Active Directory'den senkronize edilen kullanıcılar</li>
+    <li><strong>Local Users:</strong> Uygulama içinde oluşturulan yerel kullanıcılar</li>
+    <li><strong>Root User:</strong> Sistem yöneticisi (varsayılan: root)</li>
+</ul>
+
+<h3>8.3 Roller</h3>
+<ul>
+    <li><strong>Admin:</strong> Tüm yetkilere sahip, tüm VM'leri görebilir ve yönetebilir</li>
+    <li><strong>Customer:</strong> Sadece yetkili VM'leri görebilir, yetkileri IAM ile belirlenir</li>
+    <li><strong>None:</strong> Hiçbir yetkiye sahip değil</li>
+</ul>
+
+<h3>8.4 Tab'lar ve Kullanımları</h3>
+
+<h4>8.4.1 Users Tab</h4>
+<ul>
+    <li><strong>Amaç:</strong> Kullanıcı listesi, rol atama, host target atama, host permissions yönetimi</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>Kullanıcı listesi görüntüleme (AD ve Local kullanıcılar birleştirilmiş)</li>
+            <li>Rol atama (Admin, Customer, None)</li>
+            <li>Host Target atama (VMware tag'leri)</li>
+            <li>Host Permissions yönetimi (Console, Power, ISO, Snapshot)</li>
+            <li>Local kullanıcı ekleme/düzenleme/silme</li>
+            <li>Kullanıcı yetkilerini görüntüleme (VM bazlı)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>8.4.2 Groups Tab</h4>
+<ul>
+    <li><strong>Amaç:</strong> AD grup listesi, grup rol atama, grup host target atama</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>Grup listesi görüntüleme</li>
+            <li>Grup rol atama</li>
+            <li>Grup host target atama</li>
+            <li>Grup host permissions yönetimi</li>
+            <li>Grup üyelerini görüntüleme</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>8.4.3 User MFA Management Tab</h4>
+<ul>
+    <li><strong>Amaç:</strong> Kullanıcıların MFA durumunu görüntüleme ve yönetme</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>MFA durumu görüntüleme (Active, Not Setup)</li>
+            <li>MFA reset (kullanıcının MFA'sını sıfırlama)</li>
+            <li>Son doğrulama tarihini görüntüleme</li>
+        </ul>
+    </li>
+</ul>
+
+<h3>8.5 AD Konfigürasyonu</h3>
+
+<h4>8.5.1 AD Config Ekleme</h4>
+<ol>
+    <li>IAM Module sayfasında "Add Config" butonuna tıklayın</li>
+    <li>Aşağıdaki bilgileri girin:
+        <ul>
+            <li>Domain: AD domain adı (örn: domain.local)</li>
+            <li>Server: AD server hostname veya IP</li>
+            <li>Port: LDAP portu (389 veya 636)</li>
+            <li>Base DN: AD base distinguished name (örn: DC=domain,DC=local)</li>
+            <li>Bind Username: AD bind kullanıcı adı</li>
+            <li>Bind Password: AD bind şifresi</li>
+            <li>Use SSL: SSL kullanımı (port 636 için)</li>
+        </ul>
+    </li>
+    <li>"Test Connection" ile bağlantıyı test edin</li>
+    <li>"Save" ile kaydedin</li>
+</ol>
+
+<h4>8.5.2 AD Senkronizasyonu</h4>
+<ul>
+    <li><strong>Sync All:</strong> Tüm gruplar ve kullanıcılar senkronize edilir</li>
+    <li><strong>Sync Users:</strong> Sadece kullanıcılar senkronize edilir</li>
+    <li><strong>Sync Groups:</strong> Sadece gruplar senkronize edilir</li>
+</ul>
+
+<h3>8.6 AD Bind Kullanıcı Yetkileri</h3>
+<p>
+    AD senkronizasyonu için kullanılan bind kullanıcısının aşağıdaki yetkilere sahip olması gerekir:
+</p>
+<ul>
+    <li><strong>Read:</strong> Kullanıcı ve grup bilgilerini okuma</li>
+    <li><strong>Directory Services:</strong> AD yapısını okuma</li>
+</ul>
+
+<div class="note">
+    <strong>Not:</strong> Minimum yetkiler için "Domain Users" grubu yeterli değildir. 
+    "Domain Admins" grubu veya özel bir "Read-only" rolü oluşturulmalıdır.
+</div>
+
+<h2>9. Güvenlik Ayarları</h2>
+
+<h3>9.1 Security Settings Sayfası</h3>
+<p>
+    <strong>Konum:</strong> Admin Panel → Settings → Security Settings
+</p>
+<p>
+    Bu sayfa, güvenlik ile ilgili tüm ayarları içerir.
+</p>
+
+<h3>9.2 Tab'lar ve İşlemler</h3>
+
+<h4>9.2.1 SSO Settings Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>SSO aktif/pasif</li>
+            <li>Kerberos Realm yapılandırması</li>
+            <li>Service Principal Name (SPN) yapılandırması</li>
+            <li>Keytab dosyası yükleme</li>
+            <li>SSO test</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.2 MFA Settings Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>MFA aktif/pasif</li>
+            <li>Remember days (MFA hatırlama süresi)</li>
+            <li>Issuer name (QR code'da görünen isim)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.3 Security Config Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>Token expiration süresi</li>
+            <li>Active sessions görüntüleme</li>
+            <li>Session invalidate (kullanıcı oturumunu sonlandırma)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.4 Certificates Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>AD CA sertifikası yükleme/görüntüleme/silme</li>
+            <li>vCenter CA sertifikası yükleme/görüntüleme/silme</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.5 Nginx SSL Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>Self-signed sertifika oluşturma (test için)</li>
+            <li>CSR oluşturma ve indirme (production için)</li>
+            <li>Sertifika yükleme</li>
+            <li>Sertifika görüntüleme/silme</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.6 Email Settings Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root (düzenleme), Admin (görüntüleme)</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>SMTP server yapılandırması</li>
+            <li>SMTP test</li>
+            <li>SMTP aktif/pasif</li>
+            <li>E-posta bildirim tercihleri (root only)</li>
+        </ul>
+    </li>
+</ul>
+
+<h2>10. Audit Logs</h2>
+
+<h3>10.1 Audit Logs Sayfası</h3>
+<p>
+    <strong>Konum:</strong> Admin Panel → Audit Logs
+</p>
+<p>
+    Bu sayfa, sistemde gerçekleştirilen tüm işlemlerin loglarını gösterir.
+</p>
+
+<h3>10.2 Çalışma Mantığı</h3>
+<ul>
+    <li><strong>Log Türleri:</strong>
+        <ul>
+            <li>Admin Audit Logs: Admin işlemleri (encrypted)</li>
+            <li>Customer Audit Logs: Customer işlemleri (encrypted)</li>
+            <li>Audit Logs: Genel işlemler</li>
+        </ul>
+    </li>
+    <li><strong>Log Detayları:</strong>
+        <ul>
+            <li>User: İşlemi yapan kullanıcı</li>
+            <li>Action: İşlem türü (create, update, delete, login, vb.)</li>
+            <li>Resource Type: İşlem yapılan kaynak (VM, User, vCenter, vb.)</li>
+            <li>Resource ID: Kaynak ID'si</li>
+            <li>Details: İşlem detayları (JSON, encrypted)</li>
+            <li>Created At: İşlem zamanı</li>
+        </ul>
+    </li>
+    <li><strong>Syslog Entegrasyonu:</strong>
+        <ul>
+            <li>Audit loglar Unix socket üzerinden rsyslog'a gönderilir</li>
+            <li>Log dosyası: <code>/var/log/$app_name/audit.log</code></li>
+            <li>Syslog aktif/pasif yapılabilir (root only)</li>
+        </ul>
+    </li>
+</ul>
+
+<h3>10.3 Özellikler</h3>
+<ul>
+    <li>Arama (kullanıcı, action, resource type)</li>
+    <li>Filtreleme (tarih aralığı, log türü)</li>
+    <li>Sıralama (tarih, kullanıcı, action)</li>
+    <li>Export (CSV, Excel, PDF, Word)</li>
+    <li>Kolon genişlik ayarlama</li>
+</ul>
+
+<h2>11. Settings Sayfası</h2>
+
+<h3>11.1 Settings Sayfası</h3>
+<p>
+    <strong>Konum:</strong> Admin Panel → Settings
+</p>
+<p>
+    Bu sayfa, genel uygulama ayarlarını içerir.
+</p>
+
+<h3>11.2 Tab'lar ve İşlemler</h3>
+
+<h4>11.2.1 Profile Tab</h4>
+<ul>
+    <li><strong>Kullanıcı Bilgileri:</strong> Username, email, role, user type</li>
+    <li><strong>Host Targets:</strong> Kullanıcıya atanan host target'lar</li>
+    <li><strong>Host Permissions:</strong> Console, Power, ISO, Snapshot yetkileri</li>
+    <li><strong>Preferences:</strong>
+        <ul>
+            <li>Language: TR/EN</li>
+            <li>Theme Mode: Light/Dark/System</li>
+            <li>Items Per Page: Sayfalama boyutu</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>11.2.2 General Tab</h4>
+<ul>
+    <li><strong>Root Password Change:</strong> Root kullanıcı şifresi değiştirme (root only)</li>
+    <li><strong>Dashboard Refresh Interval:</strong> Dashboard otomatik yenileme süresi (dakika)</li>
+    <li><strong>VM List Refresh Interval:</strong> VM listesi otomatik yenileme süresi (dakika)</li>
+    <li><strong>ISO Upload Max Size:</strong> ISO yükleme maksimum boyutu (GB, 0.1-20)</li>
+    <li><strong>Nginx SSL Certificates:</strong> SSL sertifika yönetimi (bakınız: Security Settings)</li>
+</ul>
+
+<h4>11.2.3 Encryption Keys Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>Encryption key listesi görüntüleme</li>
+            <li>Active key görüntüleme</li>
+            <li>Yeni key oluşturma (root only)</li>
+            <li>Key rotation (root only)</li>
+            <li>Rotation settings (enable/disable, interval)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>11.2.4 Backup Tab</h4>
+<ul>
+    <li><strong>Kullanıcı:</strong> Root/Developer only</li>
+    <li><strong>İşlemler:</strong>
+        <ul>
+            <li>Database listesi görüntüleme</li>
+            <li>Database export (CSV, SQL)</li>
+            <li>Database import (asynchronous, progress tracking)</li>
+            <li>Bulk operations (tüm database'ler)</li>
+        </ul>
+    </li>
+</ul>
+
+<h2>12. Ek Bilgiler</h2>
+
+<h3>12.1 WebSocket Bağlantısı</h3>
+<p>
+    Uygulama, real-time bildirimler için WebSocket kullanır:
+</p>
+<ul>
+    <li><strong>Endpoint:</strong> <code>/ws?token=JWT_TOKEN</code></li>
+    <li><strong>Mesaj Türleri:</strong>
+        <ul>
+            <li>announcement_created, announcement_updated, announcement_deleted</li>
+            <li>vm_updated, vm_power_state_changed</li>
+            <li>host_targets_updated, host_permissions_updated</li>
+            <li>heartbeat</li>
+        </ul>
+    </li>
+</ul>
+
+<h3>12.2 Celery Background Tasks</h3>
+<p>
+    Uygulama, arka planda çalışan görevler için Celery kullanır:
+</p>
+<ul>
+    <li><strong>vCenter Sync:</strong> Her 5 dakikada bir VM senkronizasyonu</li>
+    <li><strong>Dashboard Cache Refresh:</strong> Her 15 dakikada bir cache güncelleme</li>
+    <li><strong>Disk Size Update:</strong> Günde 2 kez (07:00 ve 23:59) disk boyutu güncelleme</li>
+    <li><strong>Encryption Key Rotation:</strong> Her gün 02:00'de key rotation kontrolü</li>
+</ul>
+
+<h3>12.3 Grafana Entegrasyonu</h3>
+<ul>
+    <li><strong>Node Exporter:</strong> VM'lerde çalışan Node Exporter'dan metrikler</li>
+    <li><strong>Prometheus-vmware:</strong> VMware exporter'dan VM metrikleri</li>
+    <li><strong>Grafana Dashboards:</strong> VM Performance ve VM Monitoring sayfalarında kullanılır</li>
+</ul>
+
+<h2>13. Sorun Giderme</h2>
+
+<h3>13.1 vCenter Bağlantı Sorunları</h3>
+<ul>
+    <li>vCenter hostname/IP erişilebilir mi? (ping, telnet 443)</li>
+    <li>vCenter kullanıcı yetkileri yeterli mi?</li>
+    <li>vCenter sertifikası yüklü mü? (SSL doğrulama için)</li>
+    <li>Firewall kuralları doğru mu? (port 443 outbound)</li>
+</ul>
+
+<h3>13.2 AD Bağlantı Sorunları</h3>
+<ul>
+    <li>AD server erişilebilir mi? (ping, telnet 389/636)</li>
+    <li>AD bind kullanıcı yetkileri yeterli mi?</li>
+    <li>AD CA sertifikası yüklü mü? (SSL doğrulama için)</li>
+    <li>Base DN doğru mu?</li>
+    <li>Firewall kuralları doğru mu? (port 389/636 outbound)</li>
+</ul>
+
+<h3>13.3 VM İşlem Sorunları</h3>
+<ul>
+    <li>Kullanıcının host target'ı var mı?</li>
+    <li>Kullanıcının ilgili permission'ı var mı? (console, power, iso, snapshot)</li>
+    <li>VM durumu uygun mu? (örn: powered off VM'ye console bağlanamaz)</li>
+    <li>vCenter bağlantısı aktif mi?</li>
+</ul>
+
+<h2>14. Destek ve Kaynaklar</h2>
+<ul>
+    <li>Uygulama dokümantasyonu: Help menüsünden erişilebilir</li>
+    <li>SSO Setup Guide: Help menüsünden indirilebilir</li>
+    <li>MFA Setup Guide: Help menüsünden indirilebilir</li>
+    <li>Backend logları: <code>docker compose logs fastapi-backend</code></li>
+    <li>Frontend logları: Browser console</li>
+</ul>
+"""
+    
+    def _get_general_setup_content_en(self) -> str:
+        """English general setup guide content"""
+        return """
+<h2>1. About the Application</h2>
+<p>
+    This application is an enterprise platform designed for virtual machine (VM) management, 
+    monitoring, and automation in VMware vCenter environments. The application provides 
+    user management, authorization, security, and performance monitoring features.
+</p>
+
+<h3>1.1 Core Features</h3>
+<ul>
+    <li><strong>VM Management:</strong> VM listing, power management, snapshot operations, ISO mount/disconnect</li>
+    <li><strong>vCenter Integration:</strong> Multi-vCenter support, automatic synchronization</li>
+    <li><strong>IAM (Identity and Access Management):</strong> Active Directory integration, user/group management, role-based access control</li>
+    <li><strong>Performance Monitoring:</strong> VM performance metrics, Grafana integration</li>
+    <li><strong>Security:</strong> SSO (Single Sign-On), MFA (Multi-Factor Authentication), audit logging</li>
+    <li><strong>Automation:</strong> Scheduled tasks, automatic synchronization</li>
+</ul>
+
+<h2>2. System Requirements</h2>
+
+<h3>2.1 Hardware Requirements</h3>
+<table>
+    <tr>
+        <th>Criteria</th>
+        <th>Minimum</th>
+        <th>Recommended</th>
+    </tr>
+    <tr>
+        <td>CPU</td>
+        <td>4 cores</td>
+        <td>8 cores+</td>
+    </tr>
+    <tr>
+        <td>RAM</td>
+        <td>8GB</td>
+        <td>16GB+</td>
+    </tr>
+    <tr>
+        <td>Disk Space</td>
+        <td>20GB free</td>
+        <td>50GB+ free</td>
+    </tr>
+    <tr>
+        <td>Network</td>
+        <td>1 Gbps (internal)</td>
+        <td>1 Gbps+ (internal)</td>
+    </tr>
+</table>
+
+<h3>2.2 Software Requirements</h3>
+<ul>
+    <li><strong>Operating System:</strong> RHEL 9.4 or compatible Linux distributions</li>
+    <li><strong>Docker:</strong> 24.0+</li>
+    <li><strong>Docker Compose:</strong> V2 plugin</li>
+    <li><strong>Python:</strong> 3.11+ (for backend)</li>
+    <li><strong>Node.js:</strong> 18+ (for frontend, inside container)</li>
+</ul>
+
+<h3>2.3 External Dependencies</h3>
+<ul>
+    <li><strong>VMware vCenter:</strong> vCenter Server access (optional, for VM management)</li>
+    <li><strong>Active Directory:</strong> AD Server access (optional, for IAM)</li>
+    <li><strong>SMTP Server:</strong> For email sending (optional)</li>
+    <li><strong>DNS:</strong> Hostname resolution (recommended)</li>
+</ul>
+
+<h2>3. Port Requirements</h2>
+
+<h3>3.1 External Ports</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Service</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td>80</td>
+        <td>HTTP</td>
+        <td>Client (Browser)</td>
+        <td>Nginx Container</td>
+        <td>TCP</td>
+        <td>Redirect to HTTPS</td>
+    </tr>
+    <tr>
+        <td>443</td>
+        <td>HTTPS</td>
+        <td>Client (Browser)</td>
+        <td>Nginx Container</td>
+        <td>TCP</td>
+        <td>Main application access</td>
+    </tr>
+</table>
+
+<h3>3.2 vCenter Connection Ports</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Service</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td>443</td>
+        <td>vCenter API</td>
+        <td>Backend Container</td>
+        <td>vCenter Server</td>
+        <td>TCP/HTTPS</td>
+        <td>vCenter API connections (outbound)</td>
+    </tr>
+</table>
+
+<h3>3.3 Active Directory Connection Ports</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Service</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td>389</td>
+        <td>LDAP</td>
+        <td>Backend Container</td>
+        <td>AD Server</td>
+        <td>TCP</td>
+        <td>LDAP queries (outbound)</td>
+    </tr>
+    <tr>
+        <td>636</td>
+        <td>LDAPS</td>
+        <td>Backend Container</td>
+        <td>AD Server</td>
+        <td>TCP/TLS</td>
+        <td>Secure LDAP queries (outbound, if SSL is used)</td>
+    </tr>
+    <tr>
+        <td>88</td>
+        <td>Kerberos</td>
+        <td>Backend Container</td>
+        <td>AD Server (KDC)</td>
+        <td>TCP/UDP</td>
+        <td>Kerberos authentication (for SSO, outbound)</td>
+    </tr>
+    <tr>
+        <td>464</td>
+        <td>Kerberos Password</td>
+        <td>Backend Container</td>
+        <td>AD Server (KDC)</td>
+        <td>TCP/UDP</td>
+        <td>Kerberos password change (for SSO, outbound)</td>
+    </tr>
+</table>
+
+<h3>3.4 SMTP Connection Ports</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Service</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td>25</td>
+        <td>SMTP</td>
+        <td>Backend Container</td>
+        <td>SMTP Server</td>
+        <td>TCP</td>
+        <td>Email sending (outbound)</td>
+    </tr>
+    <tr>
+        <td>587</td>
+        <td>SMTP (TLS)</td>
+        <td>Backend Container</td>
+        <td>SMTP Server</td>
+        <td>TCP/TLS</td>
+        <td>Secure email sending (outbound, STARTTLS)</td>
+    </tr>
+    <tr>
+        <td>465</td>
+        <td>SMTP (SSL)</td>
+        <td>Backend Container</td>
+        <td>SMTP Server</td>
+        <td>TCP/SSL</td>
+        <td>Secure email sending (outbound, SSL)</td>
+    </tr>
+</table>
+
+<h3>3.5 Internal Ports (Container Network)</h3>
+<table>
+    <tr>
+        <th>Port</th>
+        <th>Service</th>
+        <th>Source</th>
+        <th>Destination</th>
+        <th>Protocol</th>
+        <th>Description</th>
+    </tr>
+    <tr>
+        <td>8000</td>
+        <td>Backend API</td>
+        <td>Nginx Container</td>
+        <td>Backend Container</td>
+        <td>TCP</td>
+        <td>API requests (internal)</td>
+    </tr>
+    <tr>
+        <td>3000</td>
+        <td>Frontend</td>
+        <td>Nginx Container</td>
+        <td>Frontend Container</td>
+        <td>TCP</td>
+        <td>Frontend requests (internal)</td>
+    </tr>
+    <tr>
+        <td>5432</td>
+        <td>PostgreSQL (Auth)</td>
+        <td>Backend Container</td>
+        <td>PostgreSQL Container</td>
+        <td>TCP</td>
+        <td>Main database (internal)</td>
+    </tr>
+    <tr>
+        <td>5433</td>
+        <td>PostgreSQL (Grafana)</td>
+        <td>Grafana Container</td>
+        <td>PostgreSQL Container</td>
+        <td>TCP</td>
+        <td>Grafana database (internal)</td>
+    </tr>
+    <tr>
+        <td>5434</td>
+        <td>PostgreSQL (Grafana VMware)</td>
+        <td>Grafana Container</td>
+        <td>PostgreSQL Container</td>
+        <td>TCP</td>
+        <td>Grafana VMware database (internal)</td>
+    </tr>
+    <tr>
+        <td>6379</td>
+        <td>Redis</td>
+        <td>Backend, Celery Containers</td>
+        <td>Redis Container</td>
+        <td>TCP</td>
+        <td>Cache and queue (internal)</td>
+    </tr>
+    <tr>
+        <td>9090</td>
+        <td>Prometheus</td>
+        <td>Grafana Container</td>
+        <td>Prometheus Container</td>
+        <td>TCP</td>
+        <td>Metric queries (internal)</td>
+    </tr>
+    <tr>
+        <td>9091</td>
+        <td>Prometheus VMware</td>
+        <td>Grafana Container</td>
+        <td>Prometheus VMware Container</td>
+        <td>TCP</td>
+        <td>VMware metric queries (internal)</td>
+    </tr>
+</table>
+
+<h2>4. vCenter Management</h2>
+
+<h3>4.1 Adding vCenter</h3>
+<p>
+    <strong>Location:</strong> Admin Panel → vCenter Management
+</p>
+<ol>
+    <li><strong>vCenter Information:</strong>
+        <ul>
+            <li>Environment Name: vCenter identifier name (e.g., VCENTER01)</li>
+            <li>vCenter Name: vCenter display name</li>
+            <li>Hostname: vCenter server hostname or IP address</li>
+            <li>Port: vCenter API port (default: 443)</li>
+            <li>Username: vCenter username</li>
+            <li>Password: vCenter password</li>
+            <li>ISO Path: Datastore path for ISO files (optional)</li>
+        </ul>
+    </li>
+    <li><strong>Connection Test:</strong> Test connection before adding vCenter using "Test Connection" button</li>
+    <li><strong>Saving:</strong> Click "Save" button after entering information</li>
+</ol>
+
+<h3>4.2 vCenter User Permissions</h3>
+<p>
+    The user account used in vCenter must have the following permissions:
+</p>
+<ul>
+    <li><strong>Read:</strong> VM list, VM information, vCenter configuration</li>
+    <li><strong>VirtualMachine.Config:</strong> VM configuration changes (ISO mount, snapshot)</li>
+    <li><strong>VirtualMachine.Interact:</strong> VM power management (Power On/Off/Restart/Suspend)</li>
+    <li><strong>VirtualMachine.State:</strong> VM state changes</li>
+    <li><strong>VirtualMachine.Snapshot:</strong> Snapshot creation and deletion</li>
+    <li><strong>Datastore.Browse:</strong> Browse datastore content (for ISO list)</li>
+    <li><strong>Datastore.FileManagement:</strong> ISO file upload (optional)</li>
+</ul>
+
+<div class="note">
+    <strong>Note:</strong> "Read-only" role is not sufficient for minimum permissions. 
+    A custom role with the above permissions must be created for VM management.
+</div>
+
+<h3>4.3 vCenter Operations</h3>
+<ul>
+    <li><strong>VM Synchronization:</strong> VMs are pulled from vCenter using "Sync VMs" button</li>
+    <li><strong>Connection Test:</strong> vCenter connection is tested using "Test Connection" button</li>
+    <li><strong>Editing:</strong> vCenter information can be edited (including password change)</li>
+    <li><strong>Deletion:</strong> vCenter can be deleted (associated VMs are also deleted)</li>
+    <li><strong>Certificate Management:</strong> vCenter CA certificate can be uploaded (for SSL verification)</li>
+</ul>
+
+<h2>5. VM List Management</h2>
+
+<h3>5.1 Admin Panel - VM List</h3>
+<p>
+    <strong>Location:</strong> Admin Panel → VM List
+</p>
+<p>
+    Admin users can view and manage all VMs from all vCenters.
+</p>
+
+<h4>5.1.1 VM Operations</h4>
+<ul>
+    <li><strong>Power Management:</strong>
+        <ul>
+            <li>Power On: Turn on VM</li>
+            <li>Power Off: Turn off VM</li>
+            <li>Restart: Restart VM</li>
+            <li>Suspend: Suspend VM</li>
+        </ul>
+    </li>
+    <li><strong>Snapshot Operations:</strong>
+        <ul>
+            <li>Create Snapshot: Take VM snapshot</li>
+            <li>Snapshot List: View existing snapshots</li>
+            <li>Delete Snapshot: Delete snapshots</li>
+        </ul>
+    </li>
+    <li><strong>ISO Operations:</strong>
+        <ul>
+            <li>ISO Mount: Mount ISO file to VM</li>
+            <li>ISO Disconnect: Disconnect ISO</li>
+            <li>ISO Upload: Upload new ISO file</li>
+            <li>Existing ISO List: View ISOs in datastore</li>
+        </ul>
+    </li>
+    <li><strong>Console Access:</strong>
+        <ul>
+            <li>VMRC: VMware Remote Console (desktop client)</li>
+            <li>HTML5: Web-based console (browser)</li>
+            <li>Text Console: SSH console (WebSocket)</li>
+        </ul>
+    </li>
+    <li><strong>VM Details:</strong> VM summary information, hardware, snapshots, performance metrics</li>
+    <li><strong>VM Refresh:</strong> Refresh single VM information from vCenter</li>
+</ul>
+
+<h3>5.2 Customer Panel - VM List</h3>
+<p>
+    <strong>Location:</strong> Customer Panel → VM List
+</p>
+<p>
+    Customer users can only view and manage VMs they are authorized for. 
+    Authorization is done through IAM module (Host Targets and Host Permissions).
+</p>
+
+<h4>5.2.1 Authorization</h4>
+<ul>
+    <li><strong>Host Targets:</strong> Host targets assigned to user (VMware tags)</li>
+    <li><strong>Host Permissions:</strong>
+        <ul>
+            <li>Console Permission: Console access permission</li>
+            <li>Power Permission: Power management permission</li>
+            <li>ISO Permission: ISO mount/disconnect permission</li>
+            <li>Snapshot Permission: Snapshot create/delete permission</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>5.2.2 Filtering</h4>
+<ul>
+    <li><strong>Power State Filter:</strong> Show all VMs or only powered-on VMs using "Show All" checkbox</li>
+    <li><strong>Search:</strong> Search by VM name, IP address, vCenter name</li>
+    <li><strong>Sorting:</strong> Sort by clicking column headers</li>
+</ul>
+
+<h2>6. VM Performance Monitoring</h2>
+
+<h3>6.1 VM Performance Page</h3>
+<p>
+    <strong>Location:</strong> Admin Panel → VM Performance
+</p>
+<p>
+    This page displays performance metrics for all VMs through Grafana dashboard.
+</p>
+
+<h4>6.1.1 How It Works</h4>
+<ul>
+    <li>Uses VMware vSphere Overview Dashboard</li>
+    <li>Fetches metrics from Prometheus-vmware</li>
+    <li>Displays Grafana in iframe</li>
+    <li>Dark theme and refresh interval can be configured</li>
+</ul>
+
+<h4>6.1.2 Dashboard Features</h4>
+<ul>
+    <li>CPU, Memory, Network metrics</li>
+    <li>Datacenter, Host, VM, Datastore filtering</li>
+    <li>Real-time updates</li>
+    <li>Fullscreen mode</li>
+</ul>
+
+<h2>7. VM Monitoring</h2>
+
+<h3>7.1 VM Monitoring Page</h3>
+<p>
+    <strong>Location:</strong> Customer Panel → VM Monitoring
+</p>
+<p>
+    This page displays performance graphs for authorized VMs.
+</p>
+
+<h4>7.1.1 How It Works</h4>
+<ul>
+    <li>Only authorized VMs are shown (filtered by IAM)</li>
+    <li>Fetches metrics from Prometheus-vmware</li>
+    <li>Uses Plotly graphs</li>
+    <li>Displays CPU, Memory, Network metrics</li>
+</ul>
+
+<h4>7.1.2 Features</h4>
+<ul>
+    <li>Multiple VM selection and comparison</li>
+    <li>Metric filtering (CPU, Memory, Network)</li>
+    <li>Time range selection</li>
+    <li>Fullscreen mode</li>
+    <li>Real-time updates</li>
+</ul>
+
+<h2>8. IAM Module</h2>
+
+<h3>8.1 What is IAM Module?</h3>
+<p>
+    IAM (Identity and Access Management) module is used for user and group management, 
+    authorization, and Active Directory integration.
+</p>
+<p>
+    <strong>Location:</strong> Admin Panel → IAM Module
+</p>
+
+<h3>8.2 User Types</h3>
+<ul>
+    <li><strong>AD Users:</strong> Users synchronized from Active Directory</li>
+    <li><strong>Local Users:</strong> Local users created within the application</li>
+    <li><strong>Root User:</strong> System administrator (default: root)</li>
+</ul>
+
+<h3>8.3 Roles</h3>
+<ul>
+    <li><strong>Admin:</strong> Has all permissions, can view and manage all VMs</li>
+    <li><strong>Customer:</strong> Can only view authorized VMs, permissions determined by IAM</li>
+    <li><strong>None:</strong> Has no permissions</li>
+</ul>
+
+<h3>8.4 Tabs and Usage</h3>
+
+<h4>8.4.1 Users Tab</h4>
+<ul>
+    <li><strong>Purpose:</strong> User list, role assignment, host target assignment, host permissions management</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>View user list (AD and Local users combined)</li>
+            <li>Role assignment (Admin, Customer, None)</li>
+            <li>Host Target assignment (VMware tags)</li>
+            <li>Host Permissions management (Console, Power, ISO, Snapshot)</li>
+            <li>Add/edit/delete local users</li>
+            <li>View user permissions (VM-based)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>8.4.2 Groups Tab</h4>
+<ul>
+    <li><strong>Purpose:</strong> AD group list, group role assignment, group host target assignment</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>View group list</li>
+            <li>Group role assignment</li>
+            <li>Group host target assignment</li>
+            <li>Group host permissions management</li>
+            <li>View group members</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>8.4.3 User MFA Management Tab</h4>
+<ul>
+    <li><strong>Purpose:</strong> View and manage user MFA status</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>View MFA status (Active, Not Setup)</li>
+            <li>MFA reset (reset user's MFA)</li>
+            <li>View last verification date</li>
+        </ul>
+    </li>
+</ul>
+
+<h3>8.5 AD Configuration</h3>
+
+<h4>8.5.1 Adding AD Config</h4>
+<ol>
+    <li>Click "Add Config" button on IAM Module page</li>
+    <li>Enter the following information:
+        <ul>
+            <li>Domain: AD domain name (e.g., domain.local)</li>
+            <li>Server: AD server hostname or IP</li>
+            <li>Port: LDAP port (389 or 636)</li>
+            <li>Base DN: AD base distinguished name (e.g., DC=domain,DC=local)</li>
+            <li>Bind Username: AD bind username</li>
+            <li>Bind Password: AD bind password</li>
+            <li>Use SSL: SSL usage (for port 636)</li>
+        </ul>
+    </li>
+    <li>Test connection using "Test Connection"</li>
+    <li>Save using "Save"</li>
+</ol>
+
+<h4>8.5.2 AD Synchronization</h4>
+<ul>
+    <li><strong>Sync All:</strong> All groups and users are synchronized</li>
+    <li><strong>Sync Users:</strong> Only users are synchronized</li>
+    <li><strong>Sync Groups:</strong> Only groups are synchronized</li>
+</ul>
+
+<h3>8.6 AD Bind User Permissions</h3>
+<p>
+    The bind user used for AD synchronization must have the following permissions:
+</p>
+<ul>
+    <li><strong>Read:</strong> Read user and group information</li>
+    <li><strong>Directory Services:</strong> Read AD structure</li>
+</ul>
+
+<div class="note">
+    <strong>Note:</strong> "Domain Users" group is not sufficient for minimum permissions. 
+    "Domain Admins" group or a custom "Read-only" role must be created.
+</div>
+
+<h2>9. Security Settings</h2>
+
+<h3>9.1 Security Settings Page</h3>
+<p>
+    <strong>Location:</strong> Admin Panel → Settings → Security Settings
+</p>
+<p>
+    This page contains all security-related settings.
+</p>
+
+<h3>9.2 Tabs and Operations</h3>
+
+<h4>9.2.1 SSO Settings Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>SSO enable/disable</li>
+            <li>Kerberos Realm configuration</li>
+            <li>Service Principal Name (SPN) configuration</li>
+            <li>Keytab file upload</li>
+            <li>SSO test</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.2 MFA Settings Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>MFA enable/disable</li>
+            <li>Remember days (MFA remember duration)</li>
+            <li>Issuer name (name shown in QR code)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.3 Security Config Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>Token expiration duration</li>
+            <li>View active sessions</li>
+            <li>Session invalidate (terminate user session)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.4 Certificates Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>Upload/view/delete AD CA certificate</li>
+            <li>Upload/view/delete vCenter CA certificate</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.5 Nginx SSL Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>Generate self-signed certificate (for testing)</li>
+            <li>Generate and download CSR (for production)</li>
+            <li>Upload certificate</li>
+            <li>View/delete certificate</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>9.2.6 Email Settings Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root (edit), Admin (view)</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>SMTP server configuration</li>
+            <li>SMTP test</li>
+            <li>SMTP enable/disable</li>
+            <li>Email notification preferences (root only)</li>
+        </ul>
+    </li>
+</ul>
+
+<h2>10. Audit Logs</h2>
+
+<h3>10.1 Audit Logs Page</h3>
+<p>
+    <strong>Location:</strong> Admin Panel → Audit Logs
+</p>
+<p>
+    This page displays logs of all operations performed in the system.
+</p>
+
+<h3>10.2 How It Works</h3>
+<ul>
+    <li><strong>Log Types:</strong>
+        <ul>
+            <li>Admin Audit Logs: Admin operations (encrypted)</li>
+            <li>Customer Audit Logs: Customer operations (encrypted)</li>
+            <li>Audit Logs: General operations</li>
+        </ul>
+    </li>
+    <li><strong>Log Details:</strong>
+        <ul>
+            <li>User: User who performed the operation</li>
+            <li>Action: Operation type (create, update, delete, login, etc.)</li>
+            <li>Resource Type: Resource on which operation was performed (VM, User, vCenter, etc.)</li>
+            <li>Resource ID: Resource ID</li>
+            <li>Details: Operation details (JSON, encrypted)</li>
+            <li>Created At: Operation time</li>
+        </ul>
+    </li>
+    <li><strong>Syslog Integration:</strong>
+        <ul>
+            <li>Audit logs are sent to rsyslog via Unix socket</li>
+            <li>Log file: <code>/var/log/$app_name/audit.log</code></li>
+            <li>Syslog can be enabled/disabled (root only)</li>
+        </ul>
+    </li>
+</ul>
+
+<h3>10.3 Features</h3>
+<ul>
+    <li>Search (user, action, resource type)</li>
+    <li>Filtering (date range, log type)</li>
+    <li>Sorting (date, user, action)</li>
+    <li>Export (CSV, Excel, PDF, Word)</li>
+    <li>Column width adjustment</li>
+</ul>
+
+<h2>11. Settings Page</h2>
+
+<h3>11.1 Settings Page</h3>
+<p>
+    <strong>Location:</strong> Admin Panel → Settings
+</p>
+<p>
+    This page contains general application settings.
+</p>
+
+<h3>11.2 Tabs and Operations</h3>
+
+<h4>11.2.1 Profile Tab</h4>
+<ul>
+    <li><strong>User Information:</strong> Username, email, role, user type</li>
+    <li><strong>Host Targets:</strong> Host targets assigned to user</li>
+    <li><strong>Host Permissions:</strong> Console, Power, ISO, Snapshot permissions</li>
+    <li><strong>Preferences:</strong>
+        <ul>
+            <li>Language: TR/EN</li>
+            <li>Theme Mode: Light/Dark/System</li>
+            <li>Items Per Page: Pagination size</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>11.2.2 General Tab</h4>
+<ul>
+    <li><strong>Root Password Change:</strong> Change root user password (root only)</li>
+    <li><strong>Dashboard Refresh Interval:</strong> Dashboard automatic refresh duration (minutes)</li>
+    <li><strong>VM List Refresh Interval:</strong> VM list automatic refresh duration (minutes)</li>
+    <li><strong>ISO Upload Max Size:</strong> ISO upload maximum size (GB, 0.1-20)</li>
+    <li><strong>Nginx SSL Certificates:</strong> SSL certificate management (see: Security Settings)</li>
+</ul>
+
+<h4>11.2.3 Encryption Keys Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>View encryption key list</li>
+            <li>View active key</li>
+            <li>Create new key (root only)</li>
+            <li>Key rotation (root only)</li>
+            <li>Rotation settings (enable/disable, interval)</li>
+        </ul>
+    </li>
+</ul>
+
+<h4>11.2.4 Backup Tab</h4>
+<ul>
+    <li><strong>User:</strong> Root/Developer only</li>
+    <li><strong>Operations:</strong>
+        <ul>
+            <li>View database list</li>
+            <li>Database export (CSV, SQL)</li>
+            <li>Database import (asynchronous, progress tracking)</li>
+            <li>Bulk operations (all databases)</li>
+        </ul>
+    </li>
+</ul>
+
+<h2>12. Additional Information</h2>
+
+<h3>12.1 WebSocket Connection</h3>
+<p>
+    The application uses WebSocket for real-time notifications:
+</p>
+<ul>
+    <li><strong>Endpoint:</strong> <code>/ws?token=JWT_TOKEN</code></li>
+    <li><strong>Message Types:</strong>
+        <ul>
+            <li>announcement_created, announcement_updated, announcement_deleted</li>
+            <li>vm_updated, vm_power_state_changed</li>
+            <li>host_targets_updated, host_permissions_updated</li>
+            <li>heartbeat</li>
+        </ul>
+    </li>
+</ul>
+
+<h3>12.2 Celery Background Tasks</h3>
+<p>
+    The application uses Celery for background tasks:
+</p>
+<ul>
+    <li><strong>vCenter Sync:</strong> VM synchronization every 5 minutes</li>
+    <li><strong>Dashboard Cache Refresh:</strong> Cache update every 15 minutes</li>
+    <li><strong>Disk Size Update:</strong> Disk size update twice daily (07:00 and 23:59)</li>
+    <li><strong>Encryption Key Rotation:</strong> Key rotation check daily at 02:00</li>
+</ul>
+
+<h3>12.3 Grafana Integration</h3>
+<ul>
+    <li><strong>Node Exporter:</strong> Metrics from Node Exporter running on VMs</li>
+    <li><strong>Prometheus-vmware:</strong> VM metrics from VMware exporter</li>
+    <li><strong>Grafana Dashboards:</strong> Used in VM Performance and VM Monitoring pages</li>
+</ul>
+
+<h2>13. Troubleshooting</h2>
+
+<h3>13.1 vCenter Connection Issues</h3>
+<ul>
+    <li>Is vCenter hostname/IP accessible? (ping, telnet 443)</li>
+    <li>Are vCenter user permissions sufficient?</li>
+    <li>Is vCenter certificate uploaded? (for SSL verification)</li>
+    <li>Are firewall rules correct? (port 443 outbound)</li>
+</ul>
+
+<h3>13.2 AD Connection Issues</h3>
+<ul>
+    <li>Is AD server accessible? (ping, telnet 389/636)</li>
+    <li>Are AD bind user permissions sufficient?</li>
+    <li>Is AD CA certificate uploaded? (for SSL verification)</li>
+    <li>Is Base DN correct?</li>
+    <li>Are firewall rules correct? (port 389/636 outbound)</li>
+</ul>
+
+<h3>13.3 VM Operation Issues</h3>
+<ul>
+    <li>Does user have host target?</li>
+    <li>Does user have relevant permission? (console, power, iso, snapshot)</li>
+    <li>Is VM state appropriate? (e.g., cannot connect console to powered off VM)</li>
+    <li>Is vCenter connection active?</li>
+</ul>
+
+<h2>14. Support and Resources</h2>
+<ul>
+    <li>Application documentation: Accessible from Help menu</li>
+    <li>SSO Setup Guide: Downloadable from Help menu</li>
+    <li>MFA Setup Guide: Downloadable from Help menu</li>
+    <li>Backend logs: <code>docker compose logs fastapi-backend</code></li>
+    <li>Frontend logs: Browser console</li>
 </ul>
 """
 

@@ -15,6 +15,7 @@ import {
   Security as SecurityIcon,
   VpnKey as MfaIcon,
   MenuBook as GuideIcon,
+  Book as BookIcon,
 } from '@mui/icons-material';
 import { useLanguage } from '../contexts/LanguageContext';
 import api from '../services/api';
@@ -58,7 +59,7 @@ const HelpMenu: React.FC<HelpMenuProps> = ({ collapsed = false, isCustomer = fal
     loadAppInfo();
   }, []);
 
-  const handleDownload = (type: 'sso' | 'mfa') => {
+  const handleDownload = (type: 'general-setup-guide' | 'sso' | 'sso-admin' | 'mfa') => {
     const lang = language === 'tr' ? 'tr' : 'en';
     // Determine the correct API base URL
     const hostname = window.location.hostname;
@@ -69,7 +70,8 @@ const HelpMenu: React.FC<HelpMenuProps> = ({ collapsed = false, isCustomer = fal
       const port = window.location.port ? `:${window.location.port}` : '';
       baseUrl = `${protocol}//${hostname}${port}/api/v1`;
     }
-    window.open(`${baseUrl}/docs/${type}-setup?lang=${lang}`, '_blank');
+    const endpoint = type === 'sso-admin' ? 'sso-admin-setup' : type === 'general-setup-guide' ? 'general-setup-guide' : `${type}-setup`;
+    window.open(`${baseUrl}/docs/${endpoint}?lang=${lang}`, '_blank');
     handleClose();
   };
 
@@ -129,16 +131,37 @@ const HelpMenu: React.FC<HelpMenuProps> = ({ collapsed = false, isCustomer = fal
         </Typography>
         <Divider />
         
+        <MenuItem onClick={() => handleDownload('general-setup-guide')}>
+          <ListItemIcon>
+            <BookIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>
+            {language === 'tr' ? 'Genel Kurulum ve Kullanım Rehberi' : 'General Setup and User Guide'}
+          </ListItemText>
+          <DownloadIcon fontSize="small" sx={{ ml: 1, color: 'text.secondary' }} />
+        </MenuItem>
+        
         {!isCustomer && (
-          <MenuItem onClick={() => handleDownload('sso')}>
-            <ListItemIcon>
-              <SecurityIcon fontSize="small" />
-            </ListItemIcon>
-            <ListItemText>
-              {language === 'tr' ? 'SSO Kurulum Rehberi' : 'SSO Setup Guide'}
-            </ListItemText>
-            <DownloadIcon fontSize="small" sx={{ ml: 1, color: 'text.secondary' }} />
-          </MenuItem>
+          <>
+            <MenuItem onClick={() => handleDownload('sso-admin')}>
+              <ListItemIcon>
+                <SecurityIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>
+                {language === 'tr' ? 'SSO Admin Kurulum Rehberi' : 'SSO Admin Setup Guide'}
+              </ListItemText>
+              <DownloadIcon fontSize="small" sx={{ ml: 1, color: 'text.secondary' }} />
+            </MenuItem>
+            <MenuItem onClick={() => handleDownload('sso')}>
+              <ListItemIcon>
+                <SecurityIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText>
+                {language === 'tr' ? 'SSO Kurulum Rehberi' : 'SSO Setup Guide'}
+              </ListItemText>
+              <DownloadIcon fontSize="small" sx={{ ml: 1, color: 'text.secondary' }} />
+            </MenuItem>
+          </>
         )}
         
         <MenuItem onClick={() => handleDownload('mfa')}>
