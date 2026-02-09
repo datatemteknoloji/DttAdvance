@@ -2,7 +2,7 @@
 Pytest configuration and fixtures for DataCop Enterprise Platform tests
 """
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import StaticPool
 from fastapi.testclient import TestClient
@@ -12,6 +12,10 @@ from app.core.database import Base, get_db
 from app.main import app
 from app.core.config import settings
 
+# Import only models needed for tests (avoid ARRAY type issues with SQLite)
+from app.models.user import User
+from app.models.vcenter import VCenter
+from app.models.vm import VM
 
 # In-memory SQLite database for testing
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
@@ -21,6 +25,14 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
+
+# Enable foreign key constraints for SQLite
+@event.listens_for(engine, "connect")
+def set_sqlite_pragma(dbapi_conn, connection_record):
+    cursor = dbapi_conn.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -29,9 +41,16 @@ def db_session() -> Generator[Session, None, None]:
     """
     Create a fresh database session for each test.
     Database is created and dropped for each test function.
+    Only includes models needed for testing (User, VCenter, VM).
     """
-    # Create all tables
-    Base.metadata.create_all(bind=engine)
+    # Drop all tables first to avoid index conflicts
+    Base.metadata.drop_all(bind=engine, checkfirst=True)
+    
+    # Create only the tables we need for tests
+    # This avoids ARRAY type issues with SQLite
+    User.__table__.create(bind=engine, checkfirst=True)
+    VCenter.__table__.create(bind=engine, checkfirst=True)
+    VM.__table__.create(bind=engine, checkfirst=True)
     
     # Create session
     session = TestingSessionLocal()
@@ -41,7 +60,7 @@ def db_session() -> Generator[Session, None, None]:
     finally:
         session.close()
         # Drop all tables after test
-        Base.metadata.drop_all(bind=engine)
+        Base.metadata.drop_all(bind=engine, checkfirst=True)
 
 
 @pytest.fixture(scope="function")
