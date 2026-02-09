@@ -1846,6 +1846,26 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     def _get_general_setup_content_tr(self) -> str:
         """Turkish general setup guide content"""
         return """
+<h2>İçindekiler</h2>
+<ol>
+    <li><strong>Uygulama Hakkında</strong> - Uygulamanın amacı ve temel özellikleri</li>
+    <li><strong>Sistem Gereksinimleri</strong> - Donanım, yazılım ve dış bağımlılık gereksinimleri</li>
+    <li><strong>Port Gereksinimleri</strong> - Dış portlar, vCenter, AD, SMTP ve internal portlar</li>
+    <li><strong>Ortam Hazırlığı</strong> - İşletim sistemi kurulumu, güncelleme ve Docker kurulumu</li>
+    <li><strong>Uygulama Kurulumu</strong> - Uygulamanın kurulum adımları</li>
+    <li><strong>vCenter Yönetimi</strong> - vCenter ekleme, kullanıcı yetkileri ve işlemler</li>
+    <li><strong>VM Listesi Yönetimi</strong> - Admin ve Customer panel VM listesi işlemleri</li>
+    <li><strong>VM Performans İzleme</strong> - VM Performance sayfası ve çalışma mantığı</li>
+    <li><strong>VM Monitoring</strong> - VM Monitoring sayfası ve çalışma mantığı</li>
+    <li><strong>IAM Modülü</strong> - Kullanıcı/grup yönetimi, AD konfigürasyonu ve yetkiler</li>
+    <li><strong>Güvenlik Ayarları</strong> - SSO, MFA, Security Config, Certificates, Nginx SSL, Email Settings</li>
+    <li><strong>Audit Logs</strong> - Audit log sayfası ve çalışma mantığı</li>
+    <li><strong>Settings Sayfası</strong> - Profile, General, Encryption Keys, Backup tab'ları</li>
+    <li><strong>Ek Bilgiler</strong> - WebSocket, Celery background tasks, Grafana entegrasyonu</li>
+    <li><strong>Sorun Giderme</strong> - vCenter, AD ve VM işlem sorunları</li>
+    <li><strong>Destek ve Kaynaklar</strong> - Yardım menüsü ve log dosyaları</li>
+</ol>
+
 <h2>1. Uygulama Hakkında</h2>
 <p>
     Bu uygulama, VMware vCenter ortamlarında sanal makine (VM) yönetimi, izleme ve otomasyon 
@@ -2116,9 +2136,450 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </tr>
 </table>
 
-<h2>4. vCenter Yönetimi</h2>
+<h2>4. Ortam Hazırlığı</h2>
 
-<h3>4.1 vCenter Ekleme</h3>
+<h3>4.1 İşletim Sistemi Kurulumu</h3>
+<p>
+    Uygulama, RHEL 9.4 veya uyumlu Linux dağıtımları üzerinde çalışır. 
+    Kurulum öncesi aşağıdaki adımları takip edin:
+</p>
+
+<h4>4.1.1 İşletim Sistemi Seçimi</h4>
+<ul>
+    <li><strong>Önerilen:</strong> RHEL 9.4 veya CentOS Stream 9</li>
+    <li><strong>Alternatif:</strong> Rocky Linux 9, AlmaLinux 9 veya uyumlu dağıtımlar</li>
+    <li><strong>Minimum:</strong> RHEL 9.0+ veya uyumlu dağıtımlar</li>
+</ul>
+
+<h4>4.1.2 İşletim Sistemi Kurulumu</h4>
+<ol>
+    <li>Sunucuya RHEL 9.4 veya uyumlu dağıtımı kurun</li>
+    <li>Kurulum sırasında aşağıdaki paket gruplarını seçin:
+        <ul>
+            <li>Base System → Base</li>
+            <li>Base System → Network Tools</li>
+            <li>Development → Development Tools (opsiyonel, debug için)</li>
+        </ul>
+    </li>
+    <li>Root şifresi belirleyin ve kaydedin</li>
+    <li>Network yapılandırmasını tamamlayın (IP, subnet, gateway, DNS)</li>
+    <li>Hostname ayarlayın (örn: appname.domain.local)</li>
+</ol>
+
+<h3>4.2 İşletim Sistemi Güncelleme</h3>
+<p>
+    Kurulum sonrası sistem güncellemelerini yapın:
+</p>
+
+<h4>4.2.1 RHEL/CentOS/Rocky Linux/AlmaLinux</h4>
+<pre>
+# Sistem güncellemelerini kontrol et
+sudo dnf check-update
+
+# Tüm güncellemeleri yükle
+sudo dnf update -y
+
+# Sistem yeniden başlatma (gerekirse)
+sudo reboot
+</pre>
+
+<h4>4.2.2 Güncelleme Sonrası Kontroller</h4>
+<ul>
+    <li>Kernel versiyonunu kontrol edin: <code>uname -r</code></li>
+    <li>Sistem versiyonunu kontrol edin: <code>cat /etc/os-release</code></li>
+    <li>Network bağlantısını test edin: <code>ping 8.8.8.8</code></li>
+    <li>DNS çözümlemesini test edin: <code>nslookup google.com</code></li>
+</ul>
+
+<h3>4.3 Docker Kurulumu</h3>
+<p>
+    Uygulama Docker ve Docker Compose kullanır. Docker kurulumu aşağıdaki adımlarla yapılır:
+</p>
+
+<h4>4.3.1 Docker Repository Ekleme (RHEL/CentOS/Rocky Linux/AlmaLinux)</h4>
+<pre>
+# Eski Docker sürümlerini kaldır (varsa)
+sudo dnf remove -y docker docker-client docker-client-latest docker-common docker-latest docker-latest-logrotate docker-logrotate docker-engine
+
+# Docker repository ekle
+sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+
+# Repository'yi etkinleştir
+sudo dnf config-manager --enable docker-ce-stable
+</pre>
+
+<h4>4.3.2 Docker Engine Kurulumu</h4>
+<pre>
+# Docker Engine 24.0+ kurulumu
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+# Docker servisini başlat
+sudo systemctl start docker
+
+# Docker servisini otomatik başlatma için etkinleştir
+sudo systemctl enable docker
+
+# Docker versiyonunu kontrol et
+docker --version
+</pre>
+
+<div class="note">
+    <strong>Not:</strong> Docker versiyonu 24.0 veya üzeri olmalıdır. 
+    Eğer daha eski bir versiyon kurulduysa, repository'yi güncelleyip tekrar kurulum yapın.
+</div>
+
+<h4>4.3.3 Docker Compose V2 Kurulumu</h4>
+<p>
+    Docker Compose V2, Docker Compose plugin olarak Docker Engine ile birlikte kurulur. 
+    Kurulum kontrolü:
+</p>
+<pre>
+# Docker Compose versiyonunu kontrol et
+docker compose version
+
+# Çıktı: Docker Compose version v2.x.x olmalı
+</pre>
+
+<div class="note">
+    <strong>Not:</strong> Eğer <code>docker compose</code> komutu çalışmıyorsa, 
+    <code>docker-compose-plugin</code> paketini tekrar kurun.
+</div>
+
+<h4>4.3.4 Docker Kurulum Doğrulama</h4>
+<pre>
+# Docker servisinin çalıştığını kontrol et
+sudo systemctl status docker
+
+# Docker test container'ı çalıştır
+sudo docker run hello-world
+
+# Docker Compose test
+docker compose version
+</pre>
+
+<h3>4.4 Ek Paket Kurulumları</h3>
+<p>
+    Uygulama kurulumu için gerekli ek paketler:
+</p>
+
+<h4>4.4.1 Temel Paketler</h4>
+<pre>
+# Bash (genelde varsayılan olarak kurulu)
+bash --version
+
+# OpenSSL (genelde varsayılan olarak kurulu)
+openssl version
+
+# Python 3 (opsiyonel ama önerilir)
+sudo dnf install -y python3 python3-pip
+python3 --version
+</pre>
+
+<h4>4.4.2 rsyslog Kurulumu (Audit Loglar İçin)</h4>
+<pre>
+# rsyslog kurulumu
+sudo dnf install -y rsyslog
+
+# rsyslog servisini başlat
+sudo systemctl start rsyslog
+
+# rsyslog servisini otomatik başlatma için etkinleştir
+sudo systemctl enable rsyslog
+
+# rsyslog durumunu kontrol et
+sudo systemctl status rsyslog
+</pre>
+
+<h3>4.5 Firewall Yapılandırması</h3>
+<p>
+    Uygulama için gerekli portları firewall'da açın:
+</p>
+
+<h4>4.5.1 Firewall Servisi Kontrolü</h4>
+<pre>
+# Firewall durumunu kontrol et
+sudo systemctl status firewalld
+
+# Firewall aktif değilse başlat
+sudo systemctl start firewalld
+sudo systemctl enable firewalld
+</pre>
+
+<h4>4.5.2 Port Açma</h4>
+<pre>
+# HTTP portu (80)
+sudo firewall-cmd --permanent --add-service=http
+sudo firewall-cmd --permanent --add-port=80/tcp
+
+# HTTPS portu (443)
+sudo firewall-cmd --permanent --add-service=https
+sudo firewall-cmd --permanent --add-port=443/tcp
+
+# Firewall kurallarını yeniden yükle
+sudo firewall-cmd --reload
+
+# Açık portları kontrol et
+sudo firewall-cmd --list-ports
+sudo firewall-cmd --list-services
+</pre>
+
+<div class="note">
+    <strong>Not:</strong> Internal portlar (8000, 3000, 5432, vb.) firewall'da açılmasına gerek yoktur. 
+    Bu portlar sadece container network içinde kullanılır.
+</div>
+
+<h3>4.6 SELinux Yapılandırması (Opsiyonel)</h3>
+<p>
+    SELinux aktifse, uygulama için gerekli izinleri ayarlayın:
+</p>
+<pre>
+# SELinux durumunu kontrol et
+getenforce
+
+# SELinux'u permissive moda al (test için)
+sudo setenforce 0
+
+# Kalıcı olarak permissive moda al (opsiyonel)
+sudo sed -i 's/SELINUX=enforcing/SELINUX=permissive/' /etc/selinux/config
+</pre>
+
+<div class="warning">
+    <strong>Uyarı:</strong> Production ortamında SELinux'u tamamen kapatmak yerine, 
+    gerekli policy'leri oluşturmanız önerilir.
+</div>
+
+<h2>5. Uygulama Kurulumu</h2>
+
+<h3>5.1 Kurulum Öncesi Kontroller</h3>
+<p>
+    Uygulama kurulumuna başlamadan önce aşağıdaki kontrolleri yapın:
+</p>
+
+<h4>5.1.1 Sistem Gereksinimleri Kontrolü</h4>
+<pre>
+# CPU kontrolü (minimum 4 core)
+nproc
+
+# RAM kontrolü (minimum 8GB)
+free -h
+
+# Disk alanı kontrolü (minimum 20GB boş)
+df -h
+
+# Network bağlantısı kontrolü
+ping -c 3 8.8.8.8
+</pre>
+
+<h4>5.1.2 Docker Kontrolleri</h4>
+<pre>
+# Docker versiyonu (24.0+)
+docker --version
+
+# Docker Compose versiyonu (V2)
+docker compose version
+
+# Docker servisi durumu
+sudo systemctl status docker
+
+# Docker test
+sudo docker run hello-world
+</pre>
+
+<h4>5.1.3 Port Kontrolleri</h4>
+<pre>
+# Port 80 kontrolü
+sudo netstat -tuln | grep :80
+# veya
+sudo ss -tuln | grep :80
+
+# Port 443 kontrolü
+sudo netstat -tuln | grep :443
+# veya
+sudo ss -tuln | grep :443
+
+# Eğer portlar kullanılıyorsa, ilgili servisleri durdurun
+</pre>
+
+<h3>5.2 Uygulama Dosyalarını İndirme</h3>
+<p>
+    Uygulama dosyalarını sunucuya aktarın:
+</p>
+
+<h4>5.2.1 Dosya Yapısı</h4>
+<p>
+    Uygulama dosyaları aşağıdaki yapıda olmalıdır:
+</p>
+<pre>
+/datacop/
+├── docker-compose.yml
+├── .env.example
+├── backend/
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   ├── alembic.ini
+│   ├── app/
+│   ├── migrations/
+│   └── scripts/
+├── frontend/
+│   ├── Dockerfile
+│   ├── package.json
+│   └── src/
+└── docker/
+    ├── nginx/
+    └── prometheus-vmware/
+</pre>
+
+<h4>5.2.2 Dosya Aktarımı</h4>
+<p>
+    Dosyaları SCP, SFTP veya başka bir yöntemle sunucuya aktarın:
+</p>
+<pre>
+# SCP ile aktarım örneği
+scp -r /local/path/to/datacop root@server-ip:/datacop
+
+# veya SFTP ile
+sftp root@server-ip
+put -r /local/path/to/datacop /datacop
+</pre>
+
+<h3>5.3 Kurulum Script'i Çalıştırma</h3>
+<p>
+    Uygulama, kurulum script'i ile otomatik olarak yapılandırılır:
+</p>
+
+<h4>5.3.1 Kurulum Script'i</h4>
+<pre>
+# Kurulum dizinine git
+cd /datacop
+
+# Kurulum script'ini çalıştırılabilir yap
+chmod +x scripts/install.sh
+
+# Kurulum script'ini çalıştır
+sudo ./scripts/install.sh
+</pre>
+
+<h4>5.3.2 Kurulum Script'i Parametreleri</h4>
+<p>
+    Kurulum script'i sırasında aşağıdaki bilgiler istenir:
+</p>
+<ul>
+    <li><strong>APP_BASE_DIR:</strong> Uygulama temel dizini (varsayılan: /datacop)</li>
+    <li><strong>APP_NAME:</strong> Uygulama adı (varsayılan: DttAdvance Enterprise Platform)</li>
+    <li><strong>APP_DOMAIN:</strong> Uygulama domain'i (örn: appname.domain.local)</li>
+    <li><strong>ROOT_PASSWORD:</strong> Root kullanıcı şifresi</li>
+</ul>
+
+<div class="note">
+    <strong>Not:</strong> Kurulum script'i otomatik olarak:
+    <ul>
+        <li>.env dosyası oluşturur</li>
+        <li>Gerekli dizinleri oluşturur</li>
+        <li>Dosya izinlerini ayarlar</li>
+        <li>rsyslog yapılandırmasını yapar</li>
+    </ul>
+</div>
+
+<h3>5.4 SSL Sertifika Yapılandırması</h3>
+<p>
+    İlk kurulumda SSL sertifikaları olmadığı için Nginx başlatılmaz. 
+    Sertifikaları yükledikten sonra Nginx'i başlatın:
+</p>
+
+<h4>5.4.1 Self-Signed Sertifika (Test İçin)</h4>
+<ol>
+    <li>Uygulamaya root kullanıcı ile giriş yapın (HTTP üzerinden, port 3000 veya 8000)</li>
+    <li>Settings → General → Nginx SSL Certificates sayfasına gidin</li>
+    <li>"Generate Self-Signed Certificate" butonuna tıklayın</li>
+    <li>Domain bilgilerini girin ve sertifikayı oluşturun</li>
+    <li>Nginx container'ını başlatın: <code>docker compose up -d nginx</code></li>
+</ol>
+
+<h4>5.4.2 Production Sertifikası (CSR ile)</h4>
+<ol>
+    <li>Settings → General → Nginx SSL Certificates sayfasına gidin</li>
+    <li>"Generate CSR" butonuna tıklayın</li>
+    <li>Domain ve SAN bilgilerini girin</li>
+    <li>CSR'ı indirin ve CA'ya gönderin</li>
+    <li>CA'dan gelen sertifikayı yükleyin</li>
+    <li>Nginx container'ını başlatın: <code>docker compose up -d nginx</code></li>
+</ol>
+
+<h3>5.5 Container'ları Başlatma</h3>
+<p>
+    SSL sertifikaları yüklendikten sonra tüm container'ları başlatın:
+</p>
+
+<h4>5.5.1 İlk Başlatma</h4>
+<pre>
+# Tüm container'ları başlat (Nginx hariç, sertifikalar yoksa)
+cd /datacop
+docker compose up -d --build
+
+# Nginx'i başlat (sertifikalar yüklendikten sonra)
+docker compose up -d nginx
+</pre>
+
+<h4>5.5.2 Container Durumunu Kontrol Etme</h4>
+<pre>
+# Tüm container'ların durumunu kontrol et
+docker compose ps
+
+# Container loglarını kontrol et
+docker compose logs -f
+
+# Belirli bir container'ın loglarını kontrol et
+docker compose logs -f fastapi-backend
+</pre>
+
+<h3>5.6 İlk Giriş</h3>
+<p>
+    Uygulama kurulumu tamamlandıktan sonra:
+</p>
+<ol>
+    <li>Tarayıcıda uygulama URL'sine gidin (HTTPS: https://appname.domain.local)</li>
+    <li>Root kullanıcı ile giriş yapın (kurulum script'inde belirlediğiniz şifre ile)</li>
+    <li>İlk girişte root şifresini değiştirmeniz önerilir (Settings → Profile)</li>
+    <li>vCenter ve AD yapılandırmasını yapın</li>
+</ol>
+
+<h3>5.7 Kurulum Sonrası Kontroller</h3>
+<p>
+    Kurulum sonrası aşağıdaki kontrolleri yapın:
+</p>
+
+<h4>5.7.1 Container Kontrolleri</h4>
+<pre>
+# Tüm container'ların çalıştığını kontrol et
+docker compose ps
+
+# Her container'ın "Up" durumunda olduğunu doğrulayın
+</pre>
+
+<h4>5.7.2 Servis Kontrolleri</h4>
+<pre>
+# Backend API erişilebilirliği
+curl -k https://localhost/api/v1/health
+
+# Frontend erişilebilirliği
+curl -k https://localhost/
+
+# Nginx durumu
+docker compose logs nginx | tail -20
+</pre>
+
+<h4>5.7.3 Database Kontrolleri</h4>
+<pre>
+# PostgreSQL container'larının çalıştığını kontrol et
+docker compose ps | grep postgres
+
+# Database bağlantısını test et (backend container içinden)
+docker compose exec fastapi-backend python -c "from app.core.database import engine; engine.connect(); print('OK')"
+</pre>
+
+<h2>6. vCenter Yönetimi</h2>
+
+<h3>6.1 vCenter Ekleme</h3>
 <p>
     <strong>Konum:</strong> Admin Panel → vCenter Management
 </p>
@@ -2138,7 +2599,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Kaydetme:</strong> Bilgileri girdikten sonra "Save" butonuna tıklayın</li>
 </ol>
 
-<h3>4.2 vCenter Kullanıcı Yetkileri</h3>
+<h3>6.2 vCenter Kullanıcı Yetkileri</h3>
 <p>
     vCenter'da kullanılan kullanıcı hesabının aşağıdaki yetkilere sahip olması gerekir:
 </p>
@@ -2157,7 +2618,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     VM yönetimi için yukarıdaki yetkilere sahip özel bir rol oluşturulmalıdır.
 </div>
 
-<h3>4.3 vCenter İşlemleri</h3>
+<h3>6.3 vCenter İşlemleri</h3>
 <ul>
     <li><strong>VM Senkronizasyonu:</strong> "Sync VMs" butonu ile vCenter'dan VM'ler çekilir</li>
     <li><strong>Bağlantı Testi:</strong> "Test Connection" butonu ile vCenter bağlantısı test edilir</li>
@@ -2166,9 +2627,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Sertifika Yönetimi:</strong> vCenter CA sertifikası yüklenebilir (SSL doğrulama için)</li>
 </ul>
 
-<h2>5. VM Listesi Yönetimi</h2>
+<h2>7. VM Listesi Yönetimi</h2>
 
-<h3>5.1 Admin Panel - VM Listesi</h3>
+<h3>7.1 Admin Panel - VM Listesi</h3>
 <p>
     <strong>Konum:</strong> Admin Panel → VM List
 </p>
@@ -2176,7 +2637,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Admin kullanıcıları tüm vCenter'lardaki tüm VM'leri görüntüleyebilir ve yönetebilir.
 </p>
 
-<h4>5.1.1 VM İşlemleri</h4>
+<h4>7.1.1 VM İşlemleri</h4>
 <ul>
     <li><strong>Güç Yönetimi:</strong>
         <ul>
@@ -2212,7 +2673,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>VM Refresh:</strong> Tek bir VM'nin bilgilerini vCenter'dan yenileme</li>
 </ul>
 
-<h3>5.2 Customer Panel - VM Listesi</h3>
+<h3>7.2 Customer Panel - VM Listesi</h3>
 <p>
     <strong>Konum:</strong> Customer Panel → VM List
 </p>
@@ -2221,7 +2682,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Yetkilendirme IAM modülü üzerinden yapılır (Host Targets ve Host Permissions).
 </p>
 
-<h4>5.2.1 Yetkilendirme</h4>
+<h4>7.2.1 Yetkilendirme</h4>
 <ul>
     <li><strong>Host Targets:</strong> Kullanıcıya atanan host target'lar (VMware tag'leri)</li>
     <li><strong>Host Permissions:</strong>
@@ -2234,16 +2695,16 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>5.2.2 Filtreleme</h4>
+<h4>7.2.2 Filtreleme</h4>
 <ul>
     <li><strong>Power State Filtresi:</strong> "Tümü göster" checkbox'ı ile tüm VM'ler veya sadece açık VM'ler gösterilir</li>
     <li><strong>Arama:</strong> VM adı, IP adresi, vCenter adı ile arama yapılabilir</li>
     <li><strong>Sıralama:</strong> Kolon başlıklarına tıklayarak sıralama yapılabilir</li>
 </ul>
 
-<h2>6. VM Performans İzleme</h2>
+<h2>8. VM Performans İzleme</h2>
 
-<h3>6.1 VM Performance Sayfası</h3>
+<h3>8.1 VM Performance Sayfası</h3>
 <p>
     <strong>Konum:</strong> Admin Panel → VM Performance
 </p>
@@ -2251,7 +2712,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Bu sayfa, tüm VM'lerin performans metriklerini Grafana dashboard'u üzerinden gösterir.
 </p>
 
-<h4>6.1.1 Çalışma Mantığı</h4>
+<h4>8.1.1 Çalışma Mantığı</h4>
 <ul>
     <li>VMware vSphere Overview Dashboard kullanılır</li>
     <li>Prometheus-vmware'dan metrikler çekilir</li>
@@ -2259,7 +2720,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Dark theme ve refresh interval ayarlanabilir</li>
 </ul>
 
-<h4>6.1.2 Dashboard Özellikleri</h4>
+<h4>8.1.2 Dashboard Özellikleri</h4>
 <ul>
     <li>CPU, Memory, Network metrikleri</li>
     <li>Datacenter, Host, VM, Datastore filtreleme</li>
@@ -2267,9 +2728,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Fullscreen mod</li>
 </ul>
 
-<h2>7. VM Monitoring</h2>
+<h2>9. VM Monitoring</h2>
 
-<h3>7.1 VM Monitoring Sayfası</h3>
+<h3>9.1 VM Monitoring Sayfası</h3>
 <p>
     <strong>Konum:</strong> Customer Panel → VM Monitoring
 </p>
@@ -2277,7 +2738,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Bu sayfa, yetkili VM'lerin performans grafiklerini gösterir.
 </p>
 
-<h4>7.1.1 Çalışma Mantığı</h4>
+<h4>9.1.1 Çalışma Mantığı</h4>
 <ul>
     <li>Sadece yetkili VM'ler gösterilir (IAM ile filtreli)</li>
     <li>Prometheus-vmware'dan metrikler çekilir</li>
@@ -2285,7 +2746,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>CPU, Memory, Network metrikleri gösterilir</li>
 </ul>
 
-<h4>7.1.2 Özellikler</h4>
+<h4>9.1.2 Özellikler</h4>
 <ul>
     <li>Çoklu VM seçimi ve karşılaştırma</li>
     <li>Metrik filtreleme (CPU, Memory, Network)</li>
@@ -2294,9 +2755,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Real-time güncelleme</li>
 </ul>
 
-<h2>8. IAM Modülü</h2>
+<h2>10. IAM Modülü</h2>
 
-<h3>8.1 IAM Modülü Nedir?</h3>
+<h3>10.1 IAM Modülü Nedir?</h3>
 <p>
     IAM (Identity and Access Management) modülü, kullanıcı ve grup yönetimi, yetkilendirme 
     ve Active Directory entegrasyonu için kullanılır.
@@ -2305,23 +2766,23 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <strong>Konum:</strong> Admin Panel → IAM Module
 </p>
 
-<h3>8.2 Kullanıcı Türleri</h3>
+<h3>10.2 Kullanıcı Türleri</h3>
 <ul>
     <li><strong>AD Users:</strong> Active Directory'den senkronize edilen kullanıcılar</li>
     <li><strong>Local Users:</strong> Uygulama içinde oluşturulan yerel kullanıcılar</li>
     <li><strong>Root User:</strong> Sistem yöneticisi (varsayılan: root)</li>
 </ul>
 
-<h3>8.3 Roller</h3>
+<h3>10.3 Roller</h3>
 <ul>
     <li><strong>Admin:</strong> Tüm yetkilere sahip, tüm VM'leri görebilir ve yönetebilir</li>
     <li><strong>Customer:</strong> Sadece yetkili VM'leri görebilir, yetkileri IAM ile belirlenir</li>
     <li><strong>None:</strong> Hiçbir yetkiye sahip değil</li>
 </ul>
 
-<h3>8.4 Tab'lar ve Kullanımları</h3>
+<h3>10.4 Tab'lar ve Kullanımları</h3>
 
-<h4>8.4.1 Users Tab</h4>
+<h4>10.4.1 Users Tab</h4>
 <ul>
     <li><strong>Amaç:</strong> Kullanıcı listesi, rol atama, host target atama, host permissions yönetimi</li>
     <li><strong>İşlemler:</strong>
@@ -2362,9 +2823,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h3>8.5 AD Konfigürasyonu</h3>
+<h3>10.5 AD Konfigürasyonu</h3>
 
-<h4>8.5.1 AD Config Ekleme</h4>
+<h4>10.5.1 AD Config Ekleme</h4>
 <ol>
     <li>IAM Module sayfasında "Add Config" butonuna tıklayın</li>
     <li>Aşağıdaki bilgileri girin:
@@ -2382,14 +2843,14 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>"Save" ile kaydedin</li>
 </ol>
 
-<h4>8.5.2 AD Senkronizasyonu</h4>
+<h4>10.5.2 AD Senkronizasyonu</h4>
 <ul>
     <li><strong>Sync All:</strong> Tüm gruplar ve kullanıcılar senkronize edilir</li>
     <li><strong>Sync Users:</strong> Sadece kullanıcılar senkronize edilir</li>
     <li><strong>Sync Groups:</strong> Sadece gruplar senkronize edilir</li>
 </ul>
 
-<h3>8.6 AD Bind Kullanıcı Yetkileri</h3>
+<h3>10.6 AD Bind Kullanıcı Yetkileri</h3>
 <p>
     AD senkronizasyonu için kullanılan bind kullanıcısının aşağıdaki yetkilere sahip olması gerekir:
 </p>
@@ -2403,9 +2864,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     "Domain Admins" grubu veya özel bir "Read-only" rolü oluşturulmalıdır.
 </div>
 
-<h2>9. Güvenlik Ayarları</h2>
+<h2>11. Güvenlik Ayarları</h2>
 
-<h3>9.1 Security Settings Sayfası</h3>
+<h3>11.1 Security Settings Sayfası</h3>
 <p>
     <strong>Konum:</strong> Admin Panel → Settings → Security Settings
 </p>
@@ -2413,9 +2874,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Bu sayfa, güvenlik ile ilgili tüm ayarları içerir.
 </p>
 
-<h3>9.2 Tab'lar ve İşlemler</h3>
+<h3>11.2 Tab'lar ve İşlemler</h3>
 
-<h4>9.2.1 SSO Settings Tab</h4>
+<h4>11.2.1 SSO Settings Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
     <li><strong>İşlemler:</strong>
@@ -2429,7 +2890,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.2 MFA Settings Tab</h4>
+<h4>11.2.2 MFA Settings Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
     <li><strong>İşlemler:</strong>
@@ -2441,7 +2902,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.3 Security Config Tab</h4>
+<h4>11.2.3 Security Config Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
     <li><strong>İşlemler:</strong>
@@ -2453,7 +2914,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.4 Certificates Tab</h4>
+<h4>11.2.4 Certificates Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
     <li><strong>İşlemler:</strong>
@@ -2464,7 +2925,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.5 Nginx SSL Tab</h4>
+<h4>11.2.5 Nginx SSL Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
     <li><strong>İşlemler:</strong>
@@ -2477,7 +2938,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.6 Email Settings Tab</h4>
+<h4>11.2.6 Email Settings Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root (düzenleme), Admin (görüntüleme)</li>
     <li><strong>İşlemler:</strong>
@@ -2490,9 +2951,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h2>10. Audit Logs</h2>
+<h2>12. Audit Logs</h2>
 
-<h3>10.1 Audit Logs Sayfası</h3>
+<h3>12.1 Audit Logs Sayfası</h3>
 <p>
     <strong>Konum:</strong> Admin Panel → Audit Logs
 </p>
@@ -2500,7 +2961,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Bu sayfa, sistemde gerçekleştirilen tüm işlemlerin loglarını gösterir.
 </p>
 
-<h3>10.2 Çalışma Mantığı</h3>
+<h3>12.2 Çalışma Mantığı</h3>
 <ul>
     <li><strong>Log Türleri:</strong>
         <ul>
@@ -2528,7 +2989,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h3>10.3 Özellikler</h3>
+<h3>12.3 Özellikler</h3>
 <ul>
     <li>Arama (kullanıcı, action, resource type)</li>
     <li>Filtreleme (tarih aralığı, log türü)</li>
@@ -2537,9 +2998,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Kolon genişlik ayarlama</li>
 </ul>
 
-<h2>11. Settings Sayfası</h2>
+<h2>13. Settings Sayfası</h2>
 
-<h3>11.1 Settings Sayfası</h3>
+<h3>13.1 Settings Sayfası</h3>
 <p>
     <strong>Konum:</strong> Admin Panel → Settings
 </p>
@@ -2547,9 +3008,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Bu sayfa, genel uygulama ayarlarını içerir.
 </p>
 
-<h3>11.2 Tab'lar ve İşlemler</h3>
+<h3>13.2 Tab'lar ve İşlemler</h3>
 
-<h4>11.2.1 Profile Tab</h4>
+<h4>13.2.1 Profile Tab</h4>
 <ul>
     <li><strong>Kullanıcı Bilgileri:</strong> Username, email, role, user type</li>
     <li><strong>Host Targets:</strong> Kullanıcıya atanan host target'lar</li>
@@ -2563,7 +3024,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>11.2.2 General Tab</h4>
+<h4>13.2.2 General Tab</h4>
 <ul>
     <li><strong>Root Password Change:</strong> Root kullanıcı şifresi değiştirme (root only)</li>
     <li><strong>Dashboard Refresh Interval:</strong> Dashboard otomatik yenileme süresi (dakika)</li>
@@ -2572,7 +3033,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Nginx SSL Certificates:</strong> SSL sertifika yönetimi (bakınız: Security Settings)</li>
 </ul>
 
-<h4>11.2.3 Encryption Keys Tab</h4>
+<h4>13.2.3 Encryption Keys Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root/Developer (düzenleme), Admin (görüntüleme)</li>
     <li><strong>İşlemler:</strong>
@@ -2586,7 +3047,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>11.2.4 Backup Tab</h4>
+<h4>13.2.4 Backup Tab</h4>
 <ul>
     <li><strong>Kullanıcı:</strong> Root/Developer only</li>
     <li><strong>İşlemler:</strong>
@@ -2599,9 +3060,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h2>12. Ek Bilgiler</h2>
+<h2>14. Ek Bilgiler</h2>
 
-<h3>12.1 WebSocket Bağlantısı</h3>
+<h3>14.1 WebSocket Bağlantısı</h3>
 <p>
     Uygulama, real-time bildirimler için WebSocket kullanır:
 </p>
@@ -2617,7 +3078,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h3>12.2 Celery Background Tasks</h3>
+<h3>14.2 Celery Background Tasks</h3>
 <p>
     Uygulama, arka planda çalışan görevler için Celery kullanır:
 </p>
@@ -2628,15 +3089,15 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Encryption Key Rotation:</strong> Her gün 02:00'de key rotation kontrolü</li>
 </ul>
 
-<h3>12.3 Grafana Entegrasyonu</h3>
+<h3>14.3 Grafana Entegrasyonu</h3>
 <ul>
     <li><strong>Prometheus-vmware:</strong> VMware exporter'dan VM metrikleri</li>
     <li><strong>Grafana Dashboards:</strong> VM Performance ve VM Monitoring sayfalarında kullanılır</li>
 </ul>
 
-<h2>13. Sorun Giderme</h2>
+<h2>15. Sorun Giderme</h2>
 
-<h3>13.1 vCenter Bağlantı Sorunları</h3>
+<h3>15.1 vCenter Bağlantı Sorunları</h3>
 <ul>
     <li>vCenter hostname/IP erişilebilir mi? (ping, telnet 443)</li>
     <li>vCenter kullanıcı yetkileri yeterli mi?</li>
@@ -2644,7 +3105,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Firewall kuralları doğru mu? (port 443 outbound)</li>
 </ul>
 
-<h3>13.2 AD Bağlantı Sorunları</h3>
+<h3>15.2 AD Bağlantı Sorunları</h3>
 <ul>
     <li>AD server erişilebilir mi? (ping, telnet 389/636)</li>
     <li>AD bind kullanıcı yetkileri yeterli mi?</li>
@@ -2653,7 +3114,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Firewall kuralları doğru mu? (port 389/636 outbound)</li>
 </ul>
 
-<h3>13.3 VM İşlem Sorunları</h3>
+<h3>15.3 VM İşlem Sorunları</h3>
 <ul>
     <li>Kullanıcının host target'ı var mı?</li>
     <li>Kullanıcının ilgili permission'ı var mı? (console, power, iso, snapshot)</li>
@@ -2661,7 +3122,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>vCenter bağlantısı aktif mi?</li>
 </ul>
 
-<h2>14. Destek ve Kaynaklar</h2>
+<h2>16. Destek ve Kaynaklar</h2>
 <ul>
     <li>Uygulama dokümantasyonu: Help menüsünden erişilebilir</li>
     <li>SSO Setup Guide: Help menüsünden indirilebilir</li>
@@ -2674,6 +3135,26 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     def _get_general_setup_content_en(self) -> str:
         """English general setup guide content"""
         return """
+<h2>Table of Contents</h2>
+<ol>
+    <li><strong>About the Application</strong> - Application purpose and core features</li>
+    <li><strong>System Requirements</strong> - Hardware, software and external dependency requirements</li>
+    <li><strong>Port Requirements</strong> - External ports, vCenter, AD, SMTP and internal ports</li>
+    <li><strong>Environment Preparation</strong> - Operating system installation, updates and Docker installation</li>
+    <li><strong>Application Installation</strong> - Application installation steps</li>
+    <li><strong>vCenter Management</strong> - vCenter addition, user permissions and operations</li>
+    <li><strong>VM List Management</strong> - Admin and Customer panel VM list operations</li>
+    <li><strong>VM Performance Monitoring</strong> - VM Performance page and how it works</li>
+    <li><strong>VM Monitoring</strong> - VM Monitoring page and how it works</li>
+    <li><strong>IAM Module</strong> - User/group management, AD configuration and permissions</li>
+    <li><strong>Security Settings</strong> - SSO, MFA, Security Config, Certificates, Nginx SSL, Email Settings</li>
+    <li><strong>Audit Logs</strong> - Audit log page and how it works</li>
+    <li><strong>Settings Page</strong> - Profile, General, Encryption Keys, Backup tabs</li>
+    <li><strong>Additional Information</strong> - WebSocket, Celery background tasks, Grafana integration</li>
+    <li><strong>Troubleshooting</strong> - vCenter, AD and VM operation issues</li>
+    <li><strong>Support and Resources</strong> - Help menu and log files</li>
+</ol>
+
 <h2>1. About the Application</h2>
 <p>
     This application is an enterprise platform designed for virtual machine (VM) management, 
@@ -2944,9 +3425,450 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </tr>
 </table>
 
-<h2>4. vCenter Management</h2>
+<h2>4. Environment Preparation</h2>
 
-<h3>4.1 Adding vCenter</h3>
+<h3>4.1 Operating System Installation</h3>
+<p>
+    The application runs on RHEL 9.4 or compatible Linux distributions. 
+    Follow these steps before installation:
+</p>
+
+<h4>4.1.1 Operating System Selection</h4>
+<ul>
+    <li><strong>Recommended:</strong> RHEL 9.4 or CentOS Stream 9</li>
+    <li><strong>Alternative:</strong> Rocky Linux 9, AlmaLinux 9 or compatible distributions</li>
+    <li><strong>Minimum:</strong> RHEL 9.0+ or compatible distributions</li>
+</ul>
+
+<h4>4.1.2 Operating System Installation</h4>
+<ol>
+    <li>Install RHEL 9.4 or compatible distribution on the server</li>
+    <li>During installation, select the following package groups:
+        <ul>
+            <li>Base System → Base</li>
+            <li>Base System → Network Tools</li>
+            <li>Development → Development Tools (optional, for debugging)</li>
+        </ul>
+    </li>
+    <li>Set and save root password</li>
+    <li>Complete network configuration (IP, subnet, gateway, DNS)</li>
+    <li>Set hostname (e.g., appname.domain.local)</li>
+</ol>
+
+<h3>4.2 Operating System Updates</h3>
+<p>
+    After installation, perform system updates:
+</p>
+
+<h4>4.2.1 RHEL/CentOS/Rocky Linux/AlmaLinux</h4>
+<pre>
+# Check for system updates
+sudo dnf check-update
+
+# Install all updates
+sudo dnf update -y
+
+# Reboot system (if needed)
+sudo reboot
+</pre>
+
+<h4>4.2.2 Post-Update Checks</h4>
+<ul>
+    <li>Check kernel version: <code>uname -r</code></li>
+    <li>Check system version: <code>cat /etc/os-release</code></li>
+    <li>Test network connectivity: <code>ping 8.8.8.8</code></li>
+    <li>Test DNS resolution: <code>nslookup google.com</code></li>
+</ul>
+
+<h3>4.3 Docker Installation</h3>
+<p>
+    The application uses Docker and Docker Compose. Docker installation is done with the following steps:
+</p>
+
+<h4>4.3.1 Adding Docker Repository (RHEL/CentOS/Rocky Linux/AlmaLinux)</h4>
+<pre>
+# Remove old Docker versions (if any)
+sudo dnf remove -y docker docker-client docker-client-latest docker-common docker-latest docker-latest-logrotate docker-logrotate docker-engine
+
+# Add Docker repository
+sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+
+# Enable repository
+sudo dnf config-manager --enable docker-ce-stable
+</pre>
+
+<h4>4.3.2 Docker Engine Installation</h4>
+<pre>
+# Install Docker Engine 24.0+
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+# Start Docker service
+sudo systemctl start docker
+
+# Enable Docker service for automatic startup
+sudo systemctl enable docker
+
+# Check Docker version
+docker --version
+</pre>
+
+<div class="note">
+    <strong>Note:</strong> Docker version must be 24.0 or higher. 
+    If an older version is installed, update the repository and reinstall.
+</div>
+
+<h4>4.3.3 Docker Compose V2 Installation</h4>
+<p>
+    Docker Compose V2 is installed as a Docker Compose plugin along with Docker Engine. 
+    Installation check:
+</p>
+<pre>
+# Check Docker Compose version
+docker compose version
+
+# Output: Docker Compose version v2.x.x should be displayed
+</pre>
+
+<div class="note">
+    <strong>Note:</strong> If <code>docker compose</code> command does not work, 
+    reinstall the <code>docker-compose-plugin</code> package.
+</div>
+
+<h4>4.3.4 Docker Installation Verification</h4>
+<pre>
+# Check Docker service is running
+sudo systemctl status docker
+
+# Run Docker test container
+sudo docker run hello-world
+
+# Docker Compose test
+docker compose version
+</pre>
+
+<h3>4.4 Additional Package Installation</h3>
+<p>
+    Additional packages required for application installation:
+</p>
+
+<h4>4.4.1 Basic Packages</h4>
+<pre>
+# Bash (usually installed by default)
+bash --version
+
+# OpenSSL (usually installed by default)
+openssl version
+
+# Python 3 (optional but recommended)
+sudo dnf install -y python3 python3-pip
+python3 --version
+</pre>
+
+<h4>4.4.2 rsyslog Installation (For Audit Logs)</h4>
+<pre>
+# Install rsyslog
+sudo dnf install -y rsyslog
+
+# Start rsyslog service
+sudo systemctl start rsyslog
+
+# Enable rsyslog service for automatic startup
+sudo systemctl enable rsyslog
+
+# Check rsyslog status
+sudo systemctl status rsyslog
+</pre>
+
+<h3>4.5 Firewall Configuration</h3>
+<p>
+    Open required ports in the firewall for the application:
+</p>
+
+<h4>4.5.1 Firewall Service Check</h4>
+<pre>
+# Check firewall status
+sudo systemctl status firewalld
+
+# Start firewall if not active
+sudo systemctl start firewalld
+sudo systemctl enable firewalld
+</pre>
+
+<h4>4.5.2 Opening Ports</h4>
+<pre>
+# HTTP port (80)
+sudo firewall-cmd --permanent --add-service=http
+sudo firewall-cmd --permanent --add-port=80/tcp
+
+# HTTPS port (443)
+sudo firewall-cmd --permanent --add-service=https
+sudo firewall-cmd --permanent --add-port=443/tcp
+
+# Reload firewall rules
+sudo firewall-cmd --reload
+
+# Check open ports
+sudo firewall-cmd --list-ports
+sudo firewall-cmd --list-services
+</pre>
+
+<div class="note">
+    <strong>Note:</strong> Internal ports (8000, 3000, 5432, etc.) do not need to be opened in the firewall. 
+    These ports are only used within the container network.
+</div>
+
+<h3>4.6 SELinux Configuration (Optional)</h3>
+<p>
+    If SELinux is active, configure the necessary permissions for the application:
+</p>
+<pre>
+# Check SELinux status
+getenforce
+
+# Set SELinux to permissive mode (for testing)
+sudo setenforce 0
+
+# Permanently set to permissive mode (optional)
+sudo sed -i 's/SELINUX=enforcing/SELINUX=permissive/' /etc/selinux/config
+</pre>
+
+<div class="warning">
+    <strong>Warning:</strong> In production environments, it is recommended to create necessary policies 
+    instead of completely disabling SELinux.
+</div>
+
+<h2>5. Application Installation</h2>
+
+<h3>5.1 Pre-Installation Checks</h3>
+<p>
+    Before starting application installation, perform the following checks:
+</p>
+
+<h4>5.1.1 System Requirements Check</h4>
+<pre>
+# CPU check (minimum 4 cores)
+nproc
+
+# RAM check (minimum 8GB)
+free -h
+
+# Disk space check (minimum 20GB free)
+df -h
+
+# Network connectivity check
+ping -c 3 8.8.8.8
+</pre>
+
+<h4>5.1.2 Docker Checks</h4>
+<pre>
+# Docker version (24.0+)
+docker --version
+
+# Docker Compose version (V2)
+docker compose version
+
+# Docker service status
+sudo systemctl status docker
+
+# Docker test
+sudo docker run hello-world
+</pre>
+
+<h4>5.1.3 Port Checks</h4>
+<pre>
+# Port 80 check
+sudo netstat -tuln | grep :80
+# or
+sudo ss -tuln | grep :80
+
+# Port 443 check
+sudo netstat -tuln | grep :443
+# or
+sudo ss -tuln | grep :443
+
+# If ports are in use, stop the relevant services
+</pre>
+
+<h3>5.2 Downloading Application Files</h3>
+<p>
+    Transfer application files to the server:
+</p>
+
+<h4>5.2.1 File Structure</h4>
+<p>
+    Application files should be in the following structure:
+</p>
+<pre>
+/datacop/
+├── docker-compose.yml
+├── .env.example
+├── backend/
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   ├── alembic.ini
+│   ├── app/
+│   ├── migrations/
+│   └── scripts/
+├── frontend/
+│   ├── Dockerfile
+│   ├── package.json
+│   └── src/
+└── docker/
+    ├── nginx/
+    └── prometheus-vmware/
+</pre>
+
+<h4>5.2.2 File Transfer</h4>
+<p>
+    Transfer files to the server using SCP, SFTP or another method:
+</p>
+<pre>
+# SCP transfer example
+scp -r /local/path/to/datacop root@server-ip:/datacop
+
+# or using SFTP
+sftp root@server-ip
+put -r /local/path/to/datacop /datacop
+</pre>
+
+<h3>5.3 Running Installation Script</h3>
+<p>
+    The application is configured automatically with the installation script:
+</p>
+
+<h4>5.3.1 Installation Script</h4>
+<pre>
+# Go to installation directory
+cd /datacop
+
+# Make installation script executable
+chmod +x scripts/install.sh
+
+# Run installation script
+sudo ./scripts/install.sh
+</pre>
+
+<h4>5.3.2 Installation Script Parameters</h4>
+<p>
+    The following information is requested during the installation script:
+</p>
+<ul>
+    <li><strong>APP_BASE_DIR:</strong> Application base directory (default: /datacop)</li>
+    <li><strong>APP_NAME:</strong> Application name (default: DttAdvance Enterprise Platform)</li>
+    <li><strong>APP_DOMAIN:</strong> Application domain (e.g., appname.domain.local)</li>
+    <li><strong>ROOT_PASSWORD:</strong> Root user password</li>
+</ul>
+
+<div class="note">
+    <strong>Note:</strong> The installation script automatically:
+    <ul>
+        <li>Creates .env file</li>
+        <li>Creates required directories</li>
+        <li>Sets file permissions</li>
+        <li>Configures rsyslog</li>
+    </ul>
+</div>
+
+<h3>5.4 SSL Certificate Configuration</h3>
+<p>
+    On first installation, Nginx is not started because SSL certificates are not available. 
+    After uploading certificates, start Nginx:
+</p>
+
+<h4>5.4.1 Self-Signed Certificate (For Testing)</h4>
+<ol>
+    <li>Log in to the application with root user (via HTTP, port 3000 or 8000)</li>
+    <li>Go to Settings → General → Nginx SSL Certificates page</li>
+    <li>Click "Generate Self-Signed Certificate" button</li>
+    <li>Enter domain information and create certificate</li>
+    <li>Start Nginx container: <code>docker compose up -d nginx</code></li>
+</ol>
+
+<h4>5.4.2 Production Certificate (With CSR)</h4>
+<ol>
+    <li>Go to Settings → General → Nginx SSL Certificates page</li>
+    <li>Click "Generate CSR" button</li>
+    <li>Enter domain and SAN information</li>
+    <li>Download CSR and send to CA</li>
+    <li>Upload certificate received from CA</li>
+    <li>Start Nginx container: <code>docker compose up -d nginx</code></li>
+</ol>
+
+<h3>5.5 Starting Containers</h3>
+<p>
+    After SSL certificates are uploaded, start all containers:
+</p>
+
+<h4>5.5.1 Initial Startup</h4>
+<pre>
+# Start all containers (except Nginx, if certificates are not available)
+cd /datacop
+docker compose up -d --build
+
+# Start Nginx (after certificates are uploaded)
+docker compose up -d nginx
+</pre>
+
+<h4>5.5.2 Checking Container Status</h4>
+<pre>
+# Check status of all containers
+docker compose ps
+
+# Check container logs
+docker compose logs -f
+
+# Check logs of a specific container
+docker compose logs -f fastapi-backend
+</pre>
+
+<h3>5.6 First Login</h3>
+<p>
+    After application installation is complete:
+</p>
+<ol>
+    <li>Navigate to application URL in browser (HTTPS: https://appname.domain.local)</li>
+    <li>Log in with root user (password set during installation script)</li>
+    <li>It is recommended to change root password on first login (Settings → Profile)</li>
+    <li>Configure vCenter and AD</li>
+</ol>
+
+<h3>5.7 Post-Installation Checks</h3>
+<p>
+    After installation, perform the following checks:
+</p>
+
+<h4>5.7.1 Container Checks</h4>
+<pre>
+# Check all containers are running
+docker compose ps
+
+# Verify each container is in "Up" status
+</pre>
+
+<h4>5.7.2 Service Checks</h4>
+<pre>
+# Backend API accessibility
+curl -k https://localhost/api/v1/health
+
+# Frontend accessibility
+curl -k https://localhost/
+
+# Nginx status
+docker compose logs nginx | tail -20
+</pre>
+
+<h4>5.7.3 Database Checks</h4>
+<pre>
+# Check PostgreSQL containers are running
+docker compose ps | grep postgres
+
+# Test database connection (from backend container)
+docker compose exec fastapi-backend python -c "from app.core.database import engine; engine.connect(); print('OK')"
+</pre>
+
+<h2>6. vCenter Management</h2>
+
+<h3>6.1 Adding vCenter</h3>
 <p>
     <strong>Location:</strong> Admin Panel → vCenter Management
 </p>
@@ -2966,7 +3888,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Saving:</strong> Click "Save" button after entering information</li>
 </ol>
 
-<h3>4.2 vCenter User Permissions</h3>
+<h3>6.2 vCenter User Permissions</h3>
 <p>
     The user account used in vCenter must have the following permissions:
 </p>
@@ -2985,7 +3907,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     A custom role with the above permissions must be created for VM management.
 </div>
 
-<h3>4.3 vCenter Operations</h3>
+<h3>6.3 vCenter Operations</h3>
 <ul>
     <li><strong>VM Synchronization:</strong> VMs are pulled from vCenter using "Sync VMs" button</li>
     <li><strong>Connection Test:</strong> vCenter connection is tested using "Test Connection" button</li>
@@ -2994,9 +3916,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Certificate Management:</strong> vCenter CA certificate can be uploaded (for SSL verification)</li>
 </ul>
 
-<h2>5. VM List Management</h2>
+<h2>7. VM List Management</h2>
 
-<h3>5.1 Admin Panel - VM List</h3>
+<h3>7.1 Admin Panel - VM List</h3>
 <p>
     <strong>Location:</strong> Admin Panel → VM List
 </p>
@@ -3004,7 +3926,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Admin users can view and manage all VMs from all vCenters.
 </p>
 
-<h4>5.1.1 VM Operations</h4>
+<h4>7.1.1 VM Operations</h4>
 <ul>
     <li><strong>Power Management:</strong>
         <ul>
@@ -3040,7 +3962,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>VM Refresh:</strong> Refresh single VM information from vCenter</li>
 </ul>
 
-<h3>5.2 Customer Panel - VM List</h3>
+<h3>7.2 Customer Panel - VM List</h3>
 <p>
     <strong>Location:</strong> Customer Panel → VM List
 </p>
@@ -3049,7 +3971,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     Authorization is done through IAM module (Host Targets and Host Permissions).
 </p>
 
-<h4>5.2.1 Authorization</h4>
+<h4>7.2.1 Authorization</h4>
 <ul>
     <li><strong>Host Targets:</strong> Host targets assigned to user (VMware tags)</li>
     <li><strong>Host Permissions:</strong>
@@ -3062,16 +3984,16 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>5.2.2 Filtering</h4>
+<h4>7.2.2 Filtering</h4>
 <ul>
     <li><strong>Power State Filter:</strong> Show all VMs or only powered-on VMs using "Show All" checkbox</li>
     <li><strong>Search:</strong> Search by VM name, IP address, vCenter name</li>
     <li><strong>Sorting:</strong> Sort by clicking column headers</li>
 </ul>
 
-<h2>6. VM Performance Monitoring</h2>
+<h2>8. VM Performance Monitoring</h2>
 
-<h3>6.1 VM Performance Page</h3>
+<h3>8.1 VM Performance Page</h3>
 <p>
     <strong>Location:</strong> Admin Panel → VM Performance
 </p>
@@ -3079,7 +4001,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     This page displays performance metrics for all VMs through Grafana dashboard.
 </p>
 
-<h4>6.1.1 How It Works</h4>
+<h4>8.1.1 How It Works</h4>
 <ul>
     <li>Uses VMware vSphere Overview Dashboard</li>
     <li>Fetches metrics from Prometheus-vmware</li>
@@ -3087,7 +4009,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Dark theme and refresh interval can be configured</li>
 </ul>
 
-<h4>6.1.2 Dashboard Features</h4>
+<h4>8.1.2 Dashboard Features</h4>
 <ul>
     <li>CPU, Memory, Network metrics</li>
     <li>Datacenter, Host, VM, Datastore filtering</li>
@@ -3095,9 +4017,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Fullscreen mode</li>
 </ul>
 
-<h2>7. VM Monitoring</h2>
+<h2>9. VM Monitoring</h2>
 
-<h3>7.1 VM Monitoring Page</h3>
+<h3>9.1 VM Monitoring Page</h3>
 <p>
     <strong>Location:</strong> Customer Panel → VM Monitoring
 </p>
@@ -3105,7 +4027,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     This page displays performance graphs for authorized VMs.
 </p>
 
-<h4>7.1.1 How It Works</h4>
+<h4>9.1.1 How It Works</h4>
 <ul>
     <li>Only authorized VMs are shown (filtered by IAM)</li>
     <li>Fetches metrics from Prometheus-vmware</li>
@@ -3113,7 +4035,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Displays CPU, Memory, Network metrics</li>
 </ul>
 
-<h4>7.1.2 Features</h4>
+<h4>9.1.2 Features</h4>
 <ul>
     <li>Multiple VM selection and comparison</li>
     <li>Metric filtering (CPU, Memory, Network)</li>
@@ -3122,9 +4044,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Real-time updates</li>
 </ul>
 
-<h2>8. IAM Module</h2>
+<h2>10. IAM Module</h2>
 
-<h3>8.1 What is IAM Module?</h3>
+<h3>10.1 What is IAM Module?</h3>
 <p>
     IAM (Identity and Access Management) module is used for user and group management, 
     authorization, and Active Directory integration.
@@ -3133,23 +4055,23 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <strong>Location:</strong> Admin Panel → IAM Module
 </p>
 
-<h3>8.2 User Types</h3>
+<h3>10.2 User Types</h3>
 <ul>
     <li><strong>AD Users:</strong> Users synchronized from Active Directory</li>
     <li><strong>Local Users:</strong> Local users created within the application</li>
     <li><strong>Root User:</strong> System administrator (default: root)</li>
 </ul>
 
-<h3>8.3 Roles</h3>
+<h3>10.3 Roles</h3>
 <ul>
     <li><strong>Admin:</strong> Has all permissions, can view and manage all VMs</li>
     <li><strong>Customer:</strong> Can only view authorized VMs, permissions determined by IAM</li>
     <li><strong>None:</strong> Has no permissions</li>
 </ul>
 
-<h3>8.4 Tabs and Usage</h3>
+<h3>10.4 Tabs and Usage</h3>
 
-<h4>8.4.1 Users Tab</h4>
+<h4>10.4.1 Users Tab</h4>
 <ul>
     <li><strong>Purpose:</strong> User list, role assignment, host target assignment, host permissions management</li>
     <li><strong>Operations:</strong>
@@ -3164,7 +4086,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>8.4.2 Groups Tab</h4>
+<h4>10.4.2 Groups Tab</h4>
 <ul>
     <li><strong>Purpose:</strong> AD group list, group role assignment, group host target assignment</li>
     <li><strong>Operations:</strong>
@@ -3178,7 +4100,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>8.4.3 User MFA Management Tab</h4>
+<h4>10.4.3 User MFA Management Tab</h4>
 <ul>
     <li><strong>Purpose:</strong> View and manage user MFA status</li>
     <li><strong>Operations:</strong>
@@ -3190,9 +4112,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h3>8.5 AD Configuration</h3>
+<h3>10.5 AD Configuration</h3>
 
-<h4>8.5.1 Adding AD Config</h4>
+<h4>10.5.1 Adding AD Config</h4>
 <ol>
     <li>Click "Add Config" button on IAM Module page</li>
     <li>Enter the following information:
@@ -3210,14 +4132,14 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Save using "Save"</li>
 </ol>
 
-<h4>8.5.2 AD Synchronization</h4>
+<h4>10.5.2 AD Synchronization</h4>
 <ul>
     <li><strong>Sync All:</strong> All groups and users are synchronized</li>
     <li><strong>Sync Users:</strong> Only users are synchronized</li>
     <li><strong>Sync Groups:</strong> Only groups are synchronized</li>
 </ul>
 
-<h3>8.6 AD Bind User Permissions</h3>
+<h3>10.6 AD Bind User Permissions</h3>
 <p>
     The bind user used for AD synchronization must have the following permissions:
 </p>
@@ -3231,9 +4153,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     "Domain Admins" group or a custom "Read-only" role must be created.
 </div>
 
-<h2>9. Security Settings</h2>
+<h2>11. Security Settings</h2>
 
-<h3>9.1 Security Settings Page</h3>
+<h3>11.1 Security Settings Page</h3>
 <p>
     <strong>Location:</strong> Admin Panel → Settings → Security Settings
 </p>
@@ -3241,9 +4163,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     This page contains all security-related settings.
 </p>
 
-<h3>9.2 Tabs and Operations</h3>
+<h3>11.2 Tabs and Operations</h3>
 
-<h4>9.2.1 SSO Settings Tab</h4>
+<h4>11.2.1 SSO Settings Tab</h4>
 <ul>
     <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
     <li><strong>Operations:</strong>
@@ -3257,7 +4179,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.2 MFA Settings Tab</h4>
+<h4>11.2.2 MFA Settings Tab</h4>
 <ul>
     <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
     <li><strong>Operations:</strong>
@@ -3269,7 +4191,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.3 Security Config Tab</h4>
+<h4>11.2.3 Security Config Tab</h4>
 <ul>
     <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
     <li><strong>Operations:</strong>
@@ -3281,7 +4203,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.4 Certificates Tab</h4>
+<h4>11.2.4 Certificates Tab</h4>
 <ul>
     <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
     <li><strong>Operations:</strong>
@@ -3292,7 +4214,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.5 Nginx SSL Tab</h4>
+<h4>11.2.5 Nginx SSL Tab</h4>
 <ul>
     <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
     <li><strong>Operations:</strong>
@@ -3305,7 +4227,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>9.2.6 Email Settings Tab</h4>
+<h4>11.2.6 Email Settings Tab</h4>
 <ul>
     <li><strong>User:</strong> Root (edit), Admin (view)</li>
     <li><strong>Operations:</strong>
@@ -3318,9 +4240,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h2>10. Audit Logs</h2>
+<h2>12. Audit Logs</h2>
 
-<h3>10.1 Audit Logs Page</h3>
+<h3>12.1 Audit Logs Page</h3>
 <p>
     <strong>Location:</strong> Admin Panel → Audit Logs
 </p>
@@ -3328,7 +4250,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     This page displays logs of all operations performed in the system.
 </p>
 
-<h3>10.2 How It Works</h3>
+<h3>12.2 How It Works</h3>
 <ul>
     <li><strong>Log Types:</strong>
         <ul>
@@ -3356,7 +4278,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h3>10.3 Features</h3>
+<h3>12.3 Features</h3>
 <ul>
     <li>Search (user, action, resource type)</li>
     <li>Filtering (date range, log type)</li>
@@ -3365,9 +4287,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Column width adjustment</li>
 </ul>
 
-<h2>11. Settings Page</h2>
+<h2>13. Settings Page</h2>
 
-<h3>11.1 Settings Page</h3>
+<h3>13.1 Settings Page</h3>
 <p>
     <strong>Location:</strong> Admin Panel → Settings
 </p>
@@ -3375,9 +4297,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     This page contains general application settings.
 </p>
 
-<h3>11.2 Tabs and Operations</h3>
+<h3>13.2 Tabs and Operations</h3>
 
-<h4>11.2.1 Profile Tab</h4>
+<h4>13.2.1 Profile Tab</h4>
 <ul>
     <li><strong>User Information:</strong> Username, email, role, user type</li>
     <li><strong>Host Targets:</strong> Host targets assigned to user</li>
@@ -3391,7 +4313,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>11.2.2 General Tab</h4>
+<h4>13.2.2 General Tab</h4>
 <ul>
     <li><strong>Root Password Change:</strong> Change root user password (root only)</li>
     <li><strong>Dashboard Refresh Interval:</strong> Dashboard automatic refresh duration (minutes)</li>
@@ -3400,7 +4322,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Nginx SSL Certificates:</strong> SSL certificate management (see: Security Settings)</li>
 </ul>
 
-<h4>11.2.3 Encryption Keys Tab</h4>
+<h4>13.2.3 Encryption Keys Tab</h4>
 <ul>
     <li><strong>User:</strong> Root/Developer (edit), Admin (view)</li>
     <li><strong>Operations:</strong>
@@ -3414,7 +4336,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h4>11.2.4 Backup Tab</h4>
+<h4>13.2.4 Backup Tab</h4>
 <ul>
     <li><strong>User:</strong> Root/Developer only</li>
     <li><strong>Operations:</strong>
@@ -3427,9 +4349,9 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h2>12. Additional Information</h2>
+<h2>14. Additional Information</h2>
 
-<h3>12.1 WebSocket Connection</h3>
+<h3>14.1 WebSocket Connection</h3>
 <p>
     The application uses WebSocket for real-time notifications:
 </p>
@@ -3445,7 +4367,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </li>
 </ul>
 
-<h3>12.2 Celery Background Tasks</h3>
+<h3>14.2 Celery Background Tasks</h3>
 <p>
     The application uses Celery for background tasks:
 </p>
@@ -3456,15 +4378,15 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>Encryption Key Rotation:</strong> Key rotation check daily at 02:00</li>
 </ul>
 
-<h3>12.3 Grafana Integration</h3>
+<h3>14.3 Grafana Integration</h3>
 <ul>
     <li><strong>Prometheus-vmware:</strong> VM metrics from VMware exporter</li>
     <li><strong>Grafana Dashboards:</strong> Used in VM Performance and VM Monitoring pages</li>
 </ul>
 
-<h2>13. Troubleshooting</h2>
+<h2>15. Troubleshooting</h2>
 
-<h3>13.1 vCenter Connection Issues</h3>
+<h3>15.1 vCenter Connection Issues</h3>
 <ul>
     <li>Is vCenter hostname/IP accessible? (ping, telnet 443)</li>
     <li>Are vCenter user permissions sufficient?</li>
@@ -3472,7 +4394,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Are firewall rules correct? (port 443 outbound)</li>
 </ul>
 
-<h3>13.2 AD Connection Issues</h3>
+<h3>15.2 AD Connection Issues</h3>
 <ul>
     <li>Is AD server accessible? (ping, telnet 389/636)</li>
     <li>Are AD bind user permissions sufficient?</li>
@@ -3481,7 +4403,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Are firewall rules correct? (port 389/636 outbound)</li>
 </ul>
 
-<h3>13.3 VM Operation Issues</h3>
+<h3>15.3 VM Operation Issues</h3>
 <ul>
     <li>Does user have host target?</li>
     <li>Does user have relevant permission? (console, power, iso, snapshot)</li>
@@ -3489,7 +4411,7 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li>Is vCenter connection active?</li>
 </ul>
 
-<h2>14. Support and Resources</h2>
+<h2>16. Support and Resources</h2>
 <ul>
     <li>Application documentation: Accessible from Help menu</li>
     <li>SSO Setup Guide: Downloadable from Help menu</li>

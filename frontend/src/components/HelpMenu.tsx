@@ -87,6 +87,7 @@ const HelpMenu: React.FC<HelpMenuProps> = ({ collapsed = false, isCustomer = fal
           py: 1.5,
           cursor: 'pointer',
           borderRadius: 1,
+          mr: 1, // Add right margin to match spacing between Settings and Logout buttons
           '&:hover': {
             backgroundColor: 'action.hover',
           },
@@ -157,7 +158,7 @@ const HelpMenu: React.FC<HelpMenuProps> = ({ collapsed = false, isCustomer = fal
                 <SecurityIcon fontSize="small" />
               </ListItemIcon>
               <ListItemText>
-                {language === 'tr' ? 'SSO Kurulum Rehberi' : 'SSO Setup Guide'}
+                {language === 'tr' ? 'SSO Müşteri Kurulum Rehberi' : 'SSO Customer Setup Guide'}
               </ListItemText>
               <DownloadIcon fontSize="small" sx={{ ml: 1, color: 'text.secondary' }} />
             </MenuItem>
