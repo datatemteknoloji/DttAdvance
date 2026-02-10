@@ -30,5 +30,39 @@ scrape_configs:
     target_label: __param_section
   - target_label: __address__
     replacement: vmware-exporter:9272
+  metric_relabel_configs:
+  - target_label: vcenter_id
+    replacement: '24'
+  - target_label: vcenter_name
+    replacement: testvcenter1
+  - target_label: vcenter_hostname
+    replacement: vcenter.datatem.local
+  scrape_interval: 120s
+  scrape_timeout: 110s
+- job_name: vmware-26-testvcenter2
+  metrics_path: /metrics
+  params:
+    section:
+    - vcenter_26
+  static_configs:
+  - targets:
+    - vcenter_26
+    labels:
+      vcenter_id: '26'
+      vcenter_name: testvcenter2
+      vcenter_hostname: vcenter2.datatem.local
+  relabel_configs:
+  - source_labels:
+    - __address__
+    target_label: __param_section
+  - target_label: __address__
+    replacement: vmware-exporter:9272
+  metric_relabel_configs:
+  - target_label: vcenter_id
+    replacement: '26'
+  - target_label: vcenter_name
+    replacement: testvcenter2
+  - target_label: vcenter_hostname
+    replacement: vcenter2.datatem.local
   scrape_interval: 120s
   scrape_timeout: 110s
