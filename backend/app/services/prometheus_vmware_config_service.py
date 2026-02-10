@@ -185,6 +185,23 @@ class PrometheusVMwareConfigService:
                             "replacement": "vmware-exporter:9272"
                         }
                     ],
+                    "metric_relabel_configs": [
+                        {
+                            # Add vcenter_id label to all scraped metrics
+                            "target_label": "vcenter_id",
+                            "replacement": str(vcenter.id)
+                        },
+                        {
+                            # Add vcenter_name label to all scraped metrics
+                            "target_label": "vcenter_name",
+                            "replacement": vcenter.environment_name
+                        },
+                        {
+                            # Add vcenter_hostname label to all scraped metrics
+                            "target_label": "vcenter_hostname",
+                            "replacement": vcenter.hostname
+                        }
+                    ],
                     "scrape_interval": "120s",  # vCenter için daha uzun interval (2 dakika)
                     "scrape_timeout": "110s"
                 }
