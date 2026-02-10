@@ -166,19 +166,40 @@ async def create_vcenter(
         from app.core.database import SessionLocal
         task_db = SessionLocal()
         try:
+            # Kısa bir delay ekle - vCenter'ın DB'ye commit edildiğinden emin ol
+            await asyncio.sleep(0.5)
+            
             config_service = PrometheusVMwareConfigService(task_db)
             success = await asyncio.to_thread(config_service.update_and_reload)
             if success:
                 logger.info(f"Prometheus VMware config updated successfully for new vCenter ID: {vcenter.id}")
             else:
                 logger.error(f"Prometheus VMware config update failed for new vCenter ID: {vcenter.id}")
+                # Retry mekanizması - 3 deneme
+                for retry in range(1, 4):
+                    await asyncio.sleep(2 * retry)  # Exponential backoff
+                    logger.info(f"Retrying Prometheus config update (attempt {retry + 1}/3) for vCenter ID: {vcenter.id}")
+                    success = await asyncio.to_thread(config_service.update_and_reload)
+                    if success:
+                        logger.info(f"Prometheus VMware config updated successfully on retry {retry + 1} for vCenter ID: {vcenter.id}")
+                        break
+                    else:
+                        logger.warning(f"Prometheus config update retry {retry + 1} failed for vCenter ID: {vcenter.id}")
         except Exception as e:
             logger.error(f"Prometheus VMware config update exception for new vCenter ID {vcenter.id}: {e}", exc_info=True)
         finally:
             task_db.close()
     
     try:
-        asyncio.create_task(update_prometheus_config_task())
+        # Task'ı başlat ve exception'ları yakalamak için wrapper ekle
+        task = asyncio.create_task(update_prometheus_config_task())
+        # Task exception'larını yakalamak için callback ekle
+        def task_done_callback(t):
+            try:
+                t.result()  # Exception varsa burada fırlatılır
+            except Exception as e:
+                logger.error(f"Prometheus config update task failed for vCenter ID {vcenter.id}: {e}", exc_info=True)
+        task.add_done_callback(task_done_callback)
         logger.info(f"Prometheus VMware config update initiated for new vCenter ID: {vcenter.id}")
     except Exception as e:
         logger.error(f"Failed to initiate Prometheus VMware config update for new vCenter ID {vcenter.id}: {e}", exc_info=True)

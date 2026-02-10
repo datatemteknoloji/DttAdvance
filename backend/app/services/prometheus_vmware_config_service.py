@@ -44,6 +44,10 @@ class PrometheusVMwareConfigService:
             vcenters = self.vcenter_service.get_all_vcenters()
             active_vcenters = [vc for vc in vcenters if vc.is_active]
             
+            logger.info(f"Found {len(vcenters)} total vCenter(s), {len(active_vcenters)} active vCenter(s)")
+            for vc in active_vcenters:
+                logger.debug(f"Active vCenter: ID={vc.id}, name={vc.environment_name}, hostname={vc.hostname}")
+            
             if not active_vcenters:
                 logger.warning("No active vCenters found in database, Prometheus config will have no vCenter targets")
                 # Create minimal config
@@ -72,10 +76,19 @@ class PrometheusVMwareConfigService:
                     yaml.dump(config, f, default_flow_style=False, sort_keys=False)
                 
                 logger.info(f"Prometheus config updated successfully: {self.config_path}")
-                logger.debug(f"Prometheus container will read config from mount: /etc/prometheus/prometheus.yml")
+                logger.info(f"Config contains {len(config.get('scrape_configs', []))} scrape config(s)")
+                
+                # Verify config file was written correctly
+                if os.path.exists(self.config_path):
+                    file_size = os.path.getsize(self.config_path)
+                    logger.debug(f"Config file size: {file_size} bytes")
+                else:
+                    logger.error(f"Config file was not created: {self.config_path}")
+                    return False
+                
                 return True
             except (IOError, PermissionError) as e:
-                logger.error(f"Failed to write Prometheus config to {self.config_path}: {e}")
+                logger.error(f"Failed to write Prometheus config to {self.config_path}: {e}", exc_info=True)
                 return False
             
         except Exception as e:
