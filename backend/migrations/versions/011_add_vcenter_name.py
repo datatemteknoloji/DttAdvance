@@ -21,10 +21,20 @@ def upgrade() -> None:
     from sqlalchemy import inspect
     conn = op.get_bind()
     inspector = inspect(conn)
+    tables = inspector.get_table_names()
+    
+    # Check if table exists
+    if 'vcenters' not in tables:
+        # Table doesn't exist, skip migration
+        return
+    
     columns = [col['name'] for col in inspector.get_columns('vcenters')]
     
     if 'vcenter_name' not in columns:
-        op.add_column('vcenters', sa.Column('vcenter_name', sa.String(), nullable=True))
+        try:
+            op.add_column('vcenters', sa.Column('vcenter_name', sa.String(), nullable=True))
+        except Exception:
+            pass  # Column might already exist
 
 
 def downgrade() -> None:

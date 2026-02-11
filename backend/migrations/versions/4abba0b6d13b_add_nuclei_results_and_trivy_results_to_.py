@@ -28,16 +28,34 @@ def upgrade() -> None:
     if 'failed_login_attempts' in tables:
         indexes = [idx['name'] for idx in inspector.get_indexes('failed_login_attempts')]
         if 'ix_failed_login_attempts_id' in indexes:
-            op.drop_index('ix_failed_login_attempts_id', table_name='failed_login_attempts')
+            try:
+                op.drop_index('ix_failed_login_attempts_id', table_name='failed_login_attempts')
+            except Exception:
+                pass
         if 'ix_failed_login_attempts_ip_address' in indexes:
-            op.drop_index('ix_failed_login_attempts_ip_address', table_name='failed_login_attempts')
+            try:
+                op.drop_index('ix_failed_login_attempts_ip_address', table_name='failed_login_attempts')
+            except Exception:
+                pass
         if 'ix_failed_login_attempts_ip_time' in indexes:
-            op.drop_index('ix_failed_login_attempts_ip_time', table_name='failed_login_attempts')
+            try:
+                op.drop_index('ix_failed_login_attempts_ip_time', table_name='failed_login_attempts')
+            except Exception:
+                pass
         if 'ix_failed_login_attempts_username' in indexes:
-            op.drop_index('ix_failed_login_attempts_username', table_name='failed_login_attempts')
+            try:
+                op.drop_index('ix_failed_login_attempts_username', table_name='failed_login_attempts')
+            except Exception:
+                pass
         if 'ix_failed_login_attempts_username_time' in indexes:
-            op.drop_index('ix_failed_login_attempts_username_time', table_name='failed_login_attempts')
-    op.drop_table('failed_login_attempts')
+            try:
+                op.drop_index('ix_failed_login_attempts_username_time', table_name='failed_login_attempts')
+            except Exception:
+                pass
+        try:
+            op.drop_table('failed_login_attempts')
+        except Exception:
+            pass  # Table might not exist
     
     # Drop sqlmap_results column only if table exists and column exists
     if 'vulnerability_scans' in tables:

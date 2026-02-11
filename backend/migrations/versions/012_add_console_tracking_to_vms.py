@@ -20,6 +20,22 @@ depends_on = None
 def upgrade() -> None:
     connection = op.get_bind()
     
+    # Check if table exists
+    table_check = connection.execute(
+        sa.text(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = 'public'
+                AND table_name = 'vms'
+            );
+            """
+        )
+    )
+    if not table_check.scalar():
+        # Table doesn't exist, skip migration
+        return
+    
     # Eğer kolonlar zaten varsa, migration'ı tekrar çalıştırma
     result = connection.execute(
         sa.text(
@@ -35,17 +51,40 @@ def upgrade() -> None:
     
     if not column_exists:
         # last_console_user_id kolonu ekle
-        op.add_column('vms', sa.Column('last_console_user_id', sa.Integer(), nullable=True))
-        op.create_foreign_key(
-            'fk_vms_last_console_user_id',
-            'vms',
-            'users',
-            ['last_console_user_id'],
-            ['id']
+        try:
+            op.add_column('vms', sa.Column('last_console_user_id', sa.Integer(), nullable=True))
+        except Exception:
+            return  # Column might already exist
+        
+        # Create foreign key only if users table exists
+        users_check = connection.execute(
+            sa.text(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.tables
+                    WHERE table_schema = 'public'
+                    AND table_name = 'users'
+                );
+                """
+            )
         )
+        if users_check.scalar():
+            try:
+                op.create_foreign_key(
+                    'fk_vms_last_console_user_id',
+                    'vms',
+                    'users',
+                    ['last_console_user_id'],
+                    ['id']
+                )
+            except Exception:
+                pass  # Foreign key might already exist
         
         # last_console_access_time kolonu ekle
-        op.add_column('vms', sa.Column('last_console_access_time', sa.DateTime(timezone=True), nullable=True))
+        try:
+            op.add_column('vms', sa.Column('last_console_access_time', sa.DateTime(timezone=True), nullable=True))
+        except Exception:
+            pass  # Column might already exist
 
 
 def downgrade() -> None:

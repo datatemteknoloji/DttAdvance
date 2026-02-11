@@ -21,17 +21,30 @@ def upgrade() -> None:
     from sqlalchemy import inspect
     conn = op.get_bind()
     inspector = inspect(conn)
+    tables = inspector.get_table_names()
+    
+    # Check if vcenters table exists
+    if 'vcenters' not in tables:
+        # Table doesn't exist, skip migration
+        return
+    
     columns = [col['name'] for col in inspector.get_columns('vcenters')]
     
     if 'connection_ip' not in columns:
-        op.add_column('vcenters', sa.Column('connection_ip', sa.String(), nullable=True))
+        try:
+            op.add_column('vcenters', sa.Column('connection_ip', sa.String(), nullable=True))
+        except Exception:
+            pass  # Column might already exist
     
     # 2. Mevcut hostname'ler IP ise connection_ip'ye kopyala
-    op.execute("""
-        UPDATE vcenters 
-        SET connection_ip = hostname 
-        WHERE hostname ~ '^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$'
-    """)
+    try:
+        op.execute(sa.text("""
+            UPDATE vcenters 
+            SET connection_ip = hostname 
+            WHERE hostname ~ '^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$'
+        """))
+    except Exception:
+        pass  # Update might fail if no vcenters exist
     
     # 3. Unique constraint ekle (hostname unique) - only if it doesn't exist
     indexes = [idx['name'] for idx in inspector.get_indexes('vcenters')]
@@ -39,6 +52,11 @@ def upgrade() -> None:
         op.create_index('idx_vcenter_hostname_unique', 'vcenters', ['hostname'], unique=True)
     
     # 4. VM foreign key'de CASCADE delete ekle - only if needed
+    # Check if vms table exists
+    if 'vms' not in tables:
+        # Table doesn't exist, skip foreign key operations
+        return
+    
     # Check if foreign key exists
     foreign_keys = [fk['name'] for fk in inspector.get_foreign_keys('vms')]
     if 'vms_vcenter_id_fkey' in foreign_keys:

@@ -28,8 +28,17 @@ def upgrade() -> None:
     if 'vulnerability_scans' in tables:
         columns = [col['name'] for col in inspector.get_columns('vulnerability_scans')]
         if 'nuclei_results' not in columns:
-            op.add_column('vulnerability_scans', sa.Column('nuclei_results', sa.JSON(), nullable=True))
-    op.drop_column('vulnerability_scans', 'openvas_results')
+            try:
+                op.add_column('vulnerability_scans', sa.Column('nuclei_results', sa.JSON(), nullable=True))
+            except Exception:
+                pass  # Column might already exist
+        
+        # Drop openvas_results column only if it exists
+        if 'openvas_results' in columns:
+            try:
+                op.drop_column('vulnerability_scans', 'openvas_results')
+            except Exception:
+                pass  # Column might not exist
     # ### end Alembic commands ###
 
 

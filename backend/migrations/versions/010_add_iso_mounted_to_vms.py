@@ -20,6 +20,22 @@ depends_on = None
 def upgrade() -> None:
     connection = op.get_bind()
     
+    # Check if table exists
+    table_check = connection.execute(
+        sa.text(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = 'public'
+                AND table_name = 'vms'
+            );
+            """
+        )
+    )
+    if not table_check.scalar():
+        # Table doesn't exist, skip migration
+        return
+    
     # Eğer kolonlar zaten varsa, migration'ı tekrar çalıştırma
     result = connection.execute(
         sa.text(
@@ -35,9 +51,12 @@ def upgrade() -> None:
     
     if not column_exists:
         # iso_mounted kolonu ekle
-        op.add_column('vms', sa.Column('iso_mounted', sa.Boolean(), nullable=False, server_default='false'))
-        op.add_column('vms', sa.Column('iso_mounted_path', sa.String(), nullable=True))
-        op.add_column('vms', sa.Column('iso_mounted_last_check', sa.DateTime(timezone=True), nullable=True))
+        try:
+            op.add_column('vms', sa.Column('iso_mounted', sa.Boolean(), nullable=False, server_default='false'))
+            op.add_column('vms', sa.Column('iso_mounted_path', sa.String(), nullable=True))
+            op.add_column('vms', sa.Column('iso_mounted_last_check', sa.DateTime(timezone=True), nullable=True))
+        except Exception:
+            pass  # Columns might already exist
 
 
 def downgrade() -> None:

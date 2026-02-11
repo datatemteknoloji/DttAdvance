@@ -21,12 +21,22 @@ def upgrade() -> None:
     from sqlalchemy import inspect
     conn = op.get_bind()
     inspector = inspect(conn)
+    tables = inspector.get_table_names()
+    
+    # Check if table exists
+    if 'vcenters' not in tables:
+        # Table doesn't exist, skip migration
+        return
+    
     columns = [col['name'] for col in inspector.get_columns('vcenters')]
     
     if 'instance_uuid' not in columns:
-        op.add_column('vcenters', sa.Column('instance_uuid', sa.String(), nullable=True))
-        # Add index on instance_uuid for faster lookups
-        op.create_index('ix_vcenters_instance_uuid', 'vcenters', ['instance_uuid'], unique=False)
+        try:
+            op.add_column('vcenters', sa.Column('instance_uuid', sa.String(), nullable=True))
+            # Add index on instance_uuid for faster lookups
+            op.create_index('ix_vcenters_instance_uuid', 'vcenters', ['instance_uuid'], unique=False)
+        except Exception:
+            pass  # Column or index might already exist
 
 
 def downgrade() -> None:

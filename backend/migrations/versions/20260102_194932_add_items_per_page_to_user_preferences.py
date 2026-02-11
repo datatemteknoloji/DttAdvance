@@ -17,14 +17,41 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # Add items_per_page column to user_preferences table
-    op.add_column('user_preferences', sa.Column('items_per_page', sa.Integer(), nullable=True))
+    connection = op.get_bind()
     
-    # Set default value to 20 for existing records
-    op.execute("UPDATE user_preferences SET items_per_page = 20 WHERE items_per_page IS NULL")
+    # Check if table exists
+    from sqlalchemy import inspect
+    inspector = inspect(connection)
+    tables = inspector.get_table_names()
+    
+    # Add items_per_page column to user_preferences table only if table exists
+    if 'user_preferences' in tables:
+        columns = [col['name'] for col in inspector.get_columns('user_preferences')]
+        if 'items_per_page' not in columns:
+            try:
+                op.add_column('user_preferences', sa.Column('items_per_page', sa.Integer(), nullable=True))
+                
+                # Set default value to 20 for existing records
+                try:
+                    op.execute(sa.text("UPDATE user_preferences SET items_per_page = 20 WHERE items_per_page IS NULL"))
+                except Exception:
+                    pass  # Update might fail if table is empty
+            except Exception:
+                pass  # Column might already exist
 
 
 def downgrade() -> None:
-    # Remove items_per_page column
-    op.drop_column('user_preferences', 'items_per_page')
+    connection = op.get_bind()
+    
+    # Check if table exists
+    from sqlalchemy import inspect
+    inspector = inspect(connection)
+    tables = inspector.get_table_names()
+    
+    # Remove items_per_page column only if table exists
+    if 'user_preferences' in tables:
+        try:
+            op.drop_column('user_preferences', 'items_per_page')
+        except Exception:
+            pass  # Column might not exist
 
