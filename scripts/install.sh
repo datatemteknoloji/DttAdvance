@@ -76,7 +76,7 @@ t() {
             "next_step_http_access") echo "2. HTTP üzerinden erişim: http://IP:3000 (frontend) veya http://IP:8000 (backend API)" ;;
             "next_step_certificates") echo "3. AD ve Nginx sertifikalarını oluşturun (UI'dan)" ;;
             "next_step_nginx") echo "4. Nginx'i başlatın: docker compose up -d nginx" ;;
-            "next_step_https_access") echo "5. HTTPS üzerinden erişim: https://IP veya https://domain" ;;
+            "next_step_https_access") echo "2. HTTPS üzerinden erişim: https://IP veya https://domain" ;;
             "generating_certificate") echo "Self-signed SSL sertifikası oluşturuluyor..." ;;
             "certificate_created") echo "Self-signed sertifika oluşturuldu" ;;
             "certificate_failed") echo "Self-signed sertifika oluşturulamadı" ;;
@@ -118,7 +118,7 @@ t() {
             "next_step_http_access") echo "2. Access via HTTP: http://IP:3000 (frontend) or http://IP:8000 (backend API)" ;;
             "next_step_certificates") echo "3. Create AD and Nginx certificates (via UI)" ;;
             "next_step_nginx") echo "4. Start Nginx: docker compose up -d nginx" ;;
-            "next_step_https_access") echo "5. Access via HTTPS: https://IP or https://domain" ;;
+            "next_step_https_access") echo "2. Access via HTTPS: https://IP or https://domain" ;;
             "generating_certificate") echo "Generating self-signed SSL certificate..." ;;
             "certificate_created") echo "Self-signed certificate created" ;;
             "certificate_failed") echo "Failed to generate self-signed certificate" ;;
@@ -202,13 +202,15 @@ cleanup_existing_environment() {
     
     # Check if containers exist (running or stopped)
     local containers_exist
-    containers_exist=$(docker compose -p "${project_name}" ps -a -q 2>/dev/null | wc -l || echo "0")
+    containers_exist=$(docker compose -p "${project_name}" ps -a -q 2>/dev/null | wc -l | tr -d ' \n' || echo "0")
+    containers_exist=$((containers_exist + 0))  # Convert to integer, remove any newlines
     
     # Check if volumes exist (by checking docker compose config output)
     local volumes_exist
     volumes_exist=$(docker compose -p "${project_name}" config --volumes 2>/dev/null | while read vol; do
         docker volume ls -q --filter "name=${project_name}_${vol}" 2>/dev/null | wc -l
     done | awk '{sum+=$1} END {print sum+0}' || echo "0")
+    volumes_exist=$((volumes_exist + 0))  # Convert to integer, remove any newlines
     
     if [ "$containers_exist" -gt 0 ] || [ "$volumes_exist" -gt 0 ]; then
         echo "  → Stopping existing containers and removing volumes..."
@@ -613,7 +615,7 @@ print_summary() {
     if [ -f "${APP_BASE_DIR}/docker/nginx/ssl/cert.pem" ] && [ -f "${APP_BASE_DIR}/docker/nginx/ssl/key.pem" ]; then
         echo "${GREEN}✓${NC} Self-signed SSL certificate generated"
         echo ""
-        echo "$(t next_steps):"
+        echo "$(t next_steps)"
         echo "  $(t next_step_compose_https)"
         echo "  $(t next_step_https_access)"
         echo "  $(t next_step_replace_certificate)"
@@ -622,7 +624,7 @@ print_summary() {
         echo "      $(t certificate_warning)"
         echo "      $(t certificate_replace_note)"
     else
-        echo "$(t next_steps):"
+        echo "$(t next_steps)"
         echo "  $(t next_step_compose)"
         echo "  $(t next_step_http_access)"
         echo "  $(t next_step_certificates)"
