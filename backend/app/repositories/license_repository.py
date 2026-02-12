@@ -21,7 +21,20 @@ class LicenseRepository:
     
     def get_active_license(self) -> Optional[License]:
         """Get currently active license"""
-        return self.db.query(License).filter(License.is_active == True).order_by(License.created_at.desc()).first()
+        from sqlalchemy.exc import ProgrammingError, OperationalError
+        from app.core.logging import get_logger
+        
+        logger = get_logger(__name__)
+        
+        try:
+            return self.db.query(License).filter(License.is_active == True).order_by(License.created_at.desc()).first()
+        except (ProgrammingError, OperationalError) as e:
+            # Handle missing table errors (e.g., during migration)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"get_active_license: licenses table missing (likely during migration): {e}")
+                return None  # Return None if table is missing
+            raise
     
     def create(self, license: License) -> License:
         """Create new license record"""

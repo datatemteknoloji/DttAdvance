@@ -201,32 +201,42 @@ class LicenseService:
     @staticmethod
     def get_installation_date(db: Session) -> Optional[datetime]:
         """Get first installation date (create if not exists - migration-safe)"""
-        setting = db.query(IAMSettings).filter(
-            IAMSettings.key == "installation_date"
-        ).first()
-        
-        if not setting:
-            # First time or migration sonrası - set installation date
-            installation_date = datetime.now(timezone.utc)
-            setting = IAMSettings(
-                key="installation_date",
-                value=installation_date.isoformat(),
-                value_type="datetime"
-            )
-            db.add(setting)
-            db.commit()
-            logger.info(f"Set installation date: {installation_date.isoformat()}")
-            return installation_date
+        from sqlalchemy.exc import ProgrammingError, OperationalError
         
         try:
-            return datetime.fromisoformat(setting.value)
-        except Exception as e:
-            logger.error(f"Failed to parse installation_date: {e}", exc_info=True)
-            # Reset if corrupted
-            installation_date = datetime.now(timezone.utc)
-            setting.value = installation_date.isoformat()
-            db.commit()
-            return installation_date
+            setting = db.query(IAMSettings).filter(
+                IAMSettings.key == "installation_date"
+            ).first()
+            
+            if not setting:
+                # First time or migration sonrası - set installation date
+                installation_date = datetime.now(timezone.utc)
+                setting = IAMSettings(
+                    key="installation_date",
+                    value=installation_date.isoformat(),
+                    value_type="datetime"
+                )
+                db.add(setting)
+                db.commit()
+                logger.info(f"Set installation date: {installation_date.isoformat()}")
+                return installation_date
+            
+            try:
+                return datetime.fromisoformat(setting.value)
+            except Exception as e:
+                logger.error(f"Failed to parse installation_date: {e}", exc_info=True)
+                # Reset if corrupted
+                installation_date = datetime.now(timezone.utc)
+                setting.value = installation_date.isoformat()
+                db.commit()
+                return installation_date
+        except (ProgrammingError, OperationalError) as e:
+            # Handle missing table errors (e.g., during migration)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"get_installation_date: iam_settings table missing (likely during migration): {e}")
+                return None  # Return None if table is missing
+            raise
     
     @staticmethod
     def ensure_installation_date(db: Session) -> datetime:
@@ -236,36 +246,46 @@ class LicenseService:
     @staticmethod
     def get_grace_period_end(db: Session) -> Optional[datetime]:
         """Get grace period end (calculate and save if not exists)"""
-        setting = db.query(IAMSettings).filter(
-            IAMSettings.key == "grace_period_end"
-        ).first()
+        from sqlalchemy.exc import ProgrammingError, OperationalError
         
-        if setting:
-            try:
-                return datetime.fromisoformat(setting.value)
-            except Exception as e:
-                logger.error(f"Failed to parse grace_period_end: {e}", exc_info=True)
-                # Recalculate if corrupted
-                setting = None
-        
-        # Calculate from installation_date and save
-        installation_date = LicenseService.get_installation_date(db)
-        if installation_date:
-            grace_period_end = installation_date + timedelta(days=GRACE_PERIOD_DAYS)
-            if not setting:
-                setting = IAMSettings(
-                    key="grace_period_end",
-                    value=grace_period_end.isoformat(),
-                    value_type="datetime"
-                )
-                db.add(setting)
-            else:
-                setting.value = grace_period_end.isoformat()
-            db.commit()
-            logger.info(f"Set grace period end: {grace_period_end.isoformat()}")
-            return grace_period_end
-        
-        return None
+        try:
+            setting = db.query(IAMSettings).filter(
+                IAMSettings.key == "grace_period_end"
+            ).first()
+            
+            if setting:
+                try:
+                    return datetime.fromisoformat(setting.value)
+                except Exception as e:
+                    logger.error(f"Failed to parse grace_period_end: {e}", exc_info=True)
+                    # Recalculate if corrupted
+                    setting = None
+            
+            # Calculate from installation_date and save
+            installation_date = LicenseService.get_installation_date(db)
+            if installation_date:
+                grace_period_end = installation_date + timedelta(days=GRACE_PERIOD_DAYS)
+                if not setting:
+                    setting = IAMSettings(
+                        key="grace_period_end",
+                        value=grace_period_end.isoformat(),
+                        value_type="datetime"
+                    )
+                    db.add(setting)
+                else:
+                    setting.value = grace_period_end.isoformat()
+                db.commit()
+                logger.info(f"Set grace period end: {grace_period_end.isoformat()}")
+                return grace_period_end
+            
+            return None
+        except (ProgrammingError, OperationalError) as e:
+            # Handle missing table errors (e.g., during migration)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"get_grace_period_end: iam_settings table missing (likely during migration): {e}")
+                return None  # Return None if table is missing
+            raise
     
     @staticmethod
     def get_grace_period_status(db: Session) -> Dict:
@@ -295,43 +315,59 @@ class LicenseService:
     @staticmethod
     def check_license_status(db: Session) -> Dict:
         """Get current license status"""
-        license_repo = LicenseRepository(db)
-        active_license = license_repo.get_active_license()
+        from sqlalchemy.exc import ProgrammingError, OperationalError
         
-        if not active_license:
-            # No license, check grace period
-            grace_status = LicenseService.get_grace_period_status(db)
+        try:
+            license_repo = LicenseRepository(db)
+            active_license = license_repo.get_active_license()
+            
+            if not active_license:
+                # No license, check grace period
+                grace_status = LicenseService.get_grace_period_status(db)
+                return {
+                    "status": "grace_period" if grace_status["status"] == "active" else "locked",
+                    "grace_period_days": grace_status.get("days_remaining"),
+                    "grace_period_end": grace_status.get("grace_period_end"),
+                    "license": None
+                }
+            
+            # Check expiration
+            now = datetime.now(timezone.utc)
+            if active_license.expires_at < now:
+                # License expired, system is locked (no grace period after expiration)
+                return {
+                    "status": "locked",
+                    "expires_at": active_license.expires_at.isoformat(),
+                    "days_remaining": 0,
+                    "license": {
+                        "license_type": active_license.license_type,
+                        "subscription_period": active_license.subscription_period
+                    }
+                }
+            
+            days_until_expiry = (active_license.expires_at - now).days
             return {
-                "status": "grace_period" if grace_status["status"] == "active" else "locked",
-                "grace_period_days": grace_status.get("days_remaining"),
-                "grace_period_end": grace_status.get("grace_period_end"),
-                "license": None
-            }
-        
-        # Check expiration
-        now = datetime.now(timezone.utc)
-        if active_license.expires_at < now:
-            # License expired, system is locked (no grace period after expiration)
-            return {
-                "status": "locked",
+                "status": "active",
                 "expires_at": active_license.expires_at.isoformat(),
-                "days_remaining": 0,
+                "days_until_expiry": days_until_expiry,
                 "license": {
                     "license_type": active_license.license_type,
                     "subscription_period": active_license.subscription_period
                 }
             }
-        
-        days_until_expiry = (active_license.expires_at - now).days
-        return {
-            "status": "active",
-            "expires_at": active_license.expires_at.isoformat(),
-            "days_until_expiry": days_until_expiry,
-            "license": {
-                "license_type": active_license.license_type,
-                "subscription_period": active_license.subscription_period
-            }
-        }
+        except (ProgrammingError, OperationalError) as e:
+            # Handle missing table errors (e.g., during migration)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"check_license_status: Database table missing (likely during migration): {e}")
+                # Return grace_period status if tables are missing (fail-open)
+                return {
+                    "status": "grace_period",
+                    "grace_period_days": GRACE_PERIOD_DAYS,
+                    "grace_period_end": None,
+                    "license": None
+                }
+            raise
     
     @staticmethod
     def is_license_valid(db: Session) -> bool:

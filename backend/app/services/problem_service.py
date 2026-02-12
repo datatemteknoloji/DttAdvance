@@ -104,9 +104,19 @@ class ProblemService:
     
     def get_active_problems(self, limit: int = 100) -> List[SystemProblem]:
         """Aktif problemleri getir"""
-        return self.db.query(SystemProblem).filter(
-            SystemProblem.status == ProblemStatus.ACTIVE
-        ).order_by(SystemProblem.created_at.desc()).limit(limit).all()
+        from sqlalchemy.exc import ProgrammingError, OperationalError
+        
+        try:
+            return self.db.query(SystemProblem).filter(
+                SystemProblem.status == ProblemStatus.ACTIVE
+            ).order_by(SystemProblem.created_at.desc()).limit(limit).all()
+        except (ProgrammingError, OperationalError) as e:
+            # Handle missing table errors (e.g., during migration)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"get_active_problems: system_problems table missing (likely during migration): {e}")
+                return []  # Return empty list if table is missing
+            raise
     
     def acknowledge_problem(self, problem_id: int, user_id: int) -> Optional[SystemProblem]:
         """Problemi onayla"""

@@ -67,15 +67,23 @@ class MFAService:
     
     def get_user_mfa(self, ad_user_id: int = None, user_id: int = None) -> Optional[MFASecret]:
         """Get MFA secret for a user (AD or local)"""
-        if ad_user_id is not None:
-            return self.db.query(MFASecret).filter(
-                MFASecret.ad_user_id == ad_user_id
-            ).first()
-        elif user_id is not None:
-            return self.db.query(MFASecret).filter(
-                MFASecret.user_id == user_id
-            ).first()
-        return None
+        try:
+            if ad_user_id is not None:
+                return self.db.query(MFASecret).filter(
+                    MFASecret.ad_user_id == ad_user_id
+                ).first()
+            elif user_id is not None:
+                return self.db.query(MFASecret).filter(
+                    MFASecret.user_id == user_id
+                ).first()
+            return None
+        except Exception as e:
+            # Handle missing table errors (e.g., during migration)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"get_user_mfa: mfa_secrets table missing (likely during migration): {e}")
+                return None
+            raise
     
     def get_or_create_mfa(self, ad_user_id: int = None, user_id: int = None) -> Tuple[MFASecret, bool]:
         """Get or create MFA secret for a user (AD or local). Returns (mfa_secret, is_new)"""
@@ -601,41 +609,50 @@ class MFAService:
     def get_all_users_mfa_status(self) -> List[dict]:
         """Get MFA status for all users (admin view) - both AD and local users"""
         from app.models.user import User as UserModel, UserType
+        from sqlalchemy.exc import ProgrammingError, OperationalError
         
-        result = []
-        
-        # Get AD users
-        ad_users = self.db.query(ADUser).filter(ADUser.is_active == True).all()
-        for user in ad_users:
-            mfa = self.get_user_mfa(ad_user_id=user.id)
-            result.append({
-                "ad_user_id": user.id,
-                "user_id": None,
-                "username": user.username,
-                "display_name": user.get_display_name if hasattr(user, 'get_display_name') else user.display_name,
-                "role": (user.user_role.value.lower() if user.user_role else "none"),
-                "mfa_enabled": mfa.enabled if mfa else False,
-                "mfa_setup_complete": mfa is not None and mfa.enabled,
-                "last_verified": mfa.last_verified_at.isoformat() if mfa and mfa.last_verified_at else None
-            })
-        
-        # Get local users
-        local_users = self.db.query(UserModel).filter(
-            UserModel.user_type == UserType.LOCAL,
-            UserModel.is_active == True
-        ).all()
-        for user in local_users:
-            mfa = self.get_user_mfa(user_id=user.id)
-            result.append({
-                "ad_user_id": None,
-                "user_id": user.id,
-                "username": user.username,
-                "display_name": None,  # Local users don't have display_name
-                "role": (user.role.value.lower() if user.role else "customer"),
-                "mfa_enabled": mfa.enabled if mfa else False,
-                "mfa_setup_complete": mfa is not None and mfa.enabled,
-                "last_verified": mfa.last_verified_at.isoformat() if mfa and mfa.last_verified_at else None
-            })
-        
-        return result
+        try:
+            result = []
+            
+            # Get AD users
+            ad_users = self.db.query(ADUser).filter(ADUser.is_active == True).all()
+            for user in ad_users:
+                mfa = self.get_user_mfa(ad_user_id=user.id)
+                result.append({
+                    "ad_user_id": user.id,
+                    "user_id": None,
+                    "username": user.username,
+                    "display_name": user.get_display_name if hasattr(user, 'get_display_name') else user.display_name,
+                    "role": (user.user_role.value.lower() if user.user_role else "none"),
+                    "mfa_enabled": mfa.enabled if mfa else False,
+                    "mfa_setup_complete": mfa is not None and mfa.enabled,
+                    "last_verified": mfa.last_verified_at.isoformat() if mfa and mfa.last_verified_at else None
+                })
+            
+            # Get local users
+            local_users = self.db.query(UserModel).filter(
+                UserModel.user_type == UserType.LOCAL,
+                UserModel.is_active == True
+            ).all()
+            for user in local_users:
+                mfa = self.get_user_mfa(user_id=user.id)
+                result.append({
+                    "ad_user_id": None,
+                    "user_id": user.id,
+                    "username": user.username,
+                    "display_name": None,  # Local users don't have display_name
+                    "role": (user.role.value.lower() if user.role else "customer"),
+                    "mfa_enabled": mfa.enabled if mfa else False,
+                    "mfa_setup_complete": mfa is not None and mfa.enabled,
+                    "last_verified": mfa.last_verified_at.isoformat() if mfa and mfa.last_verified_at else None
+                })
+            
+            return result
+        except (ProgrammingError, OperationalError) as e:
+            # Handle missing table errors (e.g., during migration)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"get_all_users_mfa_status: Database table missing (likely during migration): {e}")
+                return []  # Return empty list if tables are missing
+            raise
 

@@ -49,6 +49,7 @@ class LicenseMiddleware(BaseHTTPMiddleware):
         
         # Get database session using SessionLocal directly (middleware pattern)
         from app.core.database import SessionLocal
+        from sqlalchemy.exc import ProgrammingError, OperationalError
         db = SessionLocal()
         try:
             # Check license status
@@ -81,6 +82,23 @@ class LicenseMiddleware(BaseHTTPMiddleware):
             
             # License is valid (active or grace_period), continue
             return await call_next(request)
+        except (ProgrammingError, OperationalError) as e:
+            # Database table missing errors (e.g., during migration or fresh install)
+            error_str = str(e).lower()
+            if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
+                logger.warning(f"License middleware: Database table missing (likely during migration). Allowing request: {e}")
+                # Fail-open: Allow request if tables are missing (migration scenario)
+                return await call_next(request)
+            else:
+                # Other database errors - fail closed for security
+                logger.error(f"License middleware database error: {e}", exc_info=True)
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={
+                        "detail": "License validation error. Please contact support.",
+                        "error": "License check failed"
+                    }
+                )
         except Exception as e:
             logger.error(f"License middleware error: {e}", exc_info=True)
             # Fail closed: On error, block request for security
