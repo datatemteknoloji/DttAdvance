@@ -283,7 +283,9 @@ class ADService:
                     email = str(entry.mail) if hasattr(entry, 'mail') else None
                     display_name = str(entry.displayName) if hasattr(entry, 'displayName') else None
                     distinguished_name = str(entry.distinguishedName) if hasattr(entry, 'distinguishedName') else None
-                    user_principal_name = str(entry.userPrincipalName) if hasattr(entry, 'userPrincipalName') else None
+                    # UPN alınırken boş string kontrolü yap - boş string yerine None kullan
+                    user_principal_name_raw = str(entry.userPrincipalName) if hasattr(entry, 'userPrincipalName') and entry.userPrincipalName else None
+                    user_principal_name = user_principal_name_raw.strip() if user_principal_name_raw and user_principal_name_raw.strip() else None
                     
                     if distinguished_name:
                         ad_user_dns.add(distinguished_name)
@@ -301,7 +303,9 @@ class ADService:
                     if distinguished_name:
                         existing_user = self.user_repo.get_by_distinguished_name(distinguished_name)
                     
-                    if not existing_user and user_principal_name:
+                    # UPN ile arama sadece UPN gerçekten varsa ve boş değilse yapılmalı
+                    # Boş string veya None ile arama yapılırsa yanlış kullanıcı bulunabilir
+                    if not existing_user and user_principal_name and user_principal_name.strip():
                         existing_user = self.user_repo.get_by_user_principal_name(user_principal_name)
                     
                     if not existing_user:

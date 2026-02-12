@@ -1,4 +1,4 @@
-@import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
   Box,
   Typography,
@@ -977,6 +977,49 @@ const IAMModule: React.FC = () => {
     }
   };
 
+  const handleDeleteConnection = async () => {
+    try {
+      // Önce silme önizlemesini al
+      const previewResponse = await api.get('/iam/config/delete-all/preview');
+      const { users_count, groups_count, config: configInfo } = previewResponse.data;
+      
+      // Detaylı confirmation dialog
+      const confirmMessage = t('iam.deleteConnectionConfirmDetails', {
+        domain: configInfo.domain,
+        server: configInfo.server,
+        port: configInfo.port,
+        usersCount: users_count,
+        groupsCount: groups_count,
+      });
+      
+      if (!window.confirm(confirmMessage)) {
+        return;
+      }
+      
+      setError('');
+      const response = await api.delete('/iam/config/delete-all');
+      showSnackbar(
+        response.data.message || t('iam.connectionDeleted'),
+        'success'
+      );
+      setConfig(null);
+      // Kullanıcı listesini temizle
+      setUsers([]);
+      setTotalUsers(0);
+      setPage(1);
+      // Groups listesini temizle
+      setGroups([]);
+      setTotalGroups(0);
+      // Tüm config'leri çek
+      await fetchAllConfigs();
+      await fetchConfig();
+    } catch (err: any) {
+      const errorMsg = err.response?.data?.detail || t('iam.connectionDeleteFailed');
+      setError(errorMsg);
+      showSnackbar(errorMsg, 'error');
+    }
+  };
+
   const handleReconnect = async (configId: number) => {
     try {
       setError('');
@@ -1473,30 +1516,41 @@ const IAMModule: React.FC = () => {
       </Box>
 
       {config && (
-        <Alert 
-          severity="info" 
-          sx={{ mb: 3, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-          action={
-            isDeveloper(user) && (
+        <Box sx={{ mb: 3, display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Alert 
+            severity="info" 
+            sx={{ flex: 1, display: 'flex', alignItems: 'center' }}
+          >
+            {t('iam.activeConfig', { domain: config.domain, server: config.server, port: config.port })}
+            {certStatus?.ad && config.use_ssl && (
+              <Typography component="span" sx={{ ml: 1, fontWeight: 600, color: 'success.main' }}>
+                - {t('iam.usedSSL')}
+              </Typography>
+            )}
+          </Alert>
+          {isDeveloper(user) && (
+            <>
               <Button
-                color="error"
+                color="warning"
+                variant="outlined"
                 size="small"
                 startIcon={<DisconnectIcon />}
                 onClick={handleDisconnect}
-                sx={{ ml: 2 }}
               >
                 {t('iam.disconnect')}
               </Button>
-            )
-          }
-        >
-          {t('iam.activeConfig', { domain: config.domain, server: config.server, port: config.port })}
-          {certStatus?.ad && config.use_ssl && (
-            <Typography component="span" sx={{ ml: 1, fontWeight: 600, color: 'success.main' }}>
-              - {t('iam.usedSSL')}
-            </Typography>
+              <Button
+                color="error"
+                variant="contained"
+                size="small"
+                startIcon={<DeleteIcon />}
+                onClick={handleDeleteConnection}
+              >
+                {t('iam.deleteConnection')}
+              </Button>
+            </>
           )}
-        </Alert>
+        </Box>
       )}
 
       {error && (

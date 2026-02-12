@@ -34,16 +34,28 @@ class ADUserRepository:
     
     def get_by_user_principal_name(self, user_principal_name: str) -> Optional[ADUser]:
         """User Principal Name ile kullanıcı bul (fallback)"""
+        # Boş string veya None ile arama yapma - yanlış sonuç dönebilir
+        if not user_principal_name or not user_principal_name.strip():
+            return None
+        
         # Önce eski kolonda ara
         user = self.db.query(ADUser).filter(ADUser.user_principal_name == user_principal_name).first()
         if user:
             return user
         # Yeni kolonda ara (şifrelenmiş UPN'leri kontrol et)
-        from app.core.security import decrypt_secret
         all_users = self.db.query(ADUser).filter(ADUser.encrypted_user_principal_name.isnot(None)).all()
         for u in all_users:
-            if u.get_user_principal_name == user_principal_name:
-                return u
+            try:
+                # get_user_principal_name property'si decrypt yapabilir, exception fırlatabilir
+                user_upn = u.get_user_principal_name
+                if user_upn and user_upn == user_principal_name:
+                    return u
+            except Exception as e:
+                # Decrypt hatası olabilir, bu kullanıcıyı atla
+                from app.core.logging import get_logger
+                logger = get_logger(__name__)
+                logger.debug(f"get_by_user_principal_name: Kullanıcı {u.id} için UPN decrypt hatası: {e}")
+                continue
         return None
     
     def create(self, ad_user: ADUser) -> ADUser:

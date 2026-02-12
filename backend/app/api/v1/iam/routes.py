@@ -272,6 +272,114 @@ async def activate_ad_config(
     }
 
 
+@router.delete("/config")
+async def deactivate_ad_config(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Aktif AD konfigürasyonunu deaktive et (bağlantıyı kes)"""
+    ad_service = ADService(db)
+    config = ad_service.get_active_config()
+    
+    if not config:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Aktif AD konfigürasyonu bulunamadı",
+        )
+    
+    # Config'i deaktive et
+    config.is_active = False
+    ad_service.config_repo.update(config)
+    
+    # Audit log
+    audit_service = AuditService()
+    audit_service.log_action(
+        db=db,
+        user_id=current_user.id,
+        action="ad_config_deactivated",
+        resource_type="ad_config",
+        resource_id=str(config.id),
+        details={"domain": config.domain, "server": config.server},
+    )
+    
+    return {"success": True, "message": "AD konfigürasyonu deaktive edildi"}
+
+
+@router.delete("/config/delete-all")
+async def delete_ad_connection_with_data(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Aktif AD konfigürasyonunu, tüm AD kullanıcılarını ve gruplarını sil"""
+    ad_service = ADService(db)
+    config = ad_service.get_active_config()
+    
+    if not config:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Aktif AD konfigürasyonu bulunamadı",
+        )
+    
+    # Önce kullanıcı ve grup sayılarını al (frontend'e bilgi vermek için)
+    user_repo = ADUserRepository(db)
+    group_repo = ADGroupRepository(db)
+    all_users = user_repo.get_all()
+    all_groups = group_repo.get_all()
+    users_count = len(all_users)
+    groups_count = len(all_groups)
+    
+    # Config bilgilerini sakla (silme sonrası erişilemez)
+    config_domain = config.domain
+    config_server = config.server
+    config_id = config.id
+    
+    # Tüm AD users'ları sil (cascade ile ilişkili kayıtlar da silinir)
+    deleted_users_count = 0
+    for user in all_users:
+        try:
+            user_repo.delete(user.id)
+            deleted_users_count += 1
+        except Exception as e:
+            logger.warning(f"Failed to delete AD user {user.id}: {e}")
+    
+    # Tüm AD groups'ları sil (cascade ile ilişkili kayıtlar da silinir)
+    deleted_groups_count = 0
+    for group in all_groups:
+        try:
+            group_repo.delete(group.id)
+            deleted_groups_count += 1
+        except Exception as e:
+            logger.warning(f"Failed to delete AD group {group.id}: {e}")
+    
+    # Config'i sil
+    ad_service.config_repo.delete(config_id)
+    
+    # Audit log
+    audit_service = AuditService()
+    audit_service.log_action(
+        db=db,
+        user_id=current_user.id,
+        action="ad_connection_deleted_with_data",
+        resource_type="ad_config",
+        resource_id=str(config_id),
+        details={
+            "domain": config_domain,
+            "server": config_server,
+            "deleted_users": deleted_users_count,
+            "deleted_groups": deleted_groups_count,
+        },
+    )
+    
+    return {
+        "success": True,
+        "message": f"AD bağlantısı ve tüm kayıtlar silindi. {deleted_users_count} kullanıcı, {deleted_groups_count} grup silindi.",
+        "deleted_users": deleted_users_count,
+        "deleted_groups": deleted_groups_count,
+        "users_count": users_count,
+        "groups_count": groups_count,
+    }
+
+
 @router.delete("/config/{config_id}")
 async def delete_ad_config(
     config_id: int,
@@ -316,12 +424,12 @@ async def delete_ad_config(
     return {"success": True, "message": "AD konfigürasyonu silindi"}
 
 
-@router.delete("/config")
-async def deactivate_ad_config(
+@router.get("/config/delete-all/preview")
+async def preview_delete_ad_connection(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin),
 ):
-    """Aktif AD konfigürasyonunu deaktive et (bağlantıyı kes)"""
+    """Silme işlemi öncesi önizleme - kaç kullanıcı ve grup silineceğini göster"""
     ad_service = ADService(db)
     config = ad_service.get_active_config()
     
@@ -331,22 +439,20 @@ async def deactivate_ad_config(
             detail="Aktif AD konfigürasyonu bulunamadı",
         )
     
-    # Config'i deaktive et
-    config.is_active = False
-    ad_service.config_repo.update(config)
+    user_repo = ADUserRepository(db)
+    group_repo = ADGroupRepository(db)
+    all_users = user_repo.get_all()
+    all_groups = group_repo.get_all()
     
-    # Audit log
-    audit_service = AuditService()
-    audit_service.log_action(
-        db=db,
-        user_id=current_user.id,
-        action="ad_config_deactivated",
-        resource_type="ad_config",
-        resource_id=str(config.id),
-        details={"domain": config.domain, "server": config.server},
-    )
-    
-    return {"success": True, "message": "AD konfigürasyonu deaktive edildi"}
+    return {
+        "users_count": len(all_users),
+        "groups_count": len(all_groups),
+        "config": {
+            "domain": config.domain,
+            "server": config.server,
+            "port": config.port,
+        },
+    }
 
 
 @router.post("/sync-all")
