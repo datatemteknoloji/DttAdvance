@@ -18,6 +18,20 @@ depends_on = None
 def upgrade() -> None:
     connection = op.get_bind()
     
+    # Check if table exists
+    table_check = connection.execute(
+        sa.text("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = 'public'
+                AND table_name = 'mfa_secrets'
+            );
+        """)
+    )
+    if not table_check.scalar():
+        # Table doesn't exist, skip migration
+        return
+    
     # Check if user_id column already exists
     result = connection.execute(
         sa.text("""

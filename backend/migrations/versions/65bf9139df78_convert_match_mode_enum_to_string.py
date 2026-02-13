@@ -17,23 +17,64 @@ depends_on = None
 
 
 def upgrade() -> None:
+    connection = op.get_bind()
+    
+    # Check if table exists
+    table_check = connection.execute(
+        sa.text("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = 'public'
+                AND table_name = 'ad_user_host_permissions'
+            );
+        """)
+    )
+    
+    if not table_check.scalar():
+        # Table doesn't exist, skip migration
+        return
+    
+    # Check if column exists
+    column_check = connection.execute(
+        sa.text("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'ad_user_host_permissions'
+                AND column_name = 'match_mode'
+            );
+        """)
+    )
+    
+    if not column_check.scalar():
+        # Column doesn't exist, skip migration
+        return
+    
     # Step 1: Drop the default value (it depends on the enum type)
-    op.execute("""
-        ALTER TABLE ad_user_host_permissions 
-        ALTER COLUMN match_mode DROP DEFAULT;
-    """)
+    try:
+        op.execute("""
+            ALTER TABLE ad_user_host_permissions 
+            ALTER COLUMN match_mode DROP DEFAULT;
+        """)
+    except Exception:
+        pass  # Default might not exist
     
     # Step 2: Convert match_mode column from enum to VARCHAR
-    op.execute("""
-        ALTER TABLE ad_user_host_permissions 
-        ALTER COLUMN match_mode TYPE VARCHAR(10) USING match_mode::text;
-    """)
+    try:
+        op.execute("""
+            ALTER TABLE ad_user_host_permissions 
+            ALTER COLUMN match_mode TYPE VARCHAR(10) USING match_mode::text;
+        """)
+    except Exception:
+        pass  # Column might already be VARCHAR
     
     # Step 3: Set new default value as string
-    op.execute("""
-        ALTER TABLE ad_user_host_permissions 
-        ALTER COLUMN match_mode SET DEFAULT 'any';
-    """)
+    try:
+        op.execute("""
+            ALTER TABLE ad_user_host_permissions 
+            ALTER COLUMN match_mode SET DEFAULT 'any';
+        """)
+    except Exception:
+        pass  # Default might already be set
     
     # Step 4: Drop the enum type (now safe since column is VARCHAR)
     op.execute("DROP TYPE IF EXISTS matchmode;")
