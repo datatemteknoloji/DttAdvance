@@ -94,11 +94,20 @@ class EmailService:
         # Encrypt sensitive fields
         config_copy = config.copy()
         if config_copy.get("username"):
-            config_copy["username"] = encrypt_secret(config_copy["username"])
+            # Normalize username: trim whitespace and replace non-breaking spaces
+            username = str(config_copy["username"]).strip()
+            username = username.replace('\xa0', ' ').replace('\u00A0', ' ').strip()
+            config_copy["username"] = encrypt_secret(username)
         if config_copy.get("password"):
-            config_copy["password"] = encrypt_secret(config_copy["password"])
+            # Normalize password: remove all whitespace (including non-breaking spaces)
+            # Gmail App Passwords are 16 characters without spaces
+            password = str(config_copy["password"]).replace('\xa0', '').replace('\u00A0', '').replace(' ', '').replace('\t', '').replace('\n', '').replace('\r', '')
+            config_copy["password"] = encrypt_secret(password)
         if config_copy.get("to_email"):
-            config_copy["to_email"] = encrypt_secret(config_copy["to_email"])
+            # Normalize email: trim whitespace and replace non-breaking spaces
+            to_email = str(config_copy["to_email"]).strip()
+            to_email = to_email.replace('\xa0', ' ').replace('\u00A0', ' ').strip()
+            config_copy["to_email"] = encrypt_secret(to_email)
         
         # Encrypt entire config as JSON
         encrypted_config = encrypt_json(config_copy)
@@ -155,9 +164,12 @@ class EmailService:
             # Create SMTP connection
             smtp = self._create_smtp_connection(config)
             
-            # Test authentication
-            if config.get("username") and config.get("password"):
-                smtp.login(config["username"], config["password"])
+            # Test authentication (normalize credentials)
+            username = config.get("username", "").strip()
+            username = username.replace('\xa0', ' ').replace('\u00A0', ' ').strip()
+            password = config.get("password", "").replace('\xa0', '').replace('\u00A0', '').replace(' ', '').replace('\t', '').replace('\n', '').replace('\r', '')
+            if username and password:
+                smtp.login(username, password)
             
             # Get to_email for test email
             to_email = config.get("to_email")
@@ -323,10 +335,15 @@ This email is automatically generated and cannot be replied to.
             logger.error(f"SMTP connection test failed: {e}", exc_info=True)
             error_msg = str(e)
             # Genel hata mesajı
-            if "authentication" in error_msg.lower():
+            if "authentication" in error_msg.lower() or "badcredentials" in error_msg.lower() or "username and password not accepted" in error_msg.lower():
                 return {
                     "success": False,
-                    "error": "Kimlik doğrulama hatası. Lütfen kullanıcı adı ve şifrenin doğru olduğundan emin olun."
+                    "error": "Kimlik doğrulama hatası. Lütfen şunları kontrol edin:\n"
+                             "- Gmail hesabınızda 2FA (2-Step Verification) açık olmalı\n"
+                             "- App Password kullanıyorsanız, 16 karakterlik şifreyi boşluksuz girmelisiniz\n"
+                             "- Username olarak tam email adresinizi girmelisiniz (örn: user@gmail.com)\n"
+                             "- App Password'ü Google Account > Security > App passwords'dan yeniden oluşturmayı deneyin\n"
+                             f"Detay: {error_msg[:200]}"
                 }
             elif "connection" in error_msg.lower() or "connect" in error_msg.lower():
                 return {
@@ -442,11 +459,14 @@ This email is automatically generated and cannot be replied to.
             html_part = MIMEText(html_content, 'html', 'utf-8')
             msg.attach(html_part)
             
-            # Send email
+            # Send email (normalize credentials)
             smtp = self._create_smtp_connection(config)
             
-            if config.get("username") and config.get("password"):
-                smtp.login(config["username"], config["password"])
+            username = config.get("username", "").strip()
+            username = username.replace('\xa0', ' ').replace('\u00A0', ' ').strip()
+            password = config.get("password", "").replace('\xa0', '').replace('\u00A0', '').replace(' ', '').replace('\t', '').replace('\n', '').replace('\r', '')
+            if username and password:
+                smtp.login(username, password)
             
             smtp.send_message(msg)
             smtp.quit()
@@ -523,6 +543,10 @@ This email is automatically generated and cannot be replied to.
     def _render_template(self, notification_type: str, context: Dict[str, Any]) -> tuple:
         """Render email template"""
         try:
+            # Add APP_NAME to context for dynamic app name in templates
+            from app.core.config import settings
+            context['app_name'] = settings.APP_NAME
+            
             template = env.get_template(f"{notification_type}.html")
             html_content = template.render(**context)
             

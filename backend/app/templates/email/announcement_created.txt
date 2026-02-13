@@ -10,5 +10,5 @@ Published At: {{ published_at }}
 Content:
 {{ announcement_content }}
 
-Please review this announcement in the DataCop platform.
+Please review this announcement in the {{ app_name }} platform.
 

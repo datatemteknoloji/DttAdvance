@@ -10,5 +10,5 @@ Current State: {{ current_state }}
 Changed At: {{ changed_at }}
 Changed By: {{ username }} ({{ user_type }})
 
-You can view the VM details in the DataCop platform.
+You can view the VM details in the {{ app_name }} platform.
 
