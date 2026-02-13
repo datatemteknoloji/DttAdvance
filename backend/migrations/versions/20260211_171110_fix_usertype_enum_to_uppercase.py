@@ -80,8 +80,20 @@ def upgrade() -> None:
     
     # Update users table: change column type to new enum
     try:
-        # First, change column type (this will convert values automatically via USING clause)
+        # First, drop default value (it depends on the old enum type)
+        try:
+            op.execute("ALTER TABLE users ALTER COLUMN user_type DROP DEFAULT")
+        except Exception:
+            pass  # Default might not exist
+        
+        # Change column type (this will convert values automatically via USING clause)
         op.execute("ALTER TABLE users ALTER COLUMN user_type TYPE usertype_new USING CASE WHEN user_type::text = 'root' THEN 'ROOT'::usertype_new WHEN user_type::text = 'local' THEN 'LOCAL'::usertype_new WHEN user_type::text = 'ad' THEN 'AD'::usertype_new ELSE 'LOCAL'::usertype_new END")
+        
+        # Set new default value
+        try:
+            op.execute("ALTER TABLE users ALTER COLUMN user_type SET DEFAULT 'LOCAL'::usertype_new")
+        except Exception:
+            pass  # Default might already be set
         
         # Drop old enum and rename new one
         op.execute("DROP TYPE usertype")
