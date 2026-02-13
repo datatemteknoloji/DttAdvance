@@ -21,15 +21,14 @@ class PrometheusVMwareConfigService:
         self.vcenter_service = VCenterService(db)
         self.exporter_service = VMwareExporterService(db)
         # Prometheus config file path
-        # Use APP_BASE_DIR from settings to get the correct path
-        from app.core.config import settings
-        # Config dosyası kalıcı dizine yazılır (/datacop/docker/prometheus-vmware/prometheus-vmware.yml)
-        # Bu path host'taki /datacop/docker/prometheus-vmware/prometheus-vmware.yml dosyasına mount edilmiş
-        # Prometheus container da aynı host dosyasını mount ile okur
-        # NOT: /tmp geçici dosyalar için kullanılır, kalıcı config dosyaları için uygun değil
-        default_config_path = f"{settings.APP_BASE_DIR}/docker/prometheus-vmware/prometheus-vmware.yml"
+        # Docker compose'da backend container'a mount edilen path: /tmp/prometheus-vmware-config.yml
+        # Bu path host'taki ./docker/prometheus-vmware/prometheus-vmware.yml dosyasına mount edilmiş
+        # Prometheus container da aynı host dosyasını /etc/prometheus/prometheus.yml path'inden okur
+        # Backend container içinde mount edilen path'i kullanmalıyız
+        default_config_path = "/tmp/prometheus-vmware-config.yml"
         self.config_path = os.getenv("PROMETHEUS_VMWARE_CONFIG_PATH", default_config_path)
         # Docker compose file path for updating exporter env vars - use resolved base dir from config
+        from app.core.config import settings
         docker_compose_path_env = os.getenv("DOCKER_COMPOSE_PATH")
         if docker_compose_path_env:
             self.docker_compose_path = docker_compose_path_env
