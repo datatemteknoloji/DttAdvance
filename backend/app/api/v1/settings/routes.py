@@ -1421,6 +1421,12 @@ async def invalidate_session(
     if revoked:
         logger.info(f"Revoked refresh token for session {session_id[:16]}...")
     
+    # CRITICAL: Blacklist all active JWT tokens for this user
+    # Since JWT tokens don't contain session_id, we need to blacklist tokens on next request
+    # We'll do this by checking session in get_current_user
+    # For now, we'll blacklist tokens by invalidating the session (get_current_user will check session)
+    # Note: We can't blacklist specific tokens without session_id, so we rely on session check in get_current_user
+    
     # Send WebSocket notification to the user whose session was invalidated
     # Frontend will check session_id and only logout if it matches their current session
     if target_username:

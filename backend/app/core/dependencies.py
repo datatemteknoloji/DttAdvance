@@ -71,14 +71,8 @@ async def get_current_user(
     user_repo = UserRepository(db)
     user = user_repo.get_by_username(username)
     
-    logger.debug(f"get_current_user: username={username}, user found={user is not None}, user_type={user.user_type if user else None}")
-    
-    # Eğer user bulunursa ve user_type 'local' veya 'root' ise doğrudan döndür
-    if user and (user.user_type == UserType.LOCAL or user.user_type == UserType.ROOT):
-        logger.debug(f"get_current_user: returning {user.user_type.value} user: {user.username}, role={user.role.value}")
-        return user
-    
     # Bulunamazsa AD kullanıcı tablosunda ara
+    ad_user = None
     if user is None:
         ad_user_repo = ADUserRepository(db)
         ad_user = ad_user_repo.get_by_username(username)
@@ -110,6 +104,49 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
         )
+    
+    # CRITICAL: Check if user has an active session
+    # If session was invalidated, user should not be able to use the token
+    # This prevents users from staying logged in after session invalidation
+    from app.services.session_service import SessionService
+    from app.models.session import Session as SessionModel
+    
+    session_service = SessionService(db)
+    user_id_for_session_check = None
+    
+    if user.user_type == UserType.LOCAL or user.user_type == UserType.ROOT:
+        # Local or root user - use actual user.id (but adjust if > 1000000)
+        user_id_for_session_check = user.id if user.id <= 1000000 else user.id - 1000000
+    elif user.user_type == UserType.AD and ad_user:
+        # AD user - use ad_user.id
+        user_id_for_session_check = ad_user.id
+    
+    # Check if user has an active session
+    if user_id_for_session_check:
+        active_session = db.query(SessionModel).filter(
+            SessionModel.user_id == user_id_for_session_check
+        ).order_by(SessionModel.last_activity.desc()).first()
+        
+        # If no active session found, token is invalid (session was invalidated)
+        if not active_session or active_session.is_expired():
+            logger.warning(f"Token validation failed: No active session found for user {username} (user_id: {user_id_for_session_check}). Session may have been invalidated.")
+            # Blacklist the token to prevent further use
+            try:
+                blacklist_service.blacklist_token(token)
+                logger.info(f"Token blacklisted due to missing/invalid session for user {username}")
+            except Exception as e:
+                logger.warning(f"Failed to blacklist token after session check: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired or invalidated. Please login again.",
+            )
+    
+    logger.debug(f"get_current_user: username={username}, user found={user is not None}, user_type={user.user_type if user else None}")
+    
+    # Eğer user bulunursa ve user_type 'local' veya 'root' ise doğrudan döndür
+    if user.user_type == UserType.LOCAL or user.user_type == UserType.ROOT:
+        logger.debug(f"get_current_user: returning {user.user_type.value} user: {user.username}, role={user.role.value}")
+        return user
     
     return user
 
