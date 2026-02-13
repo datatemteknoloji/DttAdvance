@@ -17,24 +17,74 @@ depends_on = None
 
 
 def upgrade() -> None:
+    connection = op.get_bind()
+    
+    # Check if table exists
+    table_check = connection.execute(
+        sa.text("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = 'public'
+                AND table_name = 'mfa_remember_tokens'
+            );
+        """)
+    )
+    if not table_check.scalar():
+        # Table doesn't exist, skip migration
+        return
+    
+    # Check if user_id column already exists
+    column_check = connection.execute(
+        sa.text("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'mfa_remember_tokens'
+                AND column_name = 'user_id'
+            );
+        """)
+    )
+    if column_check.scalar():
+        # Column already exists, skip migration
+        return
+    
     # Add user_id column to mfa_remember_tokens for local users
     op.add_column('mfa_remember_tokens', sa.Column('user_id', sa.Integer(), nullable=True))
     
     # Make ad_user_id nullable (for local users)
-    op.alter_column('mfa_remember_tokens', 'ad_user_id',
-               existing_type=sa.INTEGER(),
-               nullable=True)
+    try:
+        op.alter_column('mfa_remember_tokens', 'ad_user_id',
+                   existing_type=sa.INTEGER(),
+                   nullable=True)
+    except Exception:
+        pass  # Column might already be nullable
     
-    # Drop old index
-    op.drop_index('ix_mfa_remember_tokens_user_hash', table_name='mfa_remember_tokens')
+    # Drop old index if exists
+    try:
+        op.drop_index('ix_mfa_remember_tokens_user_hash', table_name='mfa_remember_tokens')
+    except Exception:
+        pass  # Index might not exist
     
     # Create new indexes
-    op.create_index('ix_mfa_remember_tokens_user_hash', 'mfa_remember_tokens', ['user_id', 'token_hash'], unique=False)
-    op.create_index('ix_mfa_remember_tokens_ad_user_hash', 'mfa_remember_tokens', ['ad_user_id', 'token_hash'], unique=False)
-    op.create_index(op.f('ix_mfa_remember_tokens_user_id'), 'mfa_remember_tokens', ['user_id'], unique=False)
+    try:
+        op.create_index('ix_mfa_remember_tokens_user_hash', 'mfa_remember_tokens', ['user_id', 'token_hash'], unique=False)
+    except Exception:
+        pass  # Index might already exist
+    
+    try:
+        op.create_index('ix_mfa_remember_tokens_ad_user_hash', 'mfa_remember_tokens', ['ad_user_id', 'token_hash'], unique=False)
+    except Exception:
+        pass  # Index might already exist
+    
+    try:
+        op.create_index(op.f('ix_mfa_remember_tokens_user_id'), 'mfa_remember_tokens', ['user_id'], unique=False)
+    except Exception:
+        pass  # Index might already exist
     
     # Add foreign key for user_id
-    op.create_foreign_key('mfa_remember_tokens_user_id_fkey', 'mfa_remember_tokens', 'users', ['user_id'], ['id'], ondelete='CASCADE')
+    try:
+        op.create_foreign_key('mfa_remember_tokens_user_id_fkey', 'mfa_remember_tokens', 'users', ['user_id'], ['id'], ondelete='CASCADE')
+    except Exception:
+        pass  # Foreign key might already exist
 
 
 def downgrade() -> None:
