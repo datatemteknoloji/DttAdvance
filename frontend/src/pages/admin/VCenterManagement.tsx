@@ -86,7 +86,8 @@ const VCenterManagement: React.FC = () => {
 
   const fetchVCenters = async () => {
     try {
-      const response = await api.get('/vcenters');
+      // Aktif olmayan vCenter'ları da dahil et (hata durumunda görülebilmeli)
+      const response = await api.get('/vcenters?include_inactive=true');
       setVcenters(response.data);
     } catch (error) {
       console.error('vCenter fetch failed:', error);

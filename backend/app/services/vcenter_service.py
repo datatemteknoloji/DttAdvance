@@ -77,13 +77,18 @@ class VCenterService:
             username=username,
             encrypted_password=encrypted_password,
             iso_path=iso_path,
+            is_active=True,  # Explicit olarak True set et - hata durumunda bile görülebilmeli
         )
         
         return self.vcenter_repo.create(vcenter)
     
-    def get_all_vcenters(self) -> List[VCenter]:
-        """Tüm vCenter'ları getir"""
-        return self.vcenter_repo.get_all()
+    def get_all_vcenters(self, include_inactive: bool = False) -> List[VCenter]:
+        """Tüm vCenter'ları getir
+        
+        Args:
+            include_inactive: True ise aktif olmayan vCenter'lar da dahil edilir
+        """
+        return self.vcenter_repo.get_all(include_inactive=include_inactive)
     
     def get_vcenter_by_id(self, vcenter_id: int) -> Optional[VCenter]:
         """ID'ye göre vCenter getir"""

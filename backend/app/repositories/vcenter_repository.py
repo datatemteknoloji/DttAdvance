@@ -7,7 +7,14 @@ class VCenterRepository:
     def __init__(self, db: Session):
         self.db = db
     
-    def get_all(self) -> List[VCenter]:
+    def get_all(self, include_inactive: bool = False) -> List[VCenter]:
+        """Tüm vCenter'ları getir
+        
+        Args:
+            include_inactive: True ise aktif olmayan vCenter'lar da dahil edilir
+        """
+        if include_inactive:
+            return self.db.query(VCenter).all()
         return self.db.query(VCenter).filter(VCenter.is_active == True).all()
     
     def get_by_id(self, vcenter_id: int) -> Optional[VCenter]:

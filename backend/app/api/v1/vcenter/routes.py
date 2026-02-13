@@ -327,12 +327,17 @@ async def create_vcenter(
 
 @router.get("", response_model=List[VCenterResponse])
 async def list_vcenters(
+    include_inactive: bool = Query(False, description="Include inactive vCenters"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin),
 ):
-    """vCenter listesi (Admin only)"""
+    """vCenter listesi (Admin only)
+    
+    Args:
+        include_inactive: True ise aktif olmayan vCenter'lar da dahil edilir
+    """
     vcenter_service = VCenterService(db)
-    vcenters = vcenter_service.get_all_vcenters()
+    vcenters = vcenter_service.get_all_vcenters(include_inactive=include_inactive)
     
     return [
         VCenterResponse(
