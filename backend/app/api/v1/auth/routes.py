@@ -602,6 +602,32 @@ async def login(
                     detail="An internal server error occurred. Please try again later."
                 )
             
+            # CRITICAL: Create session for MFA setup - required for get_current_user to work
+            # MFA setup endpoint uses get_current_user which requires an active session
+            user_id_for_token = user.id if user.id <= 1000000 else user.id - 1000000  # AD users have offset
+            session_service = SessionService(db)
+            user_agent = request.headers.get("user-agent")
+            device_fingerprint = None
+            session = None
+            session_id = None
+            
+            try:
+                session = session_service.create_session(
+                    user_id=user_id_for_token,
+                    device_fingerprint=device_fingerprint,
+                    ip_address=ip_address,
+                    user_agent=user_agent
+                )
+                session_id = session.session_id
+                logger.info(f"Session created successfully for MFA setup user {user.username} (user_id: {user_id_for_token})")
+            except Exception as e:
+                logger.error(f"Failed to create session for MFA setup user {user.username} (user_id: {user_id_for_token}): {e}", exc_info=True)
+                # Session creation is REQUIRED - login fails if session cannot be created
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to create session. Please try again later."
+                )
+            
             return LoginResponse(
                 access_token="",  # No full token yet
                 role=user.role.value,
@@ -618,6 +644,32 @@ async def login(
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="An internal server error occurred. Please try again later."
+                )
+            
+            # CRITICAL: Create session for MFA verification - required for get_current_user to work
+            # MFA verify endpoint uses get_current_user which requires an active session
+            user_id_for_token = user.id if user.id <= 1000000 else user.id - 1000000  # AD users have offset
+            session_service = SessionService(db)
+            user_agent = request.headers.get("user-agent")
+            device_fingerprint = None
+            session = None
+            session_id = None
+            
+            try:
+                session = session_service.create_session(
+                    user_id=user_id_for_token,
+                    device_fingerprint=device_fingerprint,
+                    ip_address=ip_address,
+                    user_agent=user_agent
+                )
+                session_id = session.session_id
+                logger.info(f"Session created successfully for MFA verify user {user.username} (user_id: {user_id_for_token})")
+            except Exception as e:
+                logger.error(f"Failed to create session for MFA verify user {user.username} (user_id: {user_id_for_token}): {e}", exc_info=True)
+                # Session creation is REQUIRED - login fails if session cannot be created
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to create session. Please try again later."
                 )
             
             return LoginResponse(
