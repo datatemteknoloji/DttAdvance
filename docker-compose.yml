@@ -68,7 +68,7 @@ services:
   # FastAPI Backend
   fastapi-backend:
     build:
-      context: ./backend
+      context: ${APP_BASE_DIR:-/datacop}/backend
       dockerfile: Dockerfile
     container_name: fastapi-backend
     restart: unless-stopped
@@ -86,7 +86,7 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-datacop-internal-token}
       ROOT_PASSWORD: ${ROOT_PASSWORD:-root123}
-      APP_NAME: ${APP_NAME:-DttAdvance Enterprise Platform}
+      APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}
       APP_IP: ${APP_IP:-}
@@ -109,8 +109,8 @@ services:
     # - DNS varsa gereksiz (DNS zaten çözümler)
     # - DNS yoksa kullanıcı IP ile eklemeli (container yeniden başlatmaya gerek yok)
     volumes:
-      - ./backend:/app
-      - /etc/hosts:/etc/hosts_host:ro  # Host sistemin /etc/hosts'u (read-only)
+      - ${APP_BASE_DIR:-/datacop}/backend:/app
+      - /etc/hosts:/etc/hosts:ro  # Host sistemin /etc/hosts'u (read-only)
       # SSH key'leri container'a mount et (read-only)
       # Not: Host'taki SSH key'lerin path'ini kontrol edin
       # Linux: /root/.ssh veya /home/username/.ssh
@@ -122,17 +122,17 @@ services:
       # CA sertifikaları için (production'da otomatik mount edilir)
       # AD CA sertifikası: ${APP_BASE_DIR}/backend/certs/ad-ca.pem → /app/certs/ad-ca.pem
       # vCenter CA sertifikası: ${APP_BASE_DIR}/backend/certs/vcenter-ca.pem → /app/certs/vcenter-ca.pem
-      - ./backend/certs:/app/certs
+      - ${APP_BASE_DIR:-/datacop}/backend/certs:/app/certs
       # Kerberos keytab dosyaları için (APP_BASE_DIR kullanılıyor)
       - ${APP_BASE_DIR:-/datacop}/keytabs:/app/keytabs
       # Nginx SSL sertifikaları için (APP_BASE_DIR kullanılıyor)
-      - ./docker/nginx/ssl:${APP_BASE_DIR:-/datacop}/docker/nginx/ssl
+      - ${APP_BASE_DIR:-/datacop}/docker/nginx/ssl:${APP_BASE_DIR:-/datacop}/docker/nginx/ssl
       # Nginx konfigürasyonu için (read-only, APP_BASE_DIR kullanılıyor)
-      - ./docker/nginx/nginx.conf:${APP_BASE_DIR:-/datacop}/docker/nginx/nginx.conf:ro
+      - ${APP_BASE_DIR:-/datacop}/docker/nginx/nginx.conf:${APP_BASE_DIR:-/datacop}/docker/nginx/nginx.conf:ro
       # Prometheus VMware config için (write access - backend'den güncellenecek)
-      - ./docker/prometheus-vmware/prometheus-vmware.yml:/tmp/prometheus-vmware-config.yml:rw
+      - ${APP_BASE_DIR:-/datacop}/docker/prometheus-vmware/prometheus-vmware.yml:/tmp/prometheus-vmware-config.yml:rw
       # VMware Exporter config.yml için (write access - backend'den güncellenecek)
-      - ./docker/prometheus-vmware/vmware-exporter-config.yml:/datacop/docker/prometheus-vmware/vmware-exporter-config.yml:rw
+      - ${APP_BASE_DIR:-/datacop}/docker/prometheus-vmware/vmware-exporter-config.yml:${APP_BASE_DIR:-/datacop}/docker/prometheus-vmware/vmware-exporter-config.yml:rw
       # Docker socket (VMware Exporter'ı restart etmek için - güvenlik riski, sadece gerekli durumlarda)
       # Not: Production'da daha güvenli bir yöntem kullanılmalı (API endpoint, sidecar container, etc.)
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -157,7 +157,7 @@ services:
   # React Frontend
   react-frontend:
     build:
-      context: ./frontend
+      context: ${APP_BASE_DIR:-/datacop}/frontend
       dockerfile: Dockerfile
     container_name: react-frontend
     restart: unless-stopped
@@ -169,9 +169,9 @@ services:
       REACT_APP_HOSTNAME: ${APP_HOSTNAME:-}
       REACT_APP_IP: ${APP_IP:-}
       REACT_APP_DOMAIN: ${APP_DOMAIN:-}
-      REACT_APP_APP_NAME: ${APP_NAME:-DttAdvance Enterprise Platform}
+      REACT_APP_APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
     volumes:
-      - ./frontend:/app
+      - ${APP_BASE_DIR:-/datacop}/frontend:/app
       - /app/node_modules
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
@@ -183,7 +183,7 @@ services:
   # Celery Worker
   celery-worker:
     build:
-      context: ./backend
+      context: ${APP_BASE_DIR:-/datacop}/backend
       dockerfile: Dockerfile
     container_name: celery-worker
     restart: unless-stopped
@@ -197,7 +197,7 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      APP_NAME: ${APP_NAME:-DttAdvance Enterprise Platform}
+      APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}
       APP_IP: ${APP_IP:-}
@@ -205,8 +205,8 @@ services:
       MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-}
       MASTER_KEY_FILE: ${MASTER_KEY_FILE:-/etc/datacop/master.key}
     volumes:
-      - ./backend:/app
-      - /etc/hosts:/etc/hosts_host:ro  # Host sistemin /etc/hosts'u (read-only) - vCenter hostname resolution için
+      - ${APP_BASE_DIR:-/datacop}/backend:/app
+      - /etc/hosts:/etc/hosts:ro  # Host sistemin /etc/hosts'u (read-only) - vCenter hostname resolution için
     depends_on:
       - postgres-auth-db
       - redis
@@ -217,7 +217,7 @@ services:
   # Celery Beat (Scheduler)
   celery-beat:
     build:
-      context: ./backend
+      context: ${APP_BASE_DIR:-/datacop}/backend
       dockerfile: Dockerfile
     container_name: celery-beat
     restart: unless-stopped
@@ -231,7 +231,7 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      APP_NAME: ${APP_NAME:-DttAdvance Enterprise Platform}
+      APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}
       APP_IP: ${APP_IP:-}
@@ -239,8 +239,8 @@ services:
       MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-}
       MASTER_KEY_FILE: ${MASTER_KEY_FILE:-/etc/datacop/master.key}
     volumes:
-      - ./backend:/app
-      - /etc/hosts:/etc/hosts_host:ro  # Host sistemin /etc/hosts'u (read-only) - vCenter hostname resolution için
+      - ${APP_BASE_DIR:-/datacop}/backend:/app
+      - /etc/hosts:/etc/hosts:ro  # Host sistemin /etc/hosts'u (read-only) - vCenter hostname resolution için
     depends_on:
       - postgres-auth-db
       - redis
@@ -265,7 +265,7 @@ services:
       - "/config.yml"
     volumes:
       # Config file mount - Backend'den dinamik olarak güncellenir
-      - ./docker/prometheus-vmware/vmware-exporter-config.yml:/config.yml:ro
+      - ${APP_BASE_DIR:-/datacop}/docker/prometheus-vmware/vmware-exporter-config.yml:/config.yml:ro
     # vCenter IP mapping kaldırıldı - DNS kullanılıyor
     # vCenter'lar UI'dan yönetiliyor ve database'de saklanıyor
     # DNS varsa → DNS'den çözümler (extra_hosts gereksiz)
@@ -282,7 +282,7 @@ services:
     restart: unless-stopped
     volumes:
       # Backend'den güncellenen config dosyasını mount et
-      - ./docker/prometheus-vmware/prometheus-vmware.yml:/etc/prometheus/prometheus.yml:ro
+      - ${APP_BASE_DIR:-/datacop}/docker/prometheus-vmware/prometheus-vmware.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_vmware_data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
@@ -342,8 +342,8 @@ services:
     environment:
       - TZ=Europe/Istanbul
     volumes:
-      - ./docker/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./docker/nginx/ssl:/etc/nginx/ssl:ro
+      - ${APP_BASE_DIR:-/datacop}/docker/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${APP_BASE_DIR:-/datacop}/docker/nginx/ssl:/etc/nginx/ssl:ro
     ports:
       - "${NGINX_HTTP_PORT:-80}:80"
       - "${NGINX_HTTPS_PORT:-443}:443"
@@ -365,7 +365,7 @@ services:
       ZAP_HOST: 0.0.0.0
       ZAP_API_KEY: ${OWASP_ZAP_API_KEY:-changeme-in-production}
     volumes:
-      - ./docker/owasp-zap-init.sh:/app/owasp-zap-init.sh:ro
+      - ${APP_BASE_DIR:-/datacop}/docker/owasp-zap-init.sh:/app/owasp-zap-init.sh:ro
     ports:
       - "${OWASP_ZAP_PORT:-8090}:8090"
     networks:

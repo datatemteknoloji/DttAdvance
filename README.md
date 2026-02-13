@@ -74,12 +74,23 @@ Daha detaylı bilgi için: `INSTALLATION.md` ve `SETUP.md`
 
 ### Manuel Kurulum
 
-1. `.env` dosyası oluşturun (`.env.example` örneğini kullanın)
-2. Encryption key oluşturun:
+1. `.env.example` dosyasını `.env` olarak kopyalayın:
    ```bash
-   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   cp .env.example .env
    ```
-3. Docker Compose ile başlatın:
+2. `.env` dosyasını düzenleyin ve tüm `CHANGE_ME_*` değerlerini doldurun
+3. Şifreleri ve key'leri oluşturun (`.env.example` dosyasındaki yorumlara bakın):
+   ```bash
+   # Secret key
+   openssl rand -hex 32
+   
+   # Encryption key
+   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   
+   # Database passwords
+   openssl rand -base64 32
+   ```
+4. Docker Compose ile başlatın:
    ```bash
    docker compose up -d --build
    ```
@@ -95,10 +106,16 @@ Varsayılan admin kullanıcı:
 ### Branch Strategy
 
 - `main`: Production branch (korunmalı, sadece release'ler)
-- `develop`: Staging/development branch (default branch)
+  - Branch protection: PR + review zorunlu
+  - Sadece `develop` branch'inden merge edilebilir
+- `develop`: Staging/development branch (opsiyonel)
+  - Feature branch'lerden merge edilir
+  - Test edildikten sonra `main`'e merge edilir
 - `feature/*`: Yeni özellikler
-- `hotfix/*`: Acil production düzeltmeleri
+- `hotfix/*`: Acil production düzeltmeleri (doğrudan `main`'e)
 - `release/*`: Release hazırlığı
+
+**Not:** Tek repo kullanılır, development ve production ayrımı environment variable'lar ile yapılır (`.env` dosyası).
 
 Detaylar için: `CONTRIBUTING.md`
 

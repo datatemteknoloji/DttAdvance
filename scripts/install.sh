@@ -180,7 +180,7 @@ normalize_app_name() {
 
 cleanup_existing_environment() {
     echo ""
-    echo "${BLUE}$(t cleaning_environment)${NC}"
+    printf "${BLUE}%s${NC}\n" "$(t cleaning_environment)"
     
     # Check if docker-compose.yml exists
     if [ ! -f "${PROJECT_ROOT}/docker-compose.yml" ]; then
@@ -217,7 +217,7 @@ cleanup_existing_environment() {
         docker compose -p "${project_name}" down -v 2>/dev/null || true
         # Wait a bit for cleanup to complete
         sleep 2
-        echo "${GREEN}✓${NC} Environment cleaned up"
+        printf "${GREEN}✓${NC} Environment cleaned up\n"
     else
         echo "  → No existing containers or volumes found"
     fi
@@ -234,7 +234,7 @@ collect_user_input() {
     
     # Validate APP_BASE_DIR
     if [ -z "$APP_BASE_DIR" ]; then
-        echo "${RED}$(t error_required): APP_BASE_DIR${NC}" >&2
+        printf "${RED}%s: APP_BASE_DIR${NC}\n" "$(t error_required)" >&2
         exit 1
     fi
     
@@ -243,7 +243,7 @@ collect_user_input() {
     
     # Validate APP_NAME
     if [ -z "$APP_NAME" ]; then
-        echo "${RED}$(t error_required): APP_NAME${NC}" >&2
+        printf "${RED}%s: APP_NAME${NC}\n" "$(t error_required)" >&2
         exit 1
     fi
     
@@ -258,7 +258,7 @@ collect_user_input() {
     
     # Validate ROOT_PASSWORD
     if [ -z "$ROOT_PASSWORD" ]; then
-        echo "${RED}$(t error_required): ROOT_PASSWORD${NC}" >&2
+        printf "${RED}%s: ROOT_PASSWORD${NC}\n" "$(t error_required)" >&2
         exit 1
     fi
 }
@@ -272,11 +272,11 @@ generate_self_signed_certificate() {
     local ssl_dir="${APP_BASE_DIR}/docker/nginx/ssl"
     
     echo ""
-    echo "${BLUE}$(t generating_certificate)${NC}"
+    printf "${BLUE}%s${NC}\n" "$(t generating_certificate)"
     
     # Check if openssl is available
     if ! command -v openssl >/dev/null 2>&1; then
-        echo "${YELLOW}⚠${NC} openssl not found, skipping self-signed certificate generation" >&2
+        printf "${YELLOW}⚠${NC} openssl not found, skipping self-signed certificate generation\n" >&2
         echo "    You can generate it later via UI (Settings → General → Nginx SSL Certificates)"
         return 1
     fi
@@ -323,14 +323,14 @@ generate_self_signed_certificate() {
         chmod 644 "${ssl_dir}/cert.pem"
         chmod 600 "${ssl_dir}/key.pem"
         
-        echo "${GREEN}✓${NC} $(t certificate_created): ${domain}"
+        printf "${GREEN}✓${NC} %s: %s\n" "$(t certificate_created)" "${domain}"
         echo "    Certificate: ${ssl_dir}/cert.pem"
         echo "    Private Key: ${ssl_dir}/key.pem"
-        echo "    ${YELLOW}⚠${NC} $(t certificate_warning)"
+        printf "    ${YELLOW}⚠${NC} %s\n" "$(t certificate_warning)"
         echo "    $(t certificate_replace_note)"
         return 0
     else
-        echo "${RED}✗${NC} $(t certificate_failed)" >&2
+        printf "${RED}✗${NC} %s\n" "$(t certificate_failed)" >&2
         echo "    You can generate it later via UI (Settings → General → Nginx SSL Certificates)" >&2
         return 1
     fi
@@ -342,7 +342,7 @@ generate_self_signed_certificate() {
 
 generate_secrets() {
     echo ""
-    echo "${BLUE}$(t generating)${NC}"
+    printf "${BLUE}%s${NC}\n" "$(t generating)"
     
     # Database passwords (base64, 32 bytes = 256 bits)
     POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')
@@ -357,7 +357,7 @@ generate_secrets() {
     # Encryption Key (Fernet key, base64url encoded 32 bytes)
     ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" 2>/dev/null || echo "")
     if [ -z "$ENCRYPTION_KEY" ]; then
-        echo "${YELLOW}Warning: Python cryptography not available, generating ENCRYPTION_KEY with openssl${NC}" >&2
+        printf "${YELLOW}Warning: Python cryptography not available, generating ENCRYPTION_KEY with openssl${NC}\n" >&2
         ENCRYPTION_KEY=$(openssl rand -base64 32 | tr -d '\n')
     fi
     
@@ -379,7 +379,7 @@ create_env_file() {
     local env_file="${PROJECT_ROOT}/.env"
     
     echo ""
-    echo "${BLUE}$(t creating_env)${NC}"
+    printf "${BLUE}%s${NC}\n" "$(t creating_env)"
     
     cat > "$env_file" << EOF
 # ============================================================================
@@ -453,7 +453,7 @@ OWASP_ZAP_API_KEY=${OWASP_ZAP_API_KEY}
 OWASP_ZAP_PORT=8090
 EOF
 
-    echo "${GREEN}✓${NC} $(t env_file_location) ${env_file}"
+    printf "${GREEN}✓${NC} %s %s\n" "$(t env_file_location)" "${env_file}"
 }
 
 # ============================================================================
@@ -462,7 +462,7 @@ EOF
 
 create_directories() {
     echo ""
-    echo "${BLUE}$(t creating_dirs)${NC}"
+    printf "${BLUE}%s${NC}\n" "$(t creating_dirs)"
     
     # Create directories in APP_BASE_DIR
     mkdir -p "${APP_BASE_DIR}/backend/certs"
@@ -496,7 +496,7 @@ create_directories() {
     [ -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" ] && rm -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" && echo "    → Removed old AD certificate"
     [ -f "${PROJECT_ROOT}/backend/certs/ad-ca.pem" ] && rm -f "${PROJECT_ROOT}/backend/certs/ad-ca.pem" || true
     
-    echo "${GREEN}✓${NC} Directory structure created and cleaned"
+    printf "${GREEN}✓${NC} Directory structure created and cleaned\n"
 }
 
 # ============================================================================
@@ -508,24 +508,24 @@ setup_syslog() {
     local log_dir="/var/log/$app_name_normalized"
     
     echo ""
-    echo "${BLUE}$(t setup_syslog)${NC}"
+    printf "${BLUE}%s${NC}\n" "$(t setup_syslog)"
     
     # Check if sudo is available
     if ! command -v sudo >/dev/null 2>&1; then
-        echo "${YELLOW}Warning: sudo not available, skipping syslog setup${NC}" >&2
+        printf "${YELLOW}Warning: sudo not available, skipping syslog setup${NC}\n" >&2
         return 0
     fi
     
     # Create log directory (sudo required)
     if ! [ -d "$log_dir" ]; then
         sudo mkdir -p "$log_dir"
-        echo "${GREEN}✓${NC} $(t syslog_dir_created): $log_dir"
+        printf "${GREEN}✓${NC} %s: %s\n" "$(t syslog_dir_created)" "$log_dir"
     fi
     
     # Create audit.log file (sudo required)
     if ! [ -f "$log_dir/audit.log" ]; then
         sudo touch "$log_dir/audit.log"
-        echo "${GREEN}✓${NC} $(t syslog_file_created): $log_dir/audit.log"
+        printf "${GREEN}✓${NC} %s: %s/audit.log\n" "$(t syslog_file_created)" "$log_dir"
     fi
     
     # Set permissions (sudo required)
@@ -552,7 +552,7 @@ setup_rsyslog_config() {
     
     # Check if rsyslog config already exists
     if [ -f "$rsyslog_config" ]; then
-        echo "${YELLOW}⚠${NC} $(t rsyslog_config_exists): $rsyslog_config"
+        printf "${YELLOW}⚠${NC} %s: %s\n" "$(t rsyslog_config_exists)" "$rsyslog_config"
         return 0
     fi
     
@@ -572,15 +572,15 @@ if \$programname == "$app_name" then \$DatacopAuditLog
 & stop
 EOF
 
-    echo "${GREEN}✓${NC} $(t rsyslog_config_created): $rsyslog_config"
+    printf "${GREEN}✓${NC} %s: %s\n" "$(t rsyslog_config_created)" "$rsyslog_config"
     
     # Reload rsyslog service if it's active
     if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet rsyslog 2>/dev/null; then
         sudo systemctl reload rsyslog
-        echo "${GREEN}✓${NC} $(t rsyslog_reloaded)"
+        printf "${GREEN}✓${NC} %s\n" "$(t rsyslog_reloaded)"
     elif command -v service >/dev/null 2>&1 && service rsyslog status >/dev/null 2>&1; then
         sudo service rsyslog reload
-        echo "${GREEN}✓${NC} $(t rsyslog_reloaded)"
+        printf "${GREEN}✓${NC} %s\n" "$(t rsyslog_reloaded)"
     fi
 }
 
@@ -590,14 +590,14 @@ EOF
 
 set_permissions() {
     echo ""
-    echo "${BLUE}$(t setting_permissions)${NC}"
+    printf "${BLUE}%s${NC}\n" "$(t setting_permissions)"
     
     local env_file="${PROJECT_ROOT}/.env"
     
     # Set .env file permissions (600 = rw-------)
     chmod 600 "$env_file"
     
-    echo "${GREEN}✓${NC} File permissions set"
+    printf "${GREEN}✓${NC} File permissions set\n"
 }
 
 # ============================================================================
@@ -606,22 +606,22 @@ set_permissions() {
 
 print_summary() {
     echo ""
-    echo "${GREEN}$(t completed)${NC}"
+    printf "${GREEN}%s${NC}\n" "$(t completed)"
     echo ""
     echo "$(t env_file_location) ${PROJECT_ROOT}/.env"
     echo ""
     
     # Check if certificate exists
     if [ -f "${APP_BASE_DIR}/docker/nginx/ssl/cert.pem" ] && [ -f "${APP_BASE_DIR}/docker/nginx/ssl/key.pem" ]; then
-        echo "${GREEN}✓${NC} Self-signed SSL certificate generated"
+        printf "${GREEN}✓${NC} Self-signed SSL certificate generated\n"
         echo ""
         echo "$(t next_steps)"
         echo "  $(t next_step_compose_https)"
         echo "  $(t next_step_https_access)"
         echo "  $(t next_step_replace_certificate)"
         echo ""
-        echo "${YELLOW}NOTE:${NC} $(t certificate_note)"
-        echo "      $(t certificate_warning)"
+        printf "${YELLOW}NOTE:${NC} %s\n" "$(t certificate_note)"
+        printf "      %s\n" "$(t certificate_warning)"
         echo "      $(t certificate_replace_note)"
     else
         echo "$(t next_steps)"
@@ -631,7 +631,7 @@ print_summary() {
         echo "  $(t next_step_nginx)"
         echo "  $(t next_step_https_access)"
         echo ""
-        echo "${YELLOW}NOTE:${NC} No SSL certificate generated. Nginx will not start automatically."
+        printf "${YELLOW}NOTE:${NC} No SSL certificate generated. Nginx will not start automatically.\n"
         echo "      Access the application via HTTP (port 3000 or 8000) to configure certificates."
     fi
     echo ""
@@ -664,7 +664,7 @@ main() {
                 CERTIFICATE_GENERATED=1
             fi
         else
-            echo "${YELLOW}⚠${NC} No domain/hostname provided, skipping self-signed certificate generation"
+            printf "${YELLOW}⚠${NC} No domain/hostname provided, skipping self-signed certificate generation\n"
             echo "    You can generate it later via UI (Settings → General → Nginx SSL Certificates)"
         fi
     fi

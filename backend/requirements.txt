@@ -66,5 +66,4 @@ email-validator==2.1.1  # Email validation for Pydantic EmailStr
 # Testing
 pytest==7.4.3
 pytest-asyncio==0.21.1
-httpx==0.25.2  # Already listed above, but needed for TestClient
 

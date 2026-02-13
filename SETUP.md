@@ -25,7 +25,7 @@ tar -xzf datacop-enterprise-platform.tar.gz
 cd datacop-enterprise-platform
 ```
 
-### 2. Kurulum Script'ini Çalıştırma
+### 2. Kurulum Script'ini Çalıştırma (Önerilen)
 
 ```bash
 # Kurulum script'ini çalıştırın
@@ -38,6 +38,28 @@ Script sırasında şu bilgileri gireceksiniz:
 - **Application name**: Uygulama adı (örn: "DataCop Enterprise Platform")
 - **Domain (FQDN)**: Tam domain adı (örn: "datacop.example.com") veya IP adresi
 - **Root user password**: Root kullanıcı şifresi
+
+Script otomatik olarak:
+- Güvenli şifreler ve key'ler oluşturur
+- `.env` dosyasını oluşturur
+- Gerekli dizinleri oluşturur
+- Syslog/rsyslog yapılandırmasını yapar
+
+**Alternatif: Manuel Kurulum**
+
+Eğer kurulum script'ini kullanmak istemiyorsanız:
+
+1. `.env.example` dosyasını `.env` olarak kopyalayın:
+   ```bash
+   cp .env.example .env
+   ```
+
+2. `.env` dosyasını düzenleyin ve tüm `CHANGE_ME_*` değerlerini doldurun (`.env.example` dosyasındaki yorumlara bakın)
+
+3. Docker Compose ile başlatın:
+   ```bash
+   docker compose up -d --build --scale nginx=0
+   ```
 
 ### 3. Container'ları Başlatma (Nginx Olmadan)
 
