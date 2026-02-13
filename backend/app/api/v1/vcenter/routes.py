@@ -117,6 +117,9 @@ async def create_vcenter(
             )
     
     # ========== ŞİFRE DOĞRU, ŞİMDİ VCENTER'I EKLE ==========
+    # vCenter ekleme işlemini izole et - commit edildikten sonra exception olsa bile vCenter korunmalı
+    vcenter = None
+    vcenter_id = None
     try:
         vcenter = vcenter_service.create_vcenter(
             environment_name=vcenter_data.environment_name,
@@ -126,22 +129,38 @@ async def create_vcenter(
             password=vcenter_data.password,
             iso_path=vcenter_data.iso_path,
         )
+        vcenter_id = vcenter.id
+        # vCenter commit edildi, artık korunmalı
+        logger.info(f"vCenter created successfully with ID: {vcenter_id}")
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+    except Exception as e:
+        # Beklenmeyen hata - vCenter eklenmemiş olabilir
+        logger.error(f"Unexpected error during vCenter creation: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"vCenter ekleme işlemi başarısız: {str(e)}"
+        )
     
-    # Audit log
-    audit_service = AuditService()
-    audit_service.log_action(
-        db=db,
-        user_id=current_user.id,
-        action="vcenter_created",
-        resource_type="vcenter",
-        resource_id=str(vcenter.id),
-        details={"environment_name": vcenter.environment_name},
-    )
+    # vCenter başarıyla eklendi, şimdi audit log ve diğer işlemleri yap
+    # Bu işlemler başarısız olsa bile vCenter korunmalı
+    try:
+        # Audit log
+        audit_service = AuditService()
+        audit_service.log_action(
+            db=db,
+            user_id=current_user.id,
+            action="vcenter_created",
+            resource_type="vcenter",
+            resource_id=str(vcenter.id),
+            details={"environment_name": vcenter.environment_name},
+        )
+    except Exception as e:
+        # Audit log hatası kritik değil, sadece log yaz
+        logger.warning(f"Failed to create audit log for vCenter ID {vcenter.id}: {e}")
     
     # HTML5 Console için vCenter web session'ını background'da oluştur
     try:
@@ -228,13 +247,14 @@ async def create_vcenter(
     except Exception as e:
         logger.error(f"Failed to initiate VMware Exporter update for new vCenter ID {vcenter.id}: {e}", exc_info=True)
     
-    # ========== YENİ EKLENMELİ - vCenter ekleme sonrası işlemler (non-blocking) ==========
+    # ========== vCenter ekleme sonrası işlemler (non-blocking, exception-safe) ==========
     # Not: VM sync ve summary oluşturma başarısız olsa bile vCenter eklenmiş olmalı
-    # Bu yüzden bu işlemleri background'da yapıyoruz ve hata durumunda sadece log yazıyoruz
+    # vCenter zaten commit edildi, artık korunmalı
+    # Bu işlemlerde exception oluşsa bile vCenter korunmalı ve response dönülmeli
     
     sync_warning = None
     
-    # 1. VM Sync (non-blocking - background'da yap, hata olsa bile vCenter eklenmiş olmalı)
+    # 1. VM Sync (non-blocking - hata olsa bile vCenter eklenmiş olmalı)
     try:
         from app.services.vm_service import VMService
         vm_service = VMService(db)
@@ -290,8 +310,10 @@ async def create_vcenter(
         logger.warning(f"Failed to clear dashboard caches for new vCenter ID {vcenter.id}: {e}")
     
     # ========== SON ==========
+    # vCenter başarıyla eklendi ve commit edildi, artık korunmalı
+    # Sonraki işlemlerde exception oluşsa bile vCenter korunmalı ve response dönülmeli
+    # Bu sayede kullanıcı vCenter'ı görebilir ve düzenleyebilir
     
-    # vCenter başarıyla eklendi, warning varsa response'a ekle
     return VCenterResponse(
         id=vcenter.id,
         environment_name=vcenter.environment_name,

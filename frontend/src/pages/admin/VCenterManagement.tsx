@@ -124,8 +124,14 @@ const VCenterManagement: React.FC = () => {
           showSnackbar(errorMsg, 'error');
           setCreatingVcenter(false);
           // Hata durumunda bile vCenter listesini refresh et (vCenter eklenmiş olabilir)
-          await fetchVCenters();
-          await refreshConnectionStatus();
+          // Backend'de vCenter commit edilmiş olabilir, bu yüzden her zaman refresh et
+          try {
+            await fetchVCenters();
+            await refreshConnectionStatus();
+          } catch (refreshErr) {
+            // Refresh hatası kritik değil, sadece log
+            console.error('Failed to refresh vCenter list after error:', refreshErr);
+          }
           return;
         } finally {
           setCreatingVcenter(false);
@@ -192,6 +198,16 @@ const VCenterManagement: React.FC = () => {
       showSnackbar(errorMsg, 'error');
       setUploadingCert(false);
       setCreatingVcenter(false); // Güvenlik için - loading'i kapat
+      
+      // Hata durumunda bile vCenter listesini refresh et (vCenter eklenmiş olabilir)
+      // Backend'de vCenter commit edilmiş olabilir, bu yüzden her zaman refresh et
+      try {
+        await fetchVCenters();
+        await refreshConnectionStatus();
+      } catch (refreshErr) {
+        // Refresh hatası kritik değil, sadece log
+        console.error('Failed to refresh vCenter list after error:', refreshErr);
+      }
     }
   };
 
