@@ -80,20 +80,8 @@ def upgrade() -> None:
     
     # Update users table: change column type to new enum
     try:
-        # First, update existing values to uppercase
-        connection.execute(sa.text("""
-            UPDATE users 
-            SET user_type = CASE 
-                WHEN user_type::text = 'root' THEN 'ROOT'::usertype_new
-                WHEN user_type::text = 'local' THEN 'LOCAL'::usertype_new
-                WHEN user_type::text = 'ad' THEN 'AD'::usertype_new
-                ELSE 'LOCAL'::usertype_new
-            END
-        """))
-        connection.commit()
-        
-        # Change column type
-        op.execute("ALTER TABLE users ALTER COLUMN user_type TYPE usertype_new USING user_type::text::usertype_new")
+        # First, change column type (this will convert values automatically via USING clause)
+        op.execute("ALTER TABLE users ALTER COLUMN user_type TYPE usertype_new USING CASE WHEN user_type::text = 'root' THEN 'ROOT'::usertype_new WHEN user_type::text = 'local' THEN 'LOCAL'::usertype_new WHEN user_type::text = 'ad' THEN 'AD'::usertype_new ELSE 'LOCAL'::usertype_new END")
         
         # Drop old enum and rename new one
         op.execute("DROP TYPE usertype")
