@@ -90,7 +90,12 @@ fi
 echo "  → scripts/"
 mkdir -p "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts"
 cp scripts/install.sh "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts/"
-cp scripts/version.py "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts/"
+cp scripts/offline_install.sh "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts/" 2>/dev/null || warning "offline_install.sh not found"
+cp scripts/offline_upgrade.sh "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts/" 2>/dev/null || warning "offline_upgrade.sh not found"
+cp scripts/upgrade.sh "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts/" 2>/dev/null || warning "upgrade.sh not found"
+if [ -f scripts/version.py ]; then
+    cp scripts/version.py "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts/"
+fi
 
 # Backup script'leri ve README.md (backup dosyaları hariç)
 echo "  → backup/ (script'ler ve README.md)"

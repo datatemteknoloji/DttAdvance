@@ -139,13 +139,20 @@ async def update_smtp_config(
     """Update SMTP configuration (root only)"""
     email_service = EmailService(db)
     
+    # Normalize username and password (remove non-breaking spaces and whitespace)
+    # Note: email_service.save_smtp_config() also normalizes, but we do it here for consistency
+    username = request.username.strip() if request.username else ""
+    username = username.replace('\xa0', ' ').replace('\u00A0', ' ').strip()
+    password = request.password if request.password else ""
+    password = password.replace('\xa0', '').replace('\u00A0', '').replace(' ', '').replace('\t', '').replace('\n', '').replace('\r', '')
+    
     config = {
         "smtp_server": request.smtp_server,
         "smtp_port": request.smtp_port,
         "use_tls": request.use_tls,
         "use_ssl": request.use_ssl,
-        "username": request.username,
-        "password": request.password,
+        "username": username,  # Use normalized username
+        "password": password,  # Use normalized password
         "from_email": request.from_email,  # None olabilir (opsiyonel)
         "from_name": request.from_name,
         "to_email": request.to_email
@@ -227,13 +234,18 @@ async def test_smtp_connection(
     if request:
         # Get saved config for email addresses (to_email, from_email, from_name)
         saved_config = email_service.get_smtp_config()
+        # Normalize username and password (remove non-breaking spaces and whitespace)
+        username = request.username.strip() if request.username else ""
+        username = username.replace('\xa0', ' ').replace('\u00A0', ' ').strip()
+        password = request.password if request.password else ""
+        password = password.replace('\xa0', '').replace('\u00A0', '').replace(' ', '').replace('\t', '').replace('\n', '').replace('\r', '')
         config = {
             "smtp_server": request.smtp_server,
             "smtp_port": request.smtp_port or 587,
             "use_tls": request.use_tls if request.use_tls is not None else True,
             "use_ssl": request.use_ssl or False,
-            "username": request.username,
-            "password": request.password
+            "username": username,  # Use normalized username
+            "password": password   # Use normalized password
         }
         # Add email addresses from saved config if available
         if saved_config:

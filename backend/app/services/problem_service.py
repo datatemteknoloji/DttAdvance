@@ -28,10 +28,11 @@ class ProblemService:
             
             # Check for no IP address
             if vm.power_state.value == 'poweredOn' and (not vm.ip_address or vm.ip_address.strip() == ''):
+                from sqlalchemy import cast, String
                 existing = self.db.query(SystemProblem).filter(
                     SystemProblem.vm_id == vm.id,
-                    SystemProblem.problem_type == ProblemType.NO_IP_ADDRESS,
-                    SystemProblem.status == ProblemStatus.ACTIVE,
+                    SystemProblem.problem_type == ProblemType.NO_IP_ADDRESS.value,
+                    cast(SystemProblem.status, String) == "active",  # Cast to string to bypass enum binding
                 ).first()
                 
                 if not existing:
@@ -76,8 +77,10 @@ class ProblemService:
     
     async def resolve_obsolete_problems(self):
         """Artık geçerli olmayan problemleri çöz"""
+        from sqlalchemy import cast, String
+        # Cast to string to bypass SQLAlchemy enum binding
         active_problems = self.db.query(SystemProblem).filter(
-            SystemProblem.status == ProblemStatus.ACTIVE
+            cast(SystemProblem.status, String) == "active"
         ).all()
         
         for problem in active_problems:
@@ -90,8 +93,9 @@ class ProblemService:
                     continue
                 
                 # Node-exporter check removed - feature no longer supported
-                # Auto-resolve any existing NODE_EXPORTER_NOT_INSTALLED problems
-                if problem.problem_type == ProblemType.NODE_EXPORTER_NOT_INSTALLED:
+                # Auto-resolve any existing NODE_EXPORTER_NOT_INSTALLED problems (if any exist in DB)
+                # Note: ProblemType.NODE_EXPORTER_NOT_INSTALLED no longer exists, but we check by string value
+                if hasattr(problem.problem_type, 'value') and problem.problem_type.value == 'node_exporter_not_installed':
                     problem.status = ProblemStatus.RESOLVED
                     problem.resolved_at = datetime.utcnow()
                 
@@ -104,11 +108,14 @@ class ProblemService:
     
     def get_active_problems(self, limit: int = 100) -> List[SystemProblem]:
         """Aktif problemleri getir"""
-        from sqlalchemy.exc import ProgrammingError, OperationalError
+        from sqlalchemy.exc import ProgrammingError, OperationalError, DataError
+        from sqlalchemy import text, cast, String
         
         try:
+            # SQLAlchemy enum binding sorunları için: enum column'u string'e cast edip string literal ile karşılaştır
+            # Bu şekilde SQLAlchemy'nin enum binding'i bypass edilir
             return self.db.query(SystemProblem).filter(
-                SystemProblem.status == ProblemStatus.ACTIVE
+                cast(SystemProblem.status, String) == "active"
             ).order_by(SystemProblem.created_at.desc()).limit(limit).all()
         except (ProgrammingError, OperationalError) as e:
             # Handle missing table errors (e.g., during migration)
@@ -116,6 +123,14 @@ class ProblemService:
             if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
                 logger.warning(f"get_active_problems: system_problems table missing (likely during migration): {e}")
                 return []  # Return empty list if table is missing
+            raise
+        except DataError as e:
+            # Handle enum value mismatch errors (e.g., during migration or fresh install)
+            error_str = str(e).lower()
+            if "invalid input value for enum" in error_str or "invalidtextrepresentation" in error_str:
+                logger.warning(f"get_active_problems: enum value mismatch (likely during migration or fresh install): {e}")
+                self.db.rollback()
+                return []  # Return empty list if enum mismatch
             raise
     
     def acknowledge_problem(self, problem_id: int, user_id: int) -> Optional[SystemProblem]:

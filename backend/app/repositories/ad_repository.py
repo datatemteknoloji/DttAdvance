@@ -102,12 +102,20 @@ class ADUserRepository:
         return ad_user
     
     def delete(self, user_id: int) -> bool:
-        user = self.get_by_id(user_id)
-        if user:
-            self.db.delete(user)
-            self.db.commit()
-            return True
-        return False
+        try:
+            user = self.get_by_id(user_id)
+            if user:
+                self.db.delete(user)
+                self.db.commit()
+                return True
+            return False
+        except Exception as e:
+            # Transaction abort veya başka bir hata oluşursa rollback yap
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
+            raise
     
     def update_role(self, user_id: int, role: ADUserRole) -> Optional[ADUser]:
         user = self.get_by_id(user_id)
@@ -166,12 +174,20 @@ class ADConfigRepository:
         return config
     
     def delete(self, config_id: int) -> bool:
-        config = self.get_by_id(config_id)
-        if config:
-            self.db.delete(config)
-            self.db.commit()
-            return True
-        return False
+        try:
+            config = self.get_by_id(config_id)
+            if config:
+                self.db.delete(config)
+                self.db.commit()
+                return True
+            return False
+        except Exception as e:
+            # Transaction abort veya başka bir hata oluşursa rollback yap
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
+            raise
 
 
 

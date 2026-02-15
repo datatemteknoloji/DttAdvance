@@ -18,6 +18,6 @@ export const isDeveloper = (user: User | null): boolean => {
  * @returns true if user is admin but not root
  */
 export const isAdmin = (user: User | null): boolean => {
-  return user?.username !== "root" && user?.role === "admin";
+  return user?.username !== "root" && user?.role?.toLowerCase() === "admin";
 };
 

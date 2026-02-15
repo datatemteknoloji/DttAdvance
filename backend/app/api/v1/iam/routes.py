@@ -16,6 +16,7 @@ try:
     from cryptography.hazmat.primitives import serialization
     CRYPTOGRAPHY_AVAILABLE = True
 except ImportError:
+    default_backend = None
     CRYPTOGRAPHY_AVAILABLE = False
     logger.warning("cryptography kütüphanesi yüklü değil, DER formatı desteği devre dışı")
 from app.core.database import get_db
@@ -118,19 +119,60 @@ async def create_ad_config(
         is_active=True,
     )
     
-    ad_service.config_repo.create(config)
+    # Config'i oluştur (commit edildikten sonra exception olsa bile config korunmalı)
+    try:
+        ad_service.config_repo.create(config)
+    except Exception as e:
+        logger.error(f"AD config oluşturma hatası: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"AD konfigürasyonu oluşturulurken hata oluştu: {str(e)}"
+        )
     
-    # Audit log
-    audit_service = AuditService()
-    audit_details = {"domain": config.domain, "server": config.server}
-    audit_service.log_action(
-        db=db,
-        user_id=current_user.id,
-        action="ad_config_created",
-        resource_type="ad_config",
-        resource_id=str(config.id),
-        details=audit_details,
-    )
+    # SSL açıksa sertifika kontrolü yap (ama config oluşturulmuş olmalı)
+    if config_data.use_ssl:
+        try:
+            # Sertifika parse kontrolü (yanlış sertifika varsa uyarı ver)
+            ca_cert_path = ad_service._get_ad_ca_cert_path()
+            if ca_cert_path:
+                try:
+                    # Sertifika dosyasını parse etmeyi dene
+                    if CRYPTOGRAPHY_AVAILABLE:
+                        with open(ca_cert_path, 'rb') as f:
+                            cert_data = f.read()
+                        try:
+                            # PEM formatında parse et
+                            cert_str = cert_data.decode('utf-8', errors='ignore')
+                            if 'BEGIN CERTIFICATE' in cert_str or 'BEGIN CERT' in cert_str:
+                                x509.load_pem_x509_certificate(cert_data, default_backend())
+                            else:
+                                # DER formatında parse et
+                                x509.load_der_x509_certificate(cert_data, default_backend())
+                        except Exception as cert_error:
+                            logger.warning(f"AD CA sertifikası parse edilemedi (yanlış format olabilir): {cert_error}")
+                            # Sertifika parse edilemese bile config oluşturulmuş, sadece uyarı ver
+                except Exception as cert_check_error:
+                    logger.warning(f"AD CA sertifikası kontrolü başarısız: {cert_check_error}")
+                    # Sertifika kontrolü başarısız olsa bile config oluşturulmuş, devam et
+        except Exception as ssl_check_error:
+            logger.warning(f"SSL sertifika kontrolü sırasında hata: {ssl_check_error}")
+            # SSL kontrolü başarısız olsa bile config oluşturulmuş, devam et
+    
+    # Audit log (hata olsa bile log'lanmalı)
+    try:
+        audit_service = AuditService()
+        audit_details = {"domain": config.domain, "server": config.server}
+        audit_service.log_action(
+            db=db,
+            user_id=current_user.id,
+            action="ad_config_created",
+            resource_type="ad_config",
+            resource_id=str(config.id),
+            details=audit_details,
+        )
+    except Exception as audit_error:
+        logger.warning(f"Audit log oluşturulamadı: {audit_error}")
+        # Audit log başarısız olsa bile config oluşturulmuş, devam et
     
     return ADConfigResponse(
         id=config.id,
@@ -340,6 +382,13 @@ async def delete_ad_connection_with_data(
             user_repo.delete(user.id)
             deleted_users_count += 1
         except Exception as e:
+            # Transaction abort veya başka bir hata oluşursa rollback yap ve devam et
+            error_str = str(e).lower()
+            if "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
             logger.warning(f"Failed to delete AD user {user.id}: {e}")
     
     # Tüm AD groups'ları sil (cascade ile ilişkili kayıtlar da silinir)
@@ -349,10 +398,28 @@ async def delete_ad_connection_with_data(
             group_repo.delete(group.id)
             deleted_groups_count += 1
         except Exception as e:
+            # Transaction abort veya başka bir hata oluşursa rollback yap ve devam et
+            error_str = str(e).lower()
+            if "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
             logger.warning(f"Failed to delete AD group {group.id}: {e}")
     
-    # Config'i sil
-    ad_service.config_repo.delete(config_id)
+    # Config'i sil (transaction abort kontrolü ile)
+    try:
+        ad_service.config_repo.delete(config_id)
+    except Exception as e:
+        # Transaction abort veya başka bir hata oluşursa rollback yap
+        error_str = str(e).lower()
+        if "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        # Config silme başarısız olsa bile devam et (kullanıcılar ve gruplar silindi)
+        logger.warning(f"Failed to delete AD config {config_id}: {e}")
     
     # Audit log
     audit_service = AuditService()
@@ -735,7 +802,7 @@ async def get_ad_users(
             user_groups = [
                 ADGroupBasicResponse(
                     id=group.id,
-                    group_name=group.get_group_name,
+                    group_name=group.get_group_name or "Unknown",
                     group_role=group.group_role.value,
                 )
                 for group in user.groups
@@ -831,12 +898,12 @@ async def update_user_role(
         pass
     
     # Get user's groups
-    user_groups = []
+    user_groups: List[ADGroupBasicResponse] = []
     if user.groups:
         user_groups = [
             ADGroupBasicResponse(
                 id=group.id,
-                group_name=group.group_name,
+                group_name=group.get_group_name or "Unknown",
                 group_role=group.group_role.value,
             )
             for group in user.groups
@@ -845,8 +912,8 @@ async def update_user_role(
     return ADUserResponse(
         id=user.id,
         username=user.username,
-        email=user.email,
-        display_name=user.display_name,
+        email=user.get_email,
+        display_name=user.get_display_name,
         user_role=user.user_role.value,
         is_active=user.is_active,
         last_sync_at=user.last_sync_at.isoformat() if user.last_sync_at else None,
@@ -1120,6 +1187,29 @@ async def update_local_user(
     current_user: User = Depends(get_current_admin),
 ):
     """Update a local user"""
+    from app.models.user import UserType
+    
+    # Check if target user is root user (early check)
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    
+    # Root user protection - role and username cannot be changed
+    if target_user.user_type == UserType.ROOT or target_user.username == "root":
+        if request.role:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Root user role cannot be changed",
+            )
+        if request.username and request.username != target_user.username:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Root user username cannot be changed",
+            )
+    
     user_service = UserService(db)
     
     # Validate role if provided
@@ -2080,9 +2170,9 @@ async def assign_host_targets_to_group(
     
     # 1. ÖNCE DB'E YAZ (DB yazma önceliği - Kural 7)
     logger.info(
-        f"Assigning host targets to group {group.group_name}",
+        f"Assigning host targets to group {group.get_group_name or 'Unknown'}",
         group_id=group.id,
-        group_name=group.group_name,
+        group_name=group.get_group_name or "Unknown",
         targets=request.targets,
         member_count=len(group.members) if group.members else 0
     )
@@ -2170,10 +2260,10 @@ async def assign_host_targets_to_group(
                 event_type="host_targets_updated",
                 data={
                     "group_id": group.id,
-                    "group_name": group.get_group_name,
+                    "group_name": group.get_group_name or "Unknown",
                     "targets": [t.name for t in targets],
                 }
-    )
+            )
 
     return [t.name for t in targets]
 
@@ -2666,18 +2756,20 @@ async def get_user_host_permissions(
                 console_permission=True,
                 power_permission=False,
                 iso_permission=True,  # Default: console + iso
+                snapshot_permission=False,
                 user_only=True,
                 match_mode=MatchMode.ANY.value,
             )
             db.add(permissions)
             db.commit()
             db.refresh(permissions)
-    
-    return HostPermissionsResponse(
-        console_permission=permissions.console_permission,
-        power_permission=permissions.power_permission,
-        iso_permission=permissions.iso_permission,
-    )
+        
+        return HostPermissionsResponse(
+            console_permission=permissions.console_permission,
+            power_permission=permissions.power_permission,
+            iso_permission=permissions.iso_permission,
+            snapshot_permission=permissions.snapshot_permission,
+        )
     # User has no direct targets, check effective targets (group targets)
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
     # o usera atanan bütün host functionlarda sıfırlanmalıdır.
@@ -2720,6 +2812,7 @@ async def get_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets from groups, use group permissions (Kural 5)
@@ -2807,6 +2900,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
@@ -2820,6 +2914,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets, check if user has direct permissions
@@ -3101,6 +3196,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
@@ -3114,6 +3210,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets, check if user has direct permissions
@@ -3249,7 +3346,8 @@ async def update_group_host_permissions(
         if request.snapshot_permission:
             permission_changes.append("Snapshot yetkisi: verildi")
     
-    audit_message = f"Admin tarafında '{group.group_name}' grubuna host function yetkileri tanımlandı. " + "; ".join(permission_changes)
+    group_name = group.get_group_name or "Unknown"
+    audit_message = f"Admin tarafında '{group_name}' grubuna host function yetkileri tanımlandı. " + "; ".join(permission_changes)
     
     audit_service.log_action(
         db=db,
@@ -3355,6 +3453,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
@@ -3368,6 +3467,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets, check if user has direct permissions
@@ -3515,6 +3615,7 @@ async def get_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets, check if user has direct permissions
@@ -3536,18 +3637,20 @@ async def get_user_host_permissions(
                 console_permission=True,
                 power_permission=False,
                 iso_permission=True,  # Default: console + iso
+                snapshot_permission=False,
                 user_only=True,
                 match_mode=MatchMode.ANY.value,
             )
             db.add(permissions)
             db.commit()
             db.refresh(permissions)
-    
-    return HostPermissionsResponse(
-        console_permission=permissions.console_permission,
-        power_permission=permissions.power_permission,
-        iso_permission=permissions.iso_permission,
-    )
+        
+        return HostPermissionsResponse(
+            console_permission=permissions.console_permission,
+            power_permission=permissions.power_permission,
+            iso_permission=permissions.iso_permission,
+            snapshot_permission=permissions.snapshot_permission,
+        )
     # User has no direct targets, check effective targets (group targets)
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
     # o usera atanan bütün host functionlarda sıfırlanmalıdır.
@@ -3590,6 +3693,7 @@ async def get_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets from groups, use group permissions (Kural 5)
@@ -3677,6 +3781,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
@@ -3690,6 +3795,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets, check if user has direct permissions
@@ -3971,6 +4077,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
@@ -3984,6 +4091,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets, check if user has direct permissions
@@ -4119,7 +4227,8 @@ async def update_group_host_permissions(
         if request.snapshot_permission:
             permission_changes.append("Snapshot yetkisi: verildi")
     
-    audit_message = f"Admin tarafında '{group.group_name}' grubuna host function yetkileri tanımlandı. " + "; ".join(permission_changes)
+    group_name = group.get_group_name or "Unknown"
+    audit_message = f"Admin tarafında '{group_name}' grubuna host function yetkileri tanımlandı. " + "; ".join(permission_changes)
     
     audit_service.log_action(
         db=db,
@@ -4225,6 +4334,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
@@ -4238,6 +4348,7 @@ async def get_current_user_host_permissions(
             console_permission=False,
             power_permission=False,
             iso_permission=False,
+            snapshot_permission=False,
         )
     
     # User has effective targets, check if user has direct permissions
@@ -4395,7 +4506,29 @@ async def upload_certificate(
                 detail="Geçersiz sertifika formatı. PEM veya DER formatında olmalıdır."
             )
         
-        # Dosyayı kaydet (PEM formatında)
+        # Sertifikayı parse etmeyi dene (yanlış sertifika kontrolü)
+        if CRYPTOGRAPHY_AVAILABLE:
+            try:
+                if is_der and pem_content:
+                    # DER'den dönüştürülen PEM içeriğini parse et
+                    x509.load_pem_x509_certificate(pem_content.encode('utf-8'), default_backend())
+                else:
+                    # PEM formatında parse et
+                    cert_str = content.decode('utf-8', errors='ignore')
+                    if 'BEGIN CERTIFICATE' in cert_str or 'BEGIN CERT' in cert_str:
+                        x509.load_pem_x509_certificate(content, default_backend())
+                    else:
+                        # DER formatında parse et
+                        x509.load_der_x509_certificate(content, default_backend())
+            except Exception as cert_parse_error:
+                # Sertifika parse edilemedi, yanlış format veya geçersiz sertifika
+                logger.error(f"{cert_type.upper()} sertifikası parse edilemedi (yanlış format veya geçersiz sertifika): {cert_parse_error}")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Geçersiz sertifika: Sertifika parse edilemedi. Lütfen geçerli bir PEM veya DER formatında sertifika yükleyin. Hata: {str(cert_parse_error)[:200]}"
+                )
+        
+        # Dosyayı kaydet (PEM formatında) - sadece parse başarılıysa
         with open(cert_path, 'wb') as f:
             if is_der and pem_content:
                 # DER'den dönüştürülen PEM içeriğini kaydet

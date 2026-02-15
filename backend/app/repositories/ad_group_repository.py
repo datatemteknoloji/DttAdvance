@@ -91,12 +91,20 @@ class ADGroupRepository:
         return ad_group
     
     def delete(self, group_id: int) -> bool:
-        group = self.get_by_id(group_id)
-        if group:
-            self.db.delete(group)
-            self.db.commit()
-            return True
-        return False
+        try:
+            group = self.get_by_id(group_id)
+            if group:
+                self.db.delete(group)
+                self.db.commit()
+                return True
+            return False
+        except Exception as e:
+            # Transaction abort veya başka bir hata oluşursa rollback yap
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
+            raise
     
     def update_role(self, group_id: int, role: ADGroupRole) -> Optional[ADGroup]:
         group = self.get_by_id(group_id)

@@ -188,6 +188,89 @@ Release'ler GitHub Releases'da tag'lenir: https://github.com/datatemteknoloji/Dt
 
 Versiyon bilgisi `backend/app/core/config.py` dosyasında `APP_VERSION` olarak saklanır.
 
+## 🔄 Upgrade
+
+### Online Upgrade
+
+Müşteri ortamında versiyon upgrade'i için:
+
+```bash
+cd /datacop
+chmod +x scripts/upgrade.sh
+./scripts/upgrade.sh v2.0.0
+```
+
+**Özellikler:**
+- Otomatik versiyon tespiti
+- Backup oluşturma (database + .env)
+- Environment variable kontrolü
+- Database migration'ları
+- Container rebuild
+- Health check
+- Rollback desteği
+
+**Dry-run modu:**
+```bash
+./scripts/upgrade.sh v2.0.0 --dry-run
+```
+
+### Offline Upgrade
+
+İnternete çıkamayan ortamlar için offline upgrade:
+
+1. **Development ortamında offline dependencies hazırla:**
+   ```bash
+   ./scripts/create_offline_dependencies.sh v2.0.0
+   ```
+
+2. **Müşteri ortamına transfer et** (USB, network, download portal)
+
+3. **Müşteri ortamında upgrade yap:**
+   ```bash
+   # Extract packages
+   tar -xzf DttAdvance-v2.0.0.tar.gz
+   tar -xzf DttAdvance-v2.0.0-offline-deps.tar.gz -C /datacop/offline-deps/
+   
+   # Run offline upgrade
+   ./scripts/offline_upgrade.sh v2.0.0 /datacop/offline-deps/DttAdvance-v2.0.0-offline-deps
+   ```
+
+Detaylı bilgi için: `docs/OFFLINE_INSTALLATION.md`
+
+## 🔌 Offline Installation
+
+İnternete çıkamayan ortamlar için offline kurulum:
+
+1. **Development ortamında offline dependencies hazırla:**
+   ```bash
+   ./scripts/create_offline_dependencies.sh v2.0.0
+   ```
+
+2. **Müşteri ortamına transfer et** (USB, network, download portal)
+
+3. **Müşteri ortamında kurulum yap:**
+   ```bash
+   # Extract packages
+   tar -xzf DttAdvance-v2.0.0.tar.gz
+   tar -xzf DttAdvance-v2.0.0-offline-deps.tar.gz -C /datacop/offline-deps/
+   
+   # Normal installation
+   ./scripts/install.sh
+   
+   # Offline installation
+   ./scripts/offline_install.sh /datacop/offline-deps/DttAdvance-v2.0.0-offline-deps
+   ```
+
+**Offline Dependencies Package İçeriği:**
+- Docker images (~5-8GB)
+- Python packages (~500MB-1GB)
+- npm packages (~200-500MB)
+- Binaries (Trivy, Nuclei) (~50-100MB)
+
+**Toplam boyut:** ~6-12GB (compressed)
+
+Detaylı bilgi için: `docs/OFFLINE_INSTALLATION.md`
+
 ## 🤝 Katkıda Bulunma
 
 1. `develop` branch'inden yeni bir feature branch oluşturun: `git checkout -b feature/VM-123-description`
@@ -205,6 +288,13 @@ Proprietary - Tüm hakları saklıdır.
 
 Lisans sistemi hakkında: `docs/license-generation-guide.md`
 
+## 📚 Dokümantasyon
+
+- **Kurulum**: `SETUP.md` - Yeni sunucu kurulum kılavuzu
+- **Offline Kurulum**: `docs/OFFLINE_INSTALLATION.md` - Offline installation ve upgrade kılavuzu
+- **Production Deployment**: `docs/PRODUCTION_INSTALLATION_GUIDE.md` - Production deployment kılavuzu
+- **License Generation**: `docs/license-generation-guide.md` - License oluşturma kılavuzu
+
 ## 🔗 İlgili Dokümantasyon
 
 - [Installation Guide](INSTALLATION.md)
@@ -212,6 +302,7 @@ Lisans sistemi hakkında: `docs/license-generation-guide.md`
 - [Production Deployment](PRODUCTION_DEPLOYMENT.md)
 - [Contributing Guidelines](CONTRIBUTING.md)
 - [License Generation Guide](docs/license-generation-guide.md)
+- [Offline Installation Guide](docs/OFFLINE_INSTALLATION.md)
 
 ## 📞 Destek
 

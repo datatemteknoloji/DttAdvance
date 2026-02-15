@@ -80,6 +80,13 @@ class UserService:
         if not user:
             return None
 
+        # Root user is protected - cannot be modified (role, username)
+        if user.user_type == UserType.ROOT or user.username == "root":
+            if role is not None:
+                raise ValueError("Root user role cannot be changed")
+            if username and username != user.username:
+                raise ValueError("Root user username cannot be changed")
+
         # Check if user is local
         if user.user_type != UserType.LOCAL:
             raise ValueError("Only local users can be updated through this method")

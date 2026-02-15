@@ -59,6 +59,34 @@ class ADService:
             tls_config = None
             if config.use_ssl:
                 if ca_cert_path:
+                    # Sertifika dosyasını parse etmeyi dene (yanlış sertifika kontrolü)
+                    try:
+                        try:
+                            from cryptography import x509
+                            from cryptography.hazmat.backends import default_backend
+                            with open(ca_cert_path, 'rb') as f:
+                                cert_data = f.read()
+                            try:
+                                # PEM formatında parse et
+                                cert_str = cert_data.decode('utf-8', errors='ignore')
+                                if 'BEGIN CERTIFICATE' in cert_str or 'BEGIN CERT' in cert_str:
+                                    x509.load_pem_x509_certificate(cert_data, default_backend())
+                                else:
+                                    # DER formatında parse et
+                                    x509.load_der_x509_certificate(cert_data, default_backend())
+                            except Exception as cert_parse_error:
+                                logger.error(f"AD CA sertifikası parse edilemedi (yanlış format veya geçersiz sertifika): {cert_parse_error}")
+                                return {
+                                    "success": False,
+                                    "message": f"AD CA sertifikası geçersiz veya yanlış format. Lütfen geçerli bir sertifika yükleyin. Hata: {str(cert_parse_error)[:200]}"
+                                }
+                        except ImportError:
+                            # cryptography kütüphanesi yok, sertifika parse kontrolü yapılamaz
+                            logger.debug("cryptography kütüphanesi yüklü değil, sertifika parse kontrolü atlanıyor")
+                    except Exception as cert_check_error:
+                        logger.warning(f"AD CA sertifikası kontrolü başarısız: {cert_check_error}")
+                        # Sertifika kontrolü başarısız olsa bile devam et (eski sertifika olabilir)
+                    
                     # valid_names parametresine server adresini ekle
                     # DNS lookup başarısız olsa bile server adresi ile çalışır
                     valid_names = [config.server]
@@ -184,6 +212,34 @@ class ADService:
             tls_config = None
             if config.use_ssl:
                 if ca_cert_path:
+                    # Sertifika dosyasını parse etmeyi dene (yanlış sertifika kontrolü)
+                    try:
+                        try:
+                            from cryptography import x509
+                            from cryptography.hazmat.backends import default_backend
+                            with open(ca_cert_path, 'rb') as f:
+                                cert_data = f.read()
+                            try:
+                                # PEM formatında parse et
+                                cert_str = cert_data.decode('utf-8', errors='ignore')
+                                if 'BEGIN CERTIFICATE' in cert_str or 'BEGIN CERT' in cert_str:
+                                    x509.load_pem_x509_certificate(cert_data, default_backend())
+                                else:
+                                    # DER formatında parse et
+                                    x509.load_der_x509_certificate(cert_data, default_backend())
+                            except Exception as cert_parse_error:
+                                logger.error(f"AD CA sertifikası parse edilemedi (yanlış format veya geçersiz sertifika): {cert_parse_error}")
+                                return {
+                                    "success": False,
+                                    "message": f"AD CA sertifikası geçersiz veya yanlış format. Lütfen geçerli bir sertifika yükleyin. Hata: {str(cert_parse_error)[:200]}"
+                                }
+                        except ImportError:
+                            # cryptography kütüphanesi yok, sertifika parse kontrolü yapılamaz
+                            logger.debug("cryptography kütüphanesi yüklü değil, sertifika parse kontrolü atlanıyor")
+                    except Exception as cert_check_error:
+                        logger.warning(f"AD CA sertifikası kontrolü başarısız: {cert_check_error}")
+                        # Sertifika kontrolü başarısız olsa bile devam et (eski sertifika olabilir)
+                    
                     # valid_names parametresine server adresini ekle
                     valid_names = [config.server]
                     

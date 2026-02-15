@@ -2214,7 +2214,12 @@ const SecuritySettings: React.FC = () => {
                     fullWidth
                     label={t('email.smtp.username')}
                     value={smtpForm.username}
-                    onChange={(e) => setSmtpForm({ ...smtpForm, username: e.target.value })}
+                    onChange={(e) => {
+                      // Normalize username: trim and replace non-breaking spaces
+                      let username = e.target.value;
+                      username = username.replace(/\u00A0/g, ' ').trim();
+                      setSmtpForm({ ...smtpForm, username });
+                    }}
                     sx={{ mb: 2 }}
                     disabled={adminReadOnly}
                   />
@@ -2224,9 +2229,19 @@ const SecuritySettings: React.FC = () => {
                     type="password"
                     label={t('email.smtp.password')}
                     value={smtpForm.password}
-                    onChange={(e) => setSmtpForm({ ...smtpForm, password: e.target.value })}
+                    onChange={(e) => {
+                      // Normalize password: remove all whitespace including non-breaking spaces
+                      // Gmail App Passwords are 16 characters without spaces
+                      let password = e.target.value;
+                      // Replace non-breaking space (U+00A0) and other whitespace characters
+                      password = password.replace(/\u00A0/g, '').replace(/\s/g, '');
+                      setSmtpForm({ ...smtpForm, password });
+                    }}
                     sx={{ mb: 2 }}
                     disabled={adminReadOnly}
+                    helperText={language === 'tr' 
+                      ? 'Gmail App Password kullanıyorsanız, boşluklar otomatik olarak kaldırılacaktır' 
+                      : 'If using Gmail App Password, spaces will be automatically removed'}
                   />
                   
                   <TextField

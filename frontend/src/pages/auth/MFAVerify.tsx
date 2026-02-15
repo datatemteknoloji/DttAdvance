@@ -144,7 +144,9 @@ const MFAVerify: React.FC = () => {
       setToken(accessToken);
       
       // Redirect based on role
-      if (response.data.role === 'admin') {
+      // Root user always goes to admin panel, regardless of role
+      // Role check is case-insensitive (ADMIN vs admin)
+      if (response.data.role?.toLowerCase() === 'admin' || response.data.username?.toLowerCase() === 'root') {
         navigate('/admin');
       } else {
         navigate('/customer');

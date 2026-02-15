@@ -178,7 +178,9 @@ const LoginPage: React.FC = () => {
             console.log('Token is valid, user already logged in:', userResponse.data.username, 'role:', userResponse.data.role);
             setPageLoading(false);
             // Redirect to appropriate dashboard based on role
-            if (userResponse.data.role === 'admin') {
+            // Root user always goes to admin panel, regardless of role
+            // Role check is case-insensitive (ADMIN vs admin)
+            if (userResponse.data.role?.toLowerCase() === 'admin' || userResponse.data.username?.toLowerCase() === 'root') {
               navigate('/admin', { replace: true });
             } else {
               navigate('/customer', { replace: true });

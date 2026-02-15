@@ -201,7 +201,7 @@ class LicenseService:
     @staticmethod
     def get_installation_date(db: Session) -> Optional[datetime]:
         """Get first installation date (create if not exists - migration-safe)"""
-        from sqlalchemy.exc import ProgrammingError, OperationalError
+        from sqlalchemy.exc import ProgrammingError, OperationalError, InvalidRequestError
         
         try:
             setting = db.query(IAMSettings).filter(
@@ -235,7 +235,31 @@ class LicenseService:
             error_str = str(e).lower()
             if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
                 logger.warning(f"get_installation_date: iam_settings table missing (likely during migration): {e}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
                 return None  # Return None if table is missing
+            # Check for transaction abort
+            error_str_full = str(e).lower()
+            if "infailedsqltransaction" in error_str_full or "current transaction is aborted" in error_str_full:
+                logger.warning(f"get_installation_date: Transaction abort detected. Rolling back: {e}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                return None  # Return None on transaction abort
+            raise
+        except (InvalidRequestError, Exception) as e:
+            # Check for transaction abort
+            error_str = str(e).lower()
+            if "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                logger.warning(f"get_installation_date: Transaction abort detected. Rolling back: {e}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                return None  # Return None on transaction abort
             raise
     
     @staticmethod
@@ -246,7 +270,7 @@ class LicenseService:
     @staticmethod
     def get_grace_period_end(db: Session) -> Optional[datetime]:
         """Get grace period end (calculate and save if not exists)"""
-        from sqlalchemy.exc import ProgrammingError, OperationalError
+        from sqlalchemy.exc import ProgrammingError, OperationalError, InvalidRequestError
         
         try:
             setting = db.query(IAMSettings).filter(
@@ -284,7 +308,31 @@ class LicenseService:
             error_str = str(e).lower()
             if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
                 logger.warning(f"get_grace_period_end: iam_settings table missing (likely during migration): {e}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
                 return None  # Return None if table is missing
+            # Check for transaction abort
+            error_str_full = str(e).lower()
+            if "infailedsqltransaction" in error_str_full or "current transaction is aborted" in error_str_full:
+                logger.warning(f"get_grace_period_end: Transaction abort detected. Rolling back: {e}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                return None  # Return None on transaction abort
+            raise
+        except (InvalidRequestError, Exception) as e:
+            # Check for transaction abort
+            error_str = str(e).lower()
+            if "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                logger.warning(f"get_grace_period_end: Transaction abort detected. Rolling back: {e}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                return None  # Return None on transaction abort
             raise
     
     @staticmethod
@@ -315,7 +363,7 @@ class LicenseService:
     @staticmethod
     def check_license_status(db: Session) -> Dict:
         """Get current license status"""
-        from sqlalchemy.exc import ProgrammingError, OperationalError
+        from sqlalchemy.exc import ProgrammingError, OperationalError, InvalidRequestError
         
         try:
             license_repo = LicenseRepository(db)
@@ -356,18 +404,47 @@ class LicenseService:
                 }
             }
         except (ProgrammingError, OperationalError) as e:
-            # Handle missing table errors (e.g., during migration)
+            # Handle all database errors - always fail-open to prevent blocking legitimate requests
             error_str = str(e).lower()
             if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
                 logger.warning(f"check_license_status: Database table missing (likely during migration): {e}")
-                # Return grace_period status if tables are missing (fail-open)
-                return {
-                    "status": "grace_period",
-                    "grace_period_days": GRACE_PERIOD_DAYS,
-                    "grace_period_end": None,
-                    "license": None
-                }
-            raise
+            elif "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                logger.warning(f"check_license_status: Transaction abort detected. Rolling back and returning grace_period: {e}")
+            else:
+                # Other database errors - fail-open to prevent blocking legitimate requests
+                logger.warning(f"check_license_status: Database error detected ({e}). Returning grace_period status (fail-open).")
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            # Always return grace_period status on database errors (fail-open)
+            return {
+                "status": "grace_period",
+                "grace_period_days": GRACE_PERIOD_DAYS,
+                "grace_period_end": None,
+                "license": None
+            }
+        except (InvalidRequestError, Exception) as e:
+            # Handle all other errors - always fail-open to prevent blocking legitimate requests
+            error_str = str(e).lower()
+            if "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                logger.warning(f"check_license_status: Transaction abort detected. Rolling back and returning grace_period: {e}")
+            elif any(keyword in error_str for keyword in ["undefinedtable", "does not exist", "relation", "no such table"]):
+                logger.warning(f"check_license_status: Missing table detected ({e}). Returning grace_period status (fail-open).")
+            else:
+                # Other errors - fail-open to prevent blocking legitimate requests
+                logger.warning(f"check_license_status: Unexpected error ({e}). Returning grace_period status (fail-open).")
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            # Always return grace_period status on errors (fail-open)
+            return {
+                "status": "grace_period",
+                "grace_period_days": GRACE_PERIOD_DAYS,
+                "grace_period_end": None,
+                "license": None
+            }
     
     @staticmethod
     def is_license_valid(db: Session) -> bool:

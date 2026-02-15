@@ -49,7 +49,7 @@ class LicenseMiddleware(BaseHTTPMiddleware):
         
         # Get database session using SessionLocal directly (middleware pattern)
         from app.core.database import SessionLocal
-        from sqlalchemy.exc import ProgrammingError, OperationalError
+        from sqlalchemy.exc import ProgrammingError, OperationalError, InvalidRequestError
         db = SessionLocal()
         try:
             # Check license status
@@ -61,6 +61,11 @@ class LicenseMiddleware(BaseHTTPMiddleware):
                 # System is completely locked
                 error_message = "System is locked. Grace period has expired. Please upload a valid license."
                 logger.warning(f"License check failed - BLOCKING REQUEST for {request.url.path}: {license_status['status']}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                db.close()
                 return JSONResponse(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     content={
@@ -72,6 +77,11 @@ class LicenseMiddleware(BaseHTTPMiddleware):
                 # Other invalid statuses
                 error_message = "License validation failed. Please contact support."
                 logger.warning(f"License check failed for {request.url.path}: {license_status['status']}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                db.close()
                 return JSONResponse(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     content={
@@ -81,34 +91,63 @@ class LicenseMiddleware(BaseHTTPMiddleware):
                 )
             
             # License is valid (active or grace_period), continue
+            db.close()
             return await call_next(request)
         except (ProgrammingError, OperationalError) as e:
-            # Database table missing errors (e.g., during migration or fresh install)
+            # Database errors - always fail-open to prevent blocking legitimate requests
             error_str = str(e).lower()
             if "does not exist" in error_str or "relation" in error_str and "does not exist" in error_str:
                 logger.warning(f"License middleware: Database table missing (likely during migration). Allowing request: {e}")
-                # Fail-open: Allow request if tables are missing (migration scenario)
-                return await call_next(request)
+            elif "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                logger.warning(f"License middleware: Transaction abort detected. Rolling back and allowing request: {e}")
             else:
-                # Other database errors - fail closed for security
-                logger.error(f"License middleware database error: {e}", exc_info=True)
-                return JSONResponse(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    content={
-                        "detail": "License validation error. Please contact support.",
-                        "error": "License check failed"
-                    }
-                )
-        except Exception as e:
-            logger.error(f"License middleware error: {e}", exc_info=True)
-            # Fail closed: On error, block request for security
-            return JSONResponse(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                content={
-                    "detail": "License validation error. Please contact support.",
-                    "error": "License check failed"
-                }
-            )
-        finally:
+                # Other database errors - fail-open to prevent blocking legitimate requests
+                logger.warning(f"License middleware: Database error detected ({e}). Allowing request but this should be investigated.")
+            # Fail-open: Always allow request on database errors
+            try:
+                db.rollback()
+            except Exception:
+                pass
             db.close()
+            return await call_next(request)
+        except (InvalidRequestError, Exception) as e:
+            # Check if error is related to transaction abort or missing tables
+            error_str = str(e).lower()
+            if "infailedsqltransaction" in error_str or "current transaction is aborted" in error_str:
+                logger.warning(f"License middleware: Transaction abort detected. Rolling back and allowing request: {e}")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                db.close()
+                # Fail-open: Allow request after rollback
+                return await call_next(request)
+            elif any(keyword in error_str for keyword in ["undefinedtable", "does not exist", "relation", "no such table"]):
+                # Missing table - likely migration issue, allow request but log warning
+                logger.warning(f"License middleware: Missing table detected ({e}). Allowing request but this should be fixed.")
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                db.close()
+                return await call_next(request)  # Fail-open
+            # For other errors, still fail-open to prevent blocking legitimate requests
+            logger.error(f"License middleware: Unexpected error ({e}). Allowing request but this should be investigated.", exc_info=True)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            db.close()
+            return await call_next(request)  # Fail-open
+        finally:
+            # Ensure session is closed even if exception occurs
+            try:
+                if db.is_active:
+                    db.rollback()
+            except Exception:
+                pass
+            try:
+                db.close()
+            except Exception:
+                pass
 
