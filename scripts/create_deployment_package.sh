@@ -328,6 +328,17 @@ else
     echo "  ✅ Tüm zorunlu dosyalar mevcut"
 fi
 
+# Docker build için gerekli dizinleri oluştur (boş olsa bile)
+# Bu dizinler Dockerfile'larda COPY komutları için gereklidir
+echo "  → Docker build dizinleri oluşturuluyor..."
+mkdir -p "${OUTPUT_DIR}/${PACKAGE_NAME}/backend/binaries"
+mkdir -p "${OUTPUT_DIR}/${PACKAGE_NAME}/backend/.pip-cache"
+mkdir -p "${OUTPUT_DIR}/${PACKAGE_NAME}/frontend/.npm-cache"
+touch "${OUTPUT_DIR}/${PACKAGE_NAME}/backend/binaries/.gitkeep"
+touch "${OUTPUT_DIR}/${PACKAGE_NAME}/backend/.pip-cache/.gitkeep"
+touch "${OUTPUT_DIR}/${PACKAGE_NAME}/frontend/.npm-cache/.gitkeep"
+echo "  ✅ Docker build dizinleri oluşturuldu"
+
 # Tar.gz oluştur (timeout ile)
 echo "📦 Tar.gz arşivi oluşturuluyor..."
 cd "${OUTPUT_DIR}"
