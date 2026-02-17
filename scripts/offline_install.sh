@@ -188,8 +188,20 @@ prepare_npm_packages() {
     mkdir -p "${npm_cache_dir}"
     
     log "  → Copying node_modules to frontend/.npm-cache (for Docker build context)..."
-    if [ -d "${npm_packages_dir}/node_modules" ]; then
-        cp -r "${npm_packages_dir}/node_modules" "${npm_cache_dir}/" || warning "Failed to copy some npm packages"
+    if [ -d "${npm_packages_dir}/node_modules" ] && [ "$(ls -A "${npm_packages_dir}/node_modules" 2>/dev/null)" ]; then
+        if cp -r "${npm_packages_dir}/node_modules" "${npm_cache_dir}/"; then
+            # Verify copy was successful
+            if [ ! -d "${npm_cache_dir}/node_modules" ] || [ "$(ls -A "${npm_cache_dir}/node_modules" 2>/dev/null | wc -l)" -eq 0 ]; then
+                error "Failed to copy node_modules: directory is empty after copy"
+            fi
+            log "  → Verified: node_modules copied successfully"
+        else
+            error "Failed to copy node_modules from ${npm_packages_dir}/node_modules"
+        fi
+    else
+        error "node_modules not found in npm-packages directory: ${npm_packages_dir}/node_modules"
+        info "Offline build requires node_modules to be present in the offline package."
+        info "Please regenerate the offline package: ./scripts/create_offline_dependencies.sh"
     fi
     
     # Also create in project root for reference
@@ -276,9 +288,11 @@ build_docker_images() {
         fastapi-backend || error "Failed to build backend image"
     
     log "  → Building frontend image (offline mode)..."
+    # NPM_CACHE_DIR must be relative to build context (frontend/)
+    # Build context is frontend/, so .npm-cache is the correct relative path
     docker compose build \
         --build-arg OFFLINE_BUILD=true \
-        --build-arg NPM_CACHE_DIR="${npm_cache_dir}" \
+        --build-arg NPM_CACHE_DIR=".npm-cache" \
         --build-arg OFFLINE_DEPS_DIR="${PROJECT_ROOT}" \
         react-frontend || error "Failed to build frontend image"
     

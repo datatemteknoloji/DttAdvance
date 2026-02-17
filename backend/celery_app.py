@@ -199,8 +199,20 @@ def import_database_async_task(self, db_name: str, backup_data_b64: str, metadat
             "error_count": error_count,
             "updated_at": datetime.utcnow().isoformat(),
         }
+        
+        # Result'tan non_critical_errors bilgisini al
         if result:
+            if "non_critical_errors" in result:
+                progress_data["non_critical_errors"] = result["non_critical_errors"]
+            if "stats" in result and "non_critical_errors_count" in result["stats"]:
+                progress_data["non_critical_errors_count"] = result["stats"]["non_critical_errors_count"]
+            elif "non_critical_errors" in result:
+                # Fallback: stats'te yoksa array uzunluğundan hesapla
+                progress_data["non_critical_errors_count"] = len(result["non_critical_errors"])
+            if "error_count" in result:
+                progress_data["error_count"] = result["error_count"]
             progress_data["result"] = result
+        
         redis_client.setex(f"import_task:{task_id}", 3600, json.dumps(progress_data))  # 1 saat TTL
     
     try:

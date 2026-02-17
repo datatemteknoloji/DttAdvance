@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from app.core.database import SessionLocal, engine, Base
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserType
 from app.models.job import ScheduledJob, JobType, JobStatus
 from app.core.security import get_password_hash
 import os
@@ -48,13 +48,20 @@ def init_db():
                 email="admin@datacop.local",
                 hashed_password=get_password_hash(root_password),
                 role=UserRole.ADMIN,
+                user_type=UserType.ROOT,  # Root user is always ROOT type
                 is_active=True,
             )
             db.add(admin)
             db.commit()
             print(f"✓ Default admin user created: root / {root_password}")
         else:
-            print("✓ Admin user already exists")
+            # Ensure existing root user has ROOT type (migration safety)
+            if admin.user_type != UserType.ROOT:
+                admin.user_type = UserType.ROOT
+                db.commit()
+                print(f"✓ Updated existing root user to ROOT type")
+            else:
+                print("✓ Admin user already exists")
         
         # Load default jobs (skip if there are enum issues)
         try:

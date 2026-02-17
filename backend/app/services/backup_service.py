@@ -36,11 +36,11 @@ DATABASES = {
         "dbname": settings.GRAFANA_DB_NAME
     },
     "grafana_vmware_db": {
-        "host": "postgres-grafana-vmware-db",
-        "port": 5432,
-        "user": "grafana_vmware",
-        "password": "grafana_vmware123",
-        "dbname": "grafana_vmware_db"
+        "host": settings.GRAFANA_VMWARE_DB_HOST,
+        "port": settings.GRAFANA_VMWARE_DB_PORT,
+        "user": settings.GRAFANA_VMWARE_DB_USER,
+        "password": settings.GRAFANA_VMWARE_DB_PASSWORD,
+        "dbname": settings.POSTGRES_GRAFANA_VMWARE_DB_NAME
     }
 }
 
@@ -80,6 +80,64 @@ class BackupService:
     def get_database_config(db_name: str) -> Optional[Dict]:
         """Veritabanı bağlantı bilgilerini döndürür"""
         return DATABASES.get(db_name)
+    
+    @staticmethod
+    def detect_backup_format(backup_data: bytes) -> str:
+        """
+        Backup dosyasının formatını dosya içeriğinden tespit et
+        
+        Args:
+            backup_data: Backup dosyası (bytes, decrypt edilmiş)
+            
+        Returns:
+            Format tipi: "custom" veya "plain"
+        """
+        try:
+            # Önce gzip kontrolü yap
+            try:
+                decompressed = gzip.decompress(backup_data)
+                data_to_check = decompressed
+            except:
+                # Gzip değilse direkt kontrol et
+                data_to_check = backup_data
+            
+            # Custom format kontrolü (PGDMP magic bytes)
+            if data_to_check[:5] == b"PGDMP":
+                return BackupService.FORMAT_CUSTOM
+            
+            # Plain format kontrolü (SQL keywords)
+            # Genişletilmiş SQL keywords listesi
+            sql_keywords = [
+                'CREATE', 'INSERT', 'COPY', '--', 'SET', 'SELECT', 'ALTER', 
+                'DROP', 'GRANT', 'REVOKE', 'COMMENT', 'BEGIN', 'COMMIT', 
+                'ROLLBACK', 'pg_dump', 'PostgreSQL', 'COPY FROM', 'COPY TO',
+                'CREATE TABLE', 'CREATE INDEX', 'CREATE SEQUENCE', 'CREATE VIEW',
+                'CREATE FUNCTION', 'CREATE TRIGGER', 'CREATE TYPE', 'CREATE SCHEMA'
+            ]
+            
+            # Decode et (hata toleranslı)
+            try:
+                sql_text = data_to_check.decode('utf-8', errors='ignore')
+            except:
+                # UTF-8 decode başarısız, latin-1 dene
+                try:
+                    sql_text = data_to_check.decode('latin-1', errors='ignore')
+                except:
+                    sql_text = ""
+            
+            # SQL keywords kontrolü
+            sql_text_upper = sql_text.upper()
+            has_sql_content = any(keyword.upper() in sql_text_upper for keyword in sql_keywords)
+            
+            if has_sql_content:
+                return BackupService.FORMAT_PLAIN
+            
+            # Format tespit edilemedi, varsayılan olarak plain döndür
+            return BackupService.FORMAT_PLAIN
+            
+        except Exception as e:
+            logger.warning(f"Format detection error: {e}, defaulting to plain")
+            return BackupService.FORMAT_PLAIN
     
     @staticmethod
     def export_database(
@@ -330,16 +388,47 @@ class BackupService:
         format_type = metadata.get("format", BackupService.FORMAT_PLAIN) if metadata else BackupService.FORMAT_PLAIN
         
         # Encryption kontrolü ve decrypt
+        # Önce metadata'dan kontrol et, yoksa backup dosyasının kendisini kontrol et
         is_encrypted = metadata.get("encrypted", False) if metadata else False
+        
+        # Eğer metadata'da encrypted bilgisi yoksa veya False ise, backup dosyasını kontrol et
+        if not is_encrypted:
+            try:
+                # backup_data bytes olmalı, string ise decode et
+                if isinstance(backup_data, str):
+                    backup_data_bytes = backup_data.encode('utf-8')
+                else:
+                    backup_data_bytes = backup_data
+                
+                # Base64 decode dene
+                decoded = base64.b64decode(backup_data_bytes)
+                # Fernet decrypt dene (sadece kontrol için)
+                key = get_encryption_key()
+                f = Fernet(key)
+                # Decrypt dene (sadece kontrol için, ttl=None ile expiration kontrolü yapmadan)
+                f.decrypt(decoded, ttl=None)
+                # Eğer buraya geldiyse, backup encrypted
+                is_encrypted = True
+                logger.info(f"Backup detected as encrypted (metadata was missing/incorrect) for {db_name}")
+            except Exception:
+                # Base64 decode veya Fernet decrypt başarısız, encrypted değil
+                is_encrypted = False
+        
         if is_encrypted:
             try:
+                # backup_data bytes olmalı, string ise decode et
+                if isinstance(backup_data, str):
+                    backup_data_bytes = backup_data.encode('utf-8')
+                else:
+                    backup_data_bytes = backup_data
+                
                 # Base64 decode (export'da base64 encode edilmişti)
-                encrypted_backup = base64.b64decode(backup_data)
+                encrypted_backup = base64.b64decode(backup_data_bytes)
                 
                 # Decrypt
                 key = get_encryption_key()
                 f = Fernet(key)
-                backup_data = f.decrypt(encrypted_backup)
+                backup_data = f.decrypt(encrypted_backup, ttl=None)  # ttl=None ile expiration kontrolü yapmadan
                 logger.info(f"Backup decrypted successfully for {db_name}")
             except Exception as e:
                 logger.error(f"Failed to decrypt backup for {db_name}: {e}", exc_info=True)
@@ -482,8 +571,20 @@ class BackupService:
                     if not line:
                         continue
                     if 'ERROR' in line.upper():
-                        # Kritik olmayan hataları filtrele (PostgreSQL versiyon farkı vb.)
-                        if 'unrecognized configuration parameter' in line.lower():
+                        # Kritik olmayan hataları filtrele (güvenli, spesifik keyword'ler)
+                        line_lower = line.lower()
+                        is_non_critical = any(keyword in line_lower for keyword in [
+                            'unrecognized configuration parameter',
+                            'unrecognized setting',
+                            'version',
+                            'deprecated',
+                            'already exists',  # CREATE IF NOT EXISTS kullanıldığında normal
+                            'does not exist, skipping',  # DROP IF EXISTS kullanıldığında normal
+                            'transaction_timeout',  # PostgreSQL versiyon farkı
+                            'statement_timeout',  # PostgreSQL versiyon farkı
+                        ])
+                        
+                        if is_non_critical:
                             non_critical_errors.append(line)
                         else:
                             errors.append(line)
@@ -663,37 +764,64 @@ class BackupService:
                 if current_checksum != metadata["checksum"]:
                     return False, f"Checksum mismatch. Expected: {metadata['checksum'][:16]}..., Got: {current_checksum[:16]}..."
             
-            # Encryption kontrolü
+            # Encryption kontrolü ve decrypt (format kontrolü için)
             is_encrypted = metadata.get("encrypted", False) if metadata else False
-            if is_encrypted:
-                # Encrypted backup'lar için base64 decode kontrolü
-                try:
-                    base64.b64decode(backup_data)
-                except Exception as e:
-                    return False, f"Invalid encrypted backup format: Base64 decode failed - {str(e)}"
+            decrypted_data = backup_data  # Default: encrypted değilse direkt kullan
             
-            # Format kontrolü (encrypted backup'lar için decrypt etmeden kontrol edemeyiz, sadece base64 kontrolü yeterli)
-            if not is_encrypted:
-                format_type = metadata.get("format", BackupService.FORMAT_PLAIN) if metadata else BackupService.FORMAT_PLAIN
-                
-                if format_type == BackupService.FORMAT_CUSTOM:
-                    # Custom format kontrolü (magic bytes: PGDMP)
-                    if backup_data[:5] != b"PGDMP":
+            if is_encrypted:
+                # Encrypted backup'lar için base64 decode ve decrypt
+                try:
+                    # Base64 decode
+                    encrypted_backup = base64.b64decode(backup_data)
+                    
+                    # Decrypt (format kontrolü için gerekli)
+                    key = get_encryption_key()
+                    f = Fernet(key)
+                    decrypted_data = f.decrypt(encrypted_backup)
+                except Exception as e:
+                    return False, f"Invalid encrypted backup format: Decryption failed - {str(e)}"
+            
+            # Format tespiti: Önce metadata'dan, yoksa dosya içeriğinden
+            format_type = None
+            if metadata and "format" in metadata:
+                format_type = metadata.get("format")
+            else:
+                # Metadata'da format yok, dosya içeriğinden tespit et
+                format_type = BackupService.detect_backup_format(decrypted_data)
+            
+            # Format kontrolü (decrypt edilmiş data üzerinde)
+            if format_type == BackupService.FORMAT_CUSTOM:
+                # Custom format kontrolü (magic bytes: PGDMP)
+                # Önce gzip kontrolü yap
+                try:
+                    decompressed = gzip.decompress(decrypted_data)
+                    if decompressed[:5] != b"PGDMP":
+                        return False, "Invalid custom format: Missing PGDMP header (after gzip decompression)"
+                except:
+                    # Gzip değilse direkt kontrol et
+                    if decrypted_data[:5] != b"PGDMP":
                         return False, "Invalid custom format: Missing PGDMP header"
-                else:
-                    # Plain format kontrolü
-                    try:
-                        decompressed = gzip.decompress(backup_data)
-                        sql_text = decompressed.decode('utf-8', errors='ignore')
-                    except:
-                        # Gzip değilse direkt kontrol et
-                        sql_text = backup_data.decode('utf-8', errors='ignore')
-                    
-                    sql_keywords = ['CREATE', 'INSERT', 'COPY', '--']
-                    has_sql_content = any(keyword in sql_text.upper() for keyword in sql_keywords)
-                    
-                    if not has_sql_content:
-                        return False, "Invalid SQL format: Missing SQL keywords"
+            else:
+                # Plain format kontrolü
+                try:
+                    decompressed = gzip.decompress(decrypted_data)
+                    sql_text = decompressed.decode('utf-8', errors='ignore')
+                except:
+                    # Gzip değilse direkt kontrol et
+                    sql_text = decrypted_data.decode('utf-8', errors='ignore')
+                
+                # Genişletilmiş SQL keywords listesi
+                sql_keywords = [
+                    'CREATE', 'INSERT', 'COPY', '--', 'SET', 'SELECT', 'ALTER', 
+                    'DROP', 'GRANT', 'REVOKE', 'COMMENT', 'BEGIN', 'COMMIT', 
+                    'ROLLBACK', 'pg_dump', 'PostgreSQL', 'COPY FROM', 'COPY TO',
+                    'CREATE TABLE', 'CREATE INDEX', 'CREATE SEQUENCE', 'CREATE VIEW',
+                    'CREATE FUNCTION', 'CREATE TRIGGER', 'CREATE TYPE', 'CREATE SCHEMA'
+                ]
+                has_sql_content = any(keyword.upper() in sql_text.upper() for keyword in sql_keywords)
+                
+                if not has_sql_content:
+                    return False, "Invalid SQL format: Missing SQL keywords"
             
             return True, "Backup file is valid"
             

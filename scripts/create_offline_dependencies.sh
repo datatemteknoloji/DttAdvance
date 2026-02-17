@@ -418,6 +418,9 @@ download_npm_packages() {
         error "frontend/package.json not found"
     fi
     
+    # Convert OFFLINE_DEPS_DIR to absolute path to avoid issues with cd commands
+    OFFLINE_DEPS_DIR="$(cd "${OFFLINE_DEPS_DIR}" 2>/dev/null && pwd || echo "${OFFLINE_DEPS_DIR}")"
+    
     # Ensure npm-packages directory exists
     mkdir -p "${OFFLINE_DEPS_DIR}/npm-packages"
     
@@ -458,36 +461,91 @@ download_npm_packages() {
         
         # Use absolute path for source to avoid any path issues
         local source_path="$(pwd)/node_modules"
+        # dest_path is absolute because OFFLINE_DEPS_DIR is now absolute
         local dest_path="${OFFLINE_DEPS_DIR}/npm-packages/node_modules"
         
         # Remove destination if exists (to avoid conflicts)
         rm -rf "${dest_path}" 2>/dev/null || true
         
         # Copy with verbose output and error checking
-        if cp -rv "${source_path}" "${OFFLINE_DEPS_DIR}/npm-packages/" 2>&1 | tail -3; then
-            log "  → Copy command completed"
+        log "  → Starting copy operation (this may take a while)..."
+        
+        # Ensure destination directory exists
+        mkdir -p "${OFFLINE_DEPS_DIR}/npm-packages"
+        
+        # Use rsync if available (more reliable), otherwise use cp
+        if command -v rsync &> /dev/null; then
+            log "  → Using rsync for copy..."
+            # rsync requires destination directory to exist, and trailing slash matters
+            mkdir -p "${dest_path}"
+            log "  → Source: ${source_path}/"
+            log "  → Destination: ${dest_path}/"
+            # Use rsync with progress and error checking
+            log "  → Running rsync (this may take a while)..."
+            # Run rsync and capture both stdout and stderr
+            if rsync -a "${source_path}/" "${dest_path}/" > /tmp/rsync-output.log 2>&1; then
+                local rsync_exit=0
+            else
+                local rsync_exit=$?
+            fi
+            
+            # Wait for filesystem sync
+            sleep 2
+            
+            # Verify immediately after rsync - dest_path is already absolute
+            log "  → Checking destination: ${dest_path}"
+            
+            if [ ! -d "${dest_path}" ]; then
+                error "rsync completed (exit: ${rsync_exit}) but destination directory is missing: ${dest_path}"
+            fi
+            
+            # Check if directory has content
+            local file_count=$(find "${dest_path}" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')
+            local dir_count=$(find "${dest_path}" -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+            log "  → Destination check: ${file_count} files, ${dir_count} directories"
+            
+            if [ "${dir_count}" -le 1 ]; then
+                error "rsync completed (exit: ${rsync_exit}) but destination directory is empty (dirs: ${dir_count})"
+            fi
+            
+            log "  → rsync copy completed and verified (exit code: ${rsync_exit})"
         else
-            local cp_exit=$?
-            error "Failed to copy node_modules (exit code: ${cp_exit})"
+            log "  → Using cp for copy..."
+            # cp copies the directory itself, so we copy to parent directory
+            if cp -r "${source_path}" "${OFFLINE_DEPS_DIR}/npm-packages/" 2>&1; then
+                log "  → cp copy completed"
+                # Verify immediately after cp
+                if [ ! -d "${dest_path}" ] || [ ! "$(ls -A "${dest_path}" 2>/dev/null)" ]; then
+                    error "cp completed but destination is empty or missing: ${dest_path}"
+                fi
+            else
+                local cp_exit=$?
+                error "Failed to copy node_modules with cp (exit code: ${cp_exit})"
+            fi
         fi
         
         # Wait a moment for filesystem to sync
-        sleep 1
+        sleep 3
         
-        # Verify copy was successful
-        if [ ! -d "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" ]; then
-            error "node_modules was not copied successfully (directory not found after copy)"
+        # Verify copy was successful - check if directory exists
+        if [ ! -d "${dest_path}" ]; then
+            error "node_modules was not copied successfully (directory not found: ${dest_path})"
         fi
         
-        # Verify some files exist
-        local verify_count=$(find "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
-        if [ "${verify_count}" -eq 0 ]; then
+        # Verify directory is not empty
+        if [ ! "$(ls -A "${dest_path}" 2>/dev/null)" ]; then
+            error "node_modules directory exists but is empty"
+        fi
+        
+        # Verify some packages exist
+        local verify_count=$(find "${dest_path}" -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+        if [ "${verify_count}" -le 1 ]; then
             error "node_modules appears to be empty after copy (verify_count: ${verify_count})"
         else
             log "  → Verified: ${verify_count} packages copied"
             
             # Double check: verify actual file count
-            local file_count=$(find "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" -type f 2>/dev/null | wc -l | tr -d ' ')
+            local file_count=$(find "${dest_path}" -type f 2>/dev/null | wc -l | tr -d ' ')
             if [ "${file_count}" -eq 0 ]; then
                 error "node_modules directory exists but contains no files (file_count: ${file_count})"
             else
@@ -506,17 +564,26 @@ download_npm_packages() {
     cp package.json "${OFFLINE_DEPS_DIR}/npm-packages/" 2>/dev/null || true
     cp package-lock.json "${OFFLINE_DEPS_DIR}/npm-packages/" 2>/dev/null || true
     
-    cd - > /dev/null
+    # Note: We don't use 'cd -' here to avoid changing working directory
+    # All paths are absolute, so no need to restore previous directory
     
     # Cleanup temp directory only after successful copy
-    if [ -d "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" ]; then
+    # Use absolute dest_path for verification
+    local abs_dest_path="${OFFLINE_DEPS_DIR}/npm-packages/node_modules"
+    if [ -d "${abs_dest_path}" ] && [ "$(ls -A "${abs_dest_path}" 2>/dev/null)" ]; then
         rm -rf "${npm_temp_dir}" 2>/dev/null || true
+        log "  → Temp directory cleaned up"
     else
         warning "Temp directory kept for debugging: ${npm_temp_dir}"
+        warning "node_modules not found or empty at: ${abs_dest_path}"
     fi
     
-    # Get size
-    local size=$(du -sh "${OFFLINE_DEPS_DIR}/npm-packages" 2>/dev/null | cut -f1 || echo "0")
+    # Get size - use absolute path
+    local size=$(du -sh "${abs_dest_path}" 2>/dev/null | cut -f1 || echo "0")
+    if [ "${size}" = "0" ] || [ -z "${size}" ]; then
+        warning "npm packages size is 0, checking directory..."
+        ls -la "${OFFLINE_DEPS_DIR}/npm-packages/" 2>/dev/null | head -5 || true
+    fi
     success "npm packages downloaded (${size})"
 }
 
@@ -573,6 +640,31 @@ create_package() {
     
     local package_file="${OUTPUT_DIR}/${PACKAGE_NAME}-offline-full.tar.gz"
     
+    # Verify dependencies before creating package
+    log "  → Verifying dependencies..."
+    
+    # Check Python packages
+    if [ ! -d "${OFFLINE_DEPS_DIR}/python-packages" ] || [ "$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name "*.whl" -o -name "*.tar.gz" \) 2>/dev/null | wc -l | tr -d ' ')" -eq 0 ]; then
+        error "Python packages directory is empty or missing. Cannot create package."
+    fi
+    
+    # Check npm packages
+    if [ ! -d "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" ]; then
+        error "npm packages (node_modules) directory is missing. Cannot create package."
+    fi
+    local npm_package_count=$(find "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+    if [ "${npm_package_count}" -eq 0 ]; then
+        error "npm packages (node_modules) directory is empty. Cannot create package."
+    fi
+    log "  → Verified: ${npm_package_count} npm packages found"
+    
+    # Check Docker images
+    if [ ! -f "${OFFLINE_DEPS_DIR}/docker-images/docker-images.tar" ]; then
+        error "Docker images archive is missing. Cannot create package."
+    fi
+    
+    log "  → All dependencies verified"
+    
     # Remove old package if exists
     if [ -f "${package_file}" ]; then
         warning "Removing existing package..."
@@ -590,6 +682,17 @@ create_package() {
 # Create README for offline package
 create_readme() {
     log "Creating README for offline package..."
+    
+    # Ensure directory exists first (create if needed)
+    mkdir -p "${FULL_PACKAGE_DIR}"
+    
+    # Convert FULL_PACKAGE_DIR to absolute path to avoid issues with working directory
+    local abs_package_dir="$(cd "${FULL_PACKAGE_DIR}" 2>/dev/null && pwd || echo "${FULL_PACKAGE_DIR}")"
+    
+    # Verify directory exists after conversion
+    if [ ! -d "${abs_package_dir}" ]; then
+        error "Package directory does not exist: ${abs_package_dir}"
+    fi
     
     # Check if there are failed packages
     local failed_packages_info=""
@@ -611,7 +714,8 @@ See \`python-packages/download.log\` for detailed error messages.
 "
     fi
     
-    cat > "${FULL_PACKAGE_DIR}/README.md" << EOF
+    # Use absolute path for README
+    cat > "${abs_package_dir}/README.md" << EOF
 # Complete Offline Installation Package
 
 This package contains **everything** needed for offline installation of DttAdvance Enterprise Platform:

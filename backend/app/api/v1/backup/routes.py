@@ -285,14 +285,16 @@ async def import_database(
                 detail="Backup dosyası boş"
             )
         
-        # Format belirleme (dosya uzantısından)
-        format_type = BackupService.FORMAT_CUSTOM if filename.endswith('.dump') else BackupService.FORMAT_PLAIN
+        # Format belirleme: Önce dosya içeriğinden tespit et, yoksa uzantıdan
+        format_type = None
         
         # Metadata oluştur
         checksum = hashlib.sha256(backup_data).hexdigest()
         
         # Encryption kontrolü: Backup dosyası base64 encoded ve Fernet encrypted olabilir
         is_encrypted = False
+        decrypted_for_format_check = None
+        
         try:
             # Base64 decode dene
             decoded = base64.b64decode(backup_data)
@@ -302,11 +304,19 @@ async def import_database(
             key = get_encryption_key()
             f = Fernet(key)
             # Decrypt dene (sadece format kontrolü için)
-            f.decrypt(decoded, ttl=None)  # ttl=None ile expiration kontrolü yapmadan dene
+            decrypted_for_format_check = f.decrypt(decoded, ttl=None)  # ttl=None ile expiration kontrolü yapmadan dene
             is_encrypted = True
         except Exception:
             # Base64 decode veya Fernet decrypt başarısız, encrypted değil
             is_encrypted = False
+            decrypted_for_format_check = backup_data
+        
+        # Format tespiti: Dosya içeriğinden
+        if decrypted_for_format_check:
+            format_type = BackupService.detect_backup_format(decrypted_for_format_check)
+        else:
+            # Decrypt edilemedi, uzantıya göre varsayılan kullan
+            format_type = BackupService.FORMAT_CUSTOM if filename.endswith('.dump') else BackupService.FORMAT_PLAIN
         
         metadata = {
             "format": format_type,
@@ -414,10 +424,14 @@ async def import_database(
                 "message": result["message"],
                 "error_count": result.get("error_count", 0),
                 "warnings_count": result.get("stats", {}).get("warnings_count", 0),
+                "non_critical_errors_count": result.get("stats", {}).get("non_critical_errors_count", len(result.get("non_critical_errors", []))),
             }
             
             if result.get("error_count", 0) > 0:
                 response_data["errors"] = result.get("errors", [])
+            
+            if result.get("non_critical_errors", []):
+                response_data["non_critical_errors"] = result.get("non_critical_errors", [])
             
             if result.get("warnings", []):
                 response_data["warnings"] = result.get("warnings", [])
@@ -590,12 +604,14 @@ async def import_bulk_databases(
                     # Metadata.json'dan al (zaten encrypted bilgisi var)
                     metadata = bulk_metadata[db_name]
                 else:
-                    # Format belirleme (dosya uzantısından)
-                    format_type = BackupService.FORMAT_CUSTOM if filename.endswith('.dump') else BackupService.FORMAT_PLAIN
+                    # Format belirleme: Önce dosya içeriğinden tespit et, yoksa uzantıdan
+                    format_type = None
                     checksum = hashlib.sha256(backup_data).hexdigest()
                     
                     # Encryption kontrolü: Backup dosyası base64 encoded ve Fernet encrypted olabilir
                     is_encrypted = False
+                    decrypted_for_format_check = None
+                    
                     try:
                         # Base64 decode dene
                         decoded = base64.b64decode(backup_data)
@@ -604,11 +620,19 @@ async def import_bulk_databases(
                         from cryptography.fernet import Fernet
                         key = get_encryption_key()
                         f = Fernet(key)
-                        f.decrypt(decoded, ttl=None)  # ttl=None ile expiration kontrolü yapmadan dene
+                        decrypted_for_format_check = f.decrypt(decoded, ttl=None)  # ttl=None ile expiration kontrolü yapmadan dene
                         is_encrypted = True
                     except Exception:
                         # Base64 decode veya Fernet decrypt başarısız, encrypted değil
                         is_encrypted = False
+                        decrypted_for_format_check = backup_data
+                    
+                    # Format tespiti: Dosya içeriğinden
+                    if decrypted_for_format_check:
+                        format_type = BackupService.detect_backup_format(decrypted_for_format_check)
+                    else:
+                        # Decrypt edilemedi, uzantıya göre varsayılan kullan
+                        format_type = BackupService.FORMAT_CUSTOM if filename.endswith('.dump') else BackupService.FORMAT_PLAIN
                     
                     metadata = {
                         "format": format_type,

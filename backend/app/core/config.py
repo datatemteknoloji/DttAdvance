@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     GRAFANA_DB_PORT: int = 5432
     
     # PostgreSQL Grafana VMware DB
+    GRAFANA_VMWARE_DB_USER: str = Field(default="grafana_vmware", description="Grafana VMware DB username")
+    GRAFANA_VMWARE_DB_PASSWORD: str = Field(default="grafana_vmware123", description="Grafana VMware DB password")
+    GRAFANA_VMWARE_DB_HOST: str = Field(default="postgres-grafana-vmware-db", description="Grafana VMware DB host")
+    GRAFANA_VMWARE_DB_PORT: int = Field(default=5432, description="Grafana VMware DB port")
     POSTGRES_GRAFANA_VMWARE_DB_NAME: str = Field(default="grafana_vmware_db", description="Grafana VMware database name")
     
     # Container names (optional, defaults based on service names)

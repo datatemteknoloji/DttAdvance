@@ -11,10 +11,12 @@ ARG OFFLINE_DEPS_DIR=/tmp/offline-deps
 COPY package*.json ./
 
 # Copy npm cache directory to build context (if exists)
-COPY ${NPM_CACHE_DIR} /tmp/npm-cache-build 2>/dev/null || true
+# Note: Build context is already frontend/, so we copy from .npm-cache/ (not frontend/.npm-cache/)
+# The offline_install.sh script ensures frontend/.npm-cache exists before building
+COPY ${NPM_CACHE_DIR} /tmp/npm-cache-build
 
 # Install dependencies
-# If offline: Copy node_modules from build context
+# If offline: Copy node_modules from build context (REQUIRED - no fallback to npm install)
 # If online: Run npm install
 RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
         echo "Offline mode: Copying node_modules from cache..." && \
@@ -23,8 +25,10 @@ RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
             echo "node_modules copied successfully" && \
             npm rebuild || echo "Warning: npm rebuild failed, continuing..."; \
         else \
-            echo "Warning: node_modules not found in cache, falling back to npm install..." && \
-            npm install; \
+            echo "ERROR: Offline build mode requires node_modules in cache, but cache is empty!" && \
+            echo "Please ensure npm-packages/node_modules exists in the offline package." && \
+            echo "Run: ./scripts/create_offline_dependencies.sh to regenerate the offline package." && \
+            exit 1; \
         fi && \
         rm -rf /tmp/npm-cache-build; \
     else \
