@@ -1928,8 +1928,8 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     </tr>
     <tr>
         <td>Disk Alanı</td>
-        <td>20GB boş</td>
-        <td>50GB+ boş</td>
+        <td>50GB boş</td>
+        <td>100GB+ boş</td>
     </tr>
     <tr>
         <td>Network</td>
@@ -1943,7 +1943,8 @@ docker compose exec fastapi-backend ls -la /app/keytabs/http.keytab
     <li><strong>İşletim Sistemi:</strong> RHEL 9.4 veya uyumlu Linux dağıtımları</li>
     <li><strong>Docker:</strong> 24.0+</li>
     <li><strong>Docker Compose:</strong> V2 plugin</li>
-    <li><strong>Python:</strong> 3.11+ (backend için)</li>
+    <li><strong>OpenSSL:</strong> 1.1.1+ (şifre/key generation için, genelde varsayılan olarak kuruludur)</li>
+    <li><strong>Python:</strong> 3.9+ (önerilir, ENCRYPTION_KEY generation için, container içinde 3.11+ kullanılır)</li>
     <li><strong>Node.js:</strong> 18+ (frontend için, container içinde)</li>
 </ul>
 
@@ -2380,7 +2381,30 @@ sudo sed -i 's/SELINUX=enforcing/SELINUX=permissive/' /etc/selinux/config
     Uygulama kurulumuna başlamadan önce aşağıdaki kontrolleri yapın:
 </p>
 
-<h4>5.1.1 Sistem Gereksinimleri Kontrolü</h4>
+<h4>5.1.1 Otomatik Kontrol Script'i (Önerilen)</h4>
+<p>
+    Tüm ön gereksinimleri otomatik olarak kontrol etmek için <code>check_prerequisites.sh</code> script'ini kullanabilirsiniz:
+</p>
+<pre>
+# Script'i çalıştırılabilir yapın
+chmod +x scripts/check_prerequisites.sh
+
+# Tüm ön gereksinimleri kontrol edin
+./scripts/check_prerequisites.sh
+</pre>
+<p>
+    Bu script şunları kontrol eder:
+</p>
+<ul>
+    <li>İşletim sistemi (RHEL 9.4 veya uyumlu)</li>
+    <li>Docker ve Docker Compose (24.0+ ve V2 plugin)</li>
+    <li>Bash, OpenSSL, Sudo, rsyslog</li>
+    <li>Python 3.9+ ve cryptography paketi (opsiyonel ama önerilir)</li>
+    <li>Donanım gereksinimleri (CPU, RAM, Disk)</li>
+    <li>Port kullanılabilirliği</li>
+</ul>
+
+<h4>5.1.2 Manuel Sistem Gereksinimleri Kontrolü</h4>
 <pre>
 # CPU kontrolü (minimum 4 core)
 nproc
@@ -2388,7 +2412,7 @@ nproc
 # RAM kontrolü (minimum 8GB)
 free -h
 
-# Disk alanı kontrolü (minimum 20GB boş)
+# Disk alanı kontrolü (minimum 50GB boş)
 df -h
 
 # Network bağlantısı kontrolü
@@ -3274,8 +3298,8 @@ docker compose exec fastapi-backend python -c "from app.core.database import eng
     </tr>
     <tr>
         <td>Disk Space</td>
-        <td>20GB free</td>
-        <td>50GB+ free</td>
+        <td>50GB free</td>
+        <td>100GB+ free</td>
     </tr>
     <tr>
         <td>Network</td>
@@ -3289,7 +3313,8 @@ docker compose exec fastapi-backend python -c "from app.core.database import eng
     <li><strong>Operating System:</strong> RHEL 9.4 or compatible Linux distributions</li>
     <li><strong>Docker:</strong> 24.0+</li>
     <li><strong>Docker Compose:</strong> V2 plugin</li>
-    <li><strong>Python:</strong> 3.11+ (for backend)</li>
+    <li><strong>OpenSSL:</strong> 1.1.1+ (for password/key generation, usually installed by default)</li>
+    <li><strong>Python:</strong> 3.9+ (recommended, for ENCRYPTION_KEY generation, container uses 3.11+)</li>
     <li><strong>Node.js:</strong> 18+ (for frontend, inside container)</li>
 </ul>
 
@@ -3723,10 +3748,33 @@ sudo sed -i 's/SELINUX=enforcing/SELINUX=permissive/' /etc/selinux/config
 
 <h3>5.1 Pre-Installation Checks</h3>
 <p>
-    Before starting application installation, perform the following checks:
+    Before starting the application installation, perform the following checks:
 </p>
 
-<h4>5.1.1 System Requirements Check</h4>
+<h4>5.1.1 Automatic Prerequisites Check Script (Recommended)</h4>
+<p>
+    To automatically check all prerequisites, you can use the <code>check_prerequisites.sh</code> script:
+</p>
+<pre>
+# Make the script executable
+chmod +x scripts/check_prerequisites.sh
+
+# Check all prerequisites
+./scripts/check_prerequisites.sh
+</pre>
+<p>
+    This script checks:
+</p>
+<ul>
+    <li>Operating system (RHEL 9.4 or compatible)</li>
+    <li>Docker and Docker Compose (24.0+ and V2 plugin)</li>
+    <li>Bash, OpenSSL, Sudo, rsyslog</li>
+    <li>Python 3.9+ and cryptography package (optional but recommended)</li>
+    <li>Hardware requirements (CPU, RAM, Disk)</li>
+    <li>Port availability</li>
+</ul>
+
+<h4>5.1.2 Manual System Requirements Check</h4>
 <pre>
 # CPU check (minimum 4 cores)
 nproc
@@ -3734,7 +3782,7 @@ nproc
 # RAM check (minimum 8GB)
 free -h
 
-# Disk space check (minimum 20GB free)
+# Disk space check (minimum 50GB free)
 df -h
 
 # Network connectivity check
