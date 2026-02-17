@@ -144,6 +144,16 @@ const AdminDashboard: React.FC = () => {
     };
     fetchAppName();
   }, []); // Run once on mount
+
+  // Update document.title when appName or user changes
+  useEffect(() => {
+    if (appName && user) {
+      const panelType = isDeveloper(user) ? 'Developer' : 'Admin Panel';
+      document.title = `${appName} - ${panelType}`;
+    } else if (appName) {
+      document.title = appName;
+    }
+  }, [appName, user]);
   
   // Bildirim geçmişi (localStorage tabanlı)
   const loadHistoryFromStorage = (): Array<{ message: string; severity: 'success' | 'error' | 'info' | 'warning'; timestamp: Date }> => {

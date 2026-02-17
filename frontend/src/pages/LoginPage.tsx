@@ -435,6 +435,13 @@ const LoginPage: React.FC = () => {
     }
   }, [remainingSeconds]);
 
+  // Update document.title when appName changes
+  useEffect(() => {
+    if (appName) {
+      document.title = appName;
+    }
+  }, [appName]);
+
   // Update error message when remainingSeconds changes
   useEffect(() => {
     if (remainingSeconds !== null && remainingSeconds > 0) {

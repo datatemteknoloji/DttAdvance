@@ -150,6 +150,13 @@ const CustomerDashboard: React.FC = () => {
     fetchAppName();
   }, []); // Run once on mount
 
+  // Update document.title when appName changes
+  useEffect(() => {
+    if (appName) {
+      document.title = `${appName} - Customer Panel`;
+    }
+  }, [appName]);
+
   // Customer panel açık olduğu sürece WebSocket bağlantısını canlı tut
   useEffect(() => {
     const token = localStorage.getItem('token');
