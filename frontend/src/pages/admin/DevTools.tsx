@@ -147,6 +147,14 @@ const DevTools: React.FC = () => {
   const [scanMode, setScanMode] = useState<'passive' | 'active'>('passive');
   const [selectedTools, setSelectedTools] = useState<Set<string>>(new Set(['owasp_zap', 'nuclei', 'trivy']));
   
+  // Confirmation Dialog
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [confirmDialogConfig, setConfirmDialogConfig] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
+  
   // Logs
   const [selectedService, setSelectedService] = useState('backend');
   const [logLines, setLogLines] = useState(1000);
@@ -433,6 +441,21 @@ const DevTools: React.FC = () => {
     });
   };
   
+  // Confirmation dialog helper
+  const showConfirmDialog = (title: string, message: string, onConfirm: () => void) => {
+    setConfirmDialogConfig({ title, message, onConfirm });
+    setConfirmDialogOpen(true);
+  };
+  
+  // Confirmation dialog handler
+  const handleConfirm = () => {
+    if (confirmDialogConfig) {
+      confirmDialogConfig.onConfirm();
+      setConfirmDialogOpen(false);
+      setConfirmDialogConfig(null);
+    }
+  };
+  
   // Seçili tarama kayıtlarını sil
   const deleteAllScans = async () => {
     if (selectedScans.size === 0) {
@@ -441,27 +464,32 @@ const DevTools: React.FC = () => {
     
     const scanIds = Array.from(selectedScans);
     const count = scanIds.length;
-    if (!window.confirm(t('devTools.vulnerabilityScanning.confirmDeleteSelected', { count }))) {
-      return;
-    }
     
-    try {
-      // POST body olarak scan_ids gönder
-      const response = await api.post('/dev-tools/vulnerability-scan/delete-selected', scanIds);
-      // localStorage cache'ini temizle (scan'ler silindi)
-      try {
-        localStorage.removeItem('devTools_vulnerability_data');
-        localStorage.removeItem('devTools_vulnerability_timestamp');
-      } catch (storageError) {
-        console.warn('Failed to clear vulnerability cache:', storageError);
+    showConfirmDialog(
+      t('devTools.vulnerabilityScanning.confirmDeleteSelected', { count }),
+      language === 'tr' 
+        ? `${count} adet tarama kaydını silmek istediğinize emin misiniz?`
+        : `Are you sure you want to delete ${count} scan record(s)?`,
+      async () => {
+        try {
+          // POST body olarak scan_ids gönder
+          const response = await api.post('/dev-tools/vulnerability-scan/delete-selected', scanIds);
+          // localStorage cache'ini temizle (scan'ler silindi)
+          try {
+            localStorage.removeItem('devTools_vulnerability_data');
+            localStorage.removeItem('devTools_vulnerability_timestamp');
+          } catch (storageError) {
+            console.warn('Failed to clear vulnerability cache:', storageError);
+          }
+          // Scan geçmişini yeniden yükle
+          loadScanHistory();
+          loadVulnerabilityData(true); // Force reload
+          setSelectedScans(new Set());
+        } catch (error: any) {
+          setVulnerabilityError(error.response?.data?.detail || 'Failed to delete selected scans');
+        }
       }
-      // Scan geçmişini yeniden yükle
-      loadScanHistory();
-      loadVulnerabilityData(true); // Force reload
-      setSelectedScans(new Set());
-    } catch (error: any) {
-      setVulnerabilityError(error.response?.data?.detail || 'Failed to delete selected scans');
-    }
+    );
   };
 
   // Scan geçmişini yükle
@@ -495,63 +523,71 @@ const DevTools: React.FC = () => {
 
   // Takılı scan'leri temizle
   const cleanupStuckScans = async () => {
-    if (!window.confirm(t('devTools.vulnerabilityScanning.confirmCleanup'))) {
-      return;
-    }
-    
-    try {
-      const response = await api.post('/dev-tools/vulnerability-scan/cleanup-stuck');
-      // localStorage cache'ini temizle (scan'ler temizlendi)
-      try {
-        localStorage.removeItem('devTools_vulnerability_data');
-        localStorage.removeItem('devTools_vulnerability_timestamp');
-      } catch (storageError) {
-        console.warn('Failed to clear vulnerability cache:', storageError);
+    showConfirmDialog(
+      t('devTools.vulnerabilityScanning.confirmCleanup'),
+      language === 'tr'
+        ? 'Takılı tarama kayıtlarını temizlemek istediğinize emin misiniz?'
+        : 'Are you sure you want to cleanup stuck scan records?',
+      async () => {
+        try {
+          const response = await api.post('/dev-tools/vulnerability-scan/cleanup-stuck');
+          // localStorage cache'ini temizle (scan'ler temizlendi)
+          try {
+            localStorage.removeItem('devTools_vulnerability_data');
+            localStorage.removeItem('devTools_vulnerability_timestamp');
+          } catch (storageError) {
+            console.warn('Failed to clear vulnerability cache:', storageError);
+          }
+          // Scan geçmişini ve vulnerability data'yı yenile
+          loadScanHistory();
+          loadVulnerabilityData(true);
+          // Başarı mesajı göster
+          setVulnerabilityError(''); // Error state'i temizle
+          alert(t('devTools.vulnerabilityScanning.cleanupSuccess', { count: response.data.cleaned_count || 0 }));
+        } catch (error: any) {
+          setVulnerabilityError(error.response?.data?.detail || 'Failed to cleanup stuck scans');
+        }
       }
-      // Scan geçmişini ve vulnerability data'yı yenile
-      loadScanHistory();
-      loadVulnerabilityData(true);
-      // Başarı mesajı göster
-      setVulnerabilityError(''); // Error state'i temizle
-      alert(t('devTools.vulnerabilityScanning.cleanupSuccess', { count: response.data.cleaned_count || 0 }));
-    } catch (error: any) {
-      setVulnerabilityError(error.response?.data?.detail || 'Failed to cleanup stuck scans');
-    }
+    );
   };
 
   // Scan sil - takılı scan'leri otomatik temizle
   const deleteScan = async (scanId: number) => {
-    if (!window.confirm(t('devTools.vulnerabilityScanning.confirmDelete'))) {
-      return;
-    }
-    
-    try {
-      // Önce takılı scan'leri temizle (10 dakikadan eski running/pending scan'ler)
-      try {
-        await api.post('/dev-tools/vulnerability-scan/cleanup-stuck');
-      } catch (cleanupError) {
-        // Cleanup hatası kritik değil, devam et
-        console.warn('Cleanup stuck scans failed:', cleanupError);
+    showConfirmDialog(
+      t('devTools.vulnerabilityScanning.confirmDelete'),
+      language === 'tr'
+        ? 'Bu tarama kaydını silmek istediğinize emin misiniz?'
+        : 'Are you sure you want to delete this scan record?',
+      async () => {
+        try {
+          // Önce takılı scan'leri temizle (10 dakikadan eski running/pending scan'ler)
+          try {
+            await api.post('/dev-tools/vulnerability-scan/cleanup-stuck');
+          } catch (cleanupError) {
+            // Cleanup hatası kritik değil, devam et
+            console.warn('Cleanup stuck scans failed:', cleanupError);
+          }
+          
+          // Sonra seçilen scan'i sil
+          await api.delete(`/dev-tools/vulnerability-scan/${scanId}`);
+          
+          // localStorage cache'ini temizle (scan silindi)
+          try {
+            localStorage.removeItem('devTools_vulnerability_data');
+            localStorage.removeItem('devTools_vulnerability_timestamp');
+          } catch (storageError) {
+            console.warn('Failed to clear vulnerability cache:', storageError);
+          }
+          
+          // Scan geçmişini yeniden yükle
+          loadScanHistory();
+          // Eğer silinen scan en son scan ise, vulnerability data'yı da yenile
+          loadVulnerabilityData(true); // Force reload
+        } catch (error: any) {
+          setVulnerabilityError(error.response?.data?.detail || 'Failed to delete scan');
+        }
       }
-      
-      // Sonra seçilen scan'i sil
-      await api.delete(`/dev-tools/vulnerability-scan/${scanId}`);
-      
-      // localStorage cache'ini temizle (scan silindi)
-      try {
-        localStorage.removeItem('devTools_vulnerability_data');
-        localStorage.removeItem('devTools_vulnerability_timestamp');
-      } catch (storageError) {
-        console.warn('Failed to clear vulnerability cache:', storageError);
-      }
-      
-      // Scan geçmişini yeniden yükle
-      loadScanHistory();
-      // Eğer silinen scan en son scan ise, vulnerability data'yı da yenile
-      loadVulnerabilityData(true); // Force reload
-    } catch (error: any) {
-      setVulnerabilityError(error.response?.data?.detail || 'Failed to delete scan');
-    }
+    );
   };
 
   // Logları yükle
@@ -1723,6 +1759,41 @@ const DevTools: React.FC = () => {
           {activeMainTab > 0 && renderLogs()}
         </Box>
       </Paper>
+
+      {/* Confirmation Dialog */}
+      <Dialog
+        open={confirmDialogOpen}
+        onClose={() => {
+          setConfirmDialogOpen(false);
+          setConfirmDialogConfig(null);
+        }}
+      >
+        <DialogTitle>
+          {confirmDialogConfig?.title || ''}
+        </DialogTitle>
+        <DialogContent>
+          <Typography>
+            {confirmDialogConfig?.message || ''}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setConfirmDialogOpen(false);
+              setConfirmDialogConfig(null);
+            }}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            onClick={handleConfirm}
+            color="error"
+            variant="contained"
+          >
+            {t('common.confirm')}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Vulnerability Scan Details Dialog */}
       <Dialog
