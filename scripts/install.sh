@@ -10,7 +10,7 @@
 #
 # This script will:
 #   1. Ask for language selection (TR/EN)
-#   2. Collect user input (APP_BASE_DIR, APP_NAME, APP_DOMAIN)
+#   2. Collect user input (APP_BASE_DIR, APP_NAME, APP_HOSTNAME, APP_DOMAIN)
 #   3. Generate secure passwords and keys automatically
 #   4. Create .env file with all values
 #   5. Create directory structure
@@ -56,7 +56,8 @@ t() {
             "language_prompt") echo "Seçim [1/2]: " ;;
             "app_base_dir") echo "Uygulama ana dizini" ;;
             "app_name") echo "Uygulama adı" ;;
-            "app_domain") echo "Domain (FQDN)" ;;
+            "app_hostname") echo "Hostname (FQDN)" ;;
+            "app_domain") echo "Domain (base domain)" ;;
             "root_password") echo "Root kullanıcı şifresi" ;;
             "auto_detect") echo "Otomatik algılama" ;;
             "generating") echo "Şifreler ve anahtarlar oluşturuluyor..." ;;
@@ -98,7 +99,8 @@ t() {
             "language_prompt") echo "Choice [1/2]: " ;;
             "app_base_dir") echo "Application base directory" ;;
             "app_name") echo "Application name" ;;
-            "app_domain") echo "Domain (FQDN)" ;;
+            "app_hostname") echo "Hostname (FQDN)" ;;
+            "app_domain") echo "Domain (base domain)" ;;
             "root_password") echo "Root user password" ;;
             "auto_detect") echo "Auto-detect" ;;
             "generating") echo "Generating passwords and keys..." ;;
@@ -247,10 +249,22 @@ collect_user_input() {
         exit 1
     fi
     
+    read -p "$(t app_hostname) [$(t auto_detect)]: " APP_HOSTNAME
+    # Auto-detect if empty
+    if [ -z "$APP_HOSTNAME" ]; then
+        APP_HOSTNAME=$(hostname -f 2>/dev/null || echo "")
+    fi
+    
     read -p "$(t app_domain) [$(t auto_detect)]: " APP_DOMAIN
     # Auto-detect if empty
     if [ -z "$APP_DOMAIN" ]; then
-        APP_DOMAIN=$(hostname -f 2>/dev/null || echo "")
+        # Derive from hostname if available
+        if [ -n "$APP_HOSTNAME" ] && [[ "$APP_HOSTNAME" == *.* ]]; then
+            # Extract domain from FQDN (e.g., datacop.datatem.local -> datatem.local)
+            APP_DOMAIN=$(echo "$APP_HOSTNAME" | sed 's/^[^.]*\.//')
+        else
+            APP_DOMAIN=$(hostname -f 2>/dev/null | sed 's/^[^.]*\.//' || echo "")
+        fi
     fi
     
     read -p "$(t root_password) [root123]: " ROOT_PASSWORD
@@ -337,12 +351,86 @@ generate_self_signed_certificate() {
 }
 
 # ============================================================================
+# Check and Install Python Dependencies
+# ============================================================================
+
+check_and_install_python_dependencies() {
+    echo ""
+    printf "${BLUE}Checking Python dependencies...${NC}\n"
+    
+    local missing_packages=()
+    local failed_packages=()
+    
+    # Check Python 3
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "  → Python3 not found, attempting to install..."
+        if sudo dnf install python3 -y >/dev/null 2>&1; then
+            printf "${GREEN}✓${NC} Python3 installed successfully\n"
+        else
+            printf "${RED}✗${NC} Failed to install Python3 via DNF\n" >&2
+            failed_packages+=("python3")
+        fi
+    else
+        printf "${GREEN}✓${NC} Python3 already installed\n"
+    fi
+    
+    # Check pip
+    if ! command -v pip3 >/dev/null 2>&1 && ! python3 -m pip --version >/dev/null 2>&1; then
+        echo "  → pip3 not found, attempting to install..."
+        if sudo dnf install python3-pip -y >/dev/null 2>&1; then
+            printf "${GREEN}✓${NC} pip3 installed successfully\n"
+        else
+            printf "${RED}✗${NC} Failed to install pip3 via DNF\n" >&2
+            failed_packages+=("python3-pip")
+        fi
+    else
+        printf "${GREEN}✓${NC} pip3 already installed\n"
+    fi
+    
+    # Check cryptography
+    if ! python3 -c "import cryptography" >/dev/null 2>&1; then
+        echo "  → cryptography package not found, attempting to install..."
+        if sudo dnf install python3-cryptography -y >/dev/null 2>&1; then
+            printf "${GREEN}✓${NC} python3-cryptography installed successfully\n"
+        else
+            printf "${RED}✗${NC} Failed to install python3-cryptography via DNF\n" >&2
+            failed_packages+=("python3-cryptography")
+        fi
+    else
+        printf "${GREEN}✓${NC} cryptography package already installed\n"
+    fi
+    
+    # Show warning if any packages failed to install
+    if [ ${#failed_packages[@]} -gt 0 ]; then
+        echo ""
+        printf "${YELLOW}⚠${NC} Warning: The following packages could not be installed via DNF:\n" >&2
+        for pkg in "${failed_packages[@]}"; do
+            printf "    - %s\n" "$pkg" >&2
+        done
+        echo "" >&2
+        printf "${YELLOW}⚠${NC} Please install them manually:\n" >&2
+        printf "    sudo dnf install %s -y\n" "${failed_packages[*]}" >&2
+        echo "" >&2
+        printf "${YELLOW}⚠${NC} Or use pip (if available):\n" >&2
+        if [[ " ${failed_packages[@]} " =~ " python3-cryptography " ]]; then
+            printf "    pip3 install cryptography\n" >&2
+        fi
+        echo "" >&2
+        printf "${YELLOW}⚠${NC} The installation will continue, but encryption features may not work properly.\n" >&2
+        echo "" >&2
+    fi
+}
+
+# ============================================================================
 # Generate Passwords and Keys
 # ============================================================================
 
 generate_secrets() {
     echo ""
     printf "${BLUE}%s${NC}\n" "$(t generating)"
+    
+    # Initialize encryption_available flag (will be set in encryption section)
+    ENCRYPTION_AVAILABLE=false
     
     # Database passwords (base64, 32 bytes = 256 bits)
     POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')
@@ -352,7 +440,25 @@ generate_secrets() {
     # Security keys (hex, 32 bytes = 256 bits)
     SECRET_KEY=$(openssl rand -hex 32 | tr -d '\n')
     INTERNAL_API_TOKEN=$(openssl rand -hex 32 | tr -d '\n')
-    MASTER_ENCRYPTION_KEY=$(openssl rand -hex 32 | tr -d '\n')
+    
+    # MASTER_ENCRYPTION_KEY (Fernet key format, base64url encoded 32 bytes)
+    # This must be in Fernet key format (not hex) to match setup_environment.py
+    MASTER_ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" 2>/dev/null || echo "")
+    if [ -z "$MASTER_ENCRYPTION_KEY" ]; then
+        printf "${YELLOW}Warning: Python cryptography not available, generating MASTER_ENCRYPTION_KEY with openssl${NC}\n" >&2
+        # Fallback: generate hex and convert to base64url (Fernet format)
+        MASTER_ENCRYPTION_KEY_HEX=$(openssl rand -hex 32 | tr -d '\n')
+        MASTER_ENCRYPTION_KEY=$(python3 -c "
+import binascii
+from base64 import urlsafe_b64encode
+key_bytes = binascii.unhexlify('${MASTER_ENCRYPTION_KEY_HEX}')
+print(urlsafe_b64encode(key_bytes).decode('utf-8'))
+" 2>/dev/null || echo "")
+        if [ -z "$MASTER_ENCRYPTION_KEY" ]; then
+            printf "${RED}Error: Failed to generate MASTER_ENCRYPTION_KEY${NC}\n" >&2
+            exit 1
+        fi
+    fi
     
     # Encryption Key (Fernet key, base64url encoded 32 bytes)
     ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" 2>/dev/null || echo "")
@@ -369,6 +475,219 @@ generate_secrets() {
     
     # Optional: OWASP ZAP API key
     OWASP_ZAP_API_KEY=$(openssl rand -hex 32 | tr -d '\n')
+    
+    # Encrypt all passwords and keys using MASTER_ENCRYPTION_KEY (Fernet)
+    # MASTER_ENCRYPTION_KEY is now in Fernet key format (base64url encoded)
+    # Fallback: If Python3 or cryptography is not available, use plain passwords
+    local encryption_available=false
+    if command -v python3 >/dev/null 2>&1 && python3 -c "import cryptography" >/dev/null 2>&1; then
+        encryption_available=true
+    fi
+    
+    if [ "$encryption_available" = true ]; then
+        # Encrypt all values using Python (using heredoc for safer variable handling)
+        # Use separate Python calls for each encrypted value to avoid bash variable escaping issues
+        ENCRYPTED_ROOT_PASSWORD=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${ROOT_PASSWORD}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_POSTGRES_PASSWORD=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${POSTGRES_PASSWORD}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_GRAFANA_DB_PASSWORD=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${GRAFANA_DB_PASSWORD}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_GRAFANA_VMWARE_DB_PASSWORD=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${GRAFANA_VMWARE_DB_PASSWORD}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_SECRET_KEY=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${SECRET_KEY}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_ENCRYPTION_KEY=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${ENCRYPTION_KEY}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_INTERNAL_API_TOKEN=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${INTERNAL_API_TOKEN}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_GRAFANA_ADMIN_PASSWORD=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${GRAFANA_ADMIN_PASSWORD}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        if [ "$encryption_available" = true ]; then
+            ENCRYPTED_REDIS_PASSWORD=$(MASTER_KEY="${MASTER_ENCRYPTION_KEY}" VALUE="${REDIS_PASSWORD}" python3 << 'PYEOF'
+from cryptography.fernet import Fernet
+import base64
+import sys
+import os
+master_key = os.environ['MASTER_KEY']
+value = os.environ['VALUE']
+try:
+    f = Fernet(master_key.encode('utf-8'))
+    encrypted = base64.b64encode(f.encrypt(value.encode('utf-8'))).decode('utf-8')
+    print(encrypted)
+except Exception as e:
+    print(f'Error: {e}', file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || encryption_available=false
+        fi
+        
+        # Verify all encrypted values were generated
+        if [ "$encryption_available" = true ] && ([ -z "$ENCRYPTED_ROOT_PASSWORD" ] || [ -z "$ENCRYPTED_POSTGRES_PASSWORD" ] || \
+           [ -z "$ENCRYPTED_GRAFANA_DB_PASSWORD" ] || [ -z "$ENCRYPTED_GRAFANA_VMWARE_DB_PASSWORD" ] || \
+           [ -z "$ENCRYPTED_SECRET_KEY" ] || [ -z "$ENCRYPTED_ENCRYPTION_KEY" ] || \
+           [ -z "$ENCRYPTED_INTERNAL_API_TOKEN" ] || [ -z "$ENCRYPTED_GRAFANA_ADMIN_PASSWORD" ] || \
+           [ -z "$ENCRYPTED_REDIS_PASSWORD" ]); then
+            encryption_available=false
+        fi
+    fi
+    
+    # Fallback: Use plain passwords if encryption is not available
+    if [ "$encryption_available" = false ]; then
+        echo ""
+        printf "${YELLOW}⚠${NC} Warning: Password encryption is not available (Python3 or cryptography missing)\n" >&2
+        printf "${YELLOW}⚠${NC} Passwords will be stored in plain text in .env file\n" >&2
+        printf "${YELLOW}⚠${NC} This is not recommended for production environments\n" >&2
+        echo "" >&2
+        printf "${YELLOW}⚠${NC} To enable encryption, install:\n" >&2
+        printf "    sudo dnf install python3 python3-cryptography -y\n" >&2
+        echo "" >&2
+        printf "${YELLOW}⚠${NC} Installation will continue with plain passwords...\n" >&2
+        echo "" >&2
+        
+        # Set plain password variables (will be used in create_env_file)
+        # ENCRYPTED_* variables will be empty, plain ones will be used
+        ENCRYPTION_AVAILABLE=false
+    else
+        ENCRYPTION_AVAILABLE=true
+    fi
+    
+    # Export encryption_available flag for use in create_env_file
+    export ENCRYPTION_AVAILABLE
 }
 
 # ============================================================================
@@ -381,77 +700,132 @@ create_env_file() {
     echo ""
     printf "${BLUE}%s${NC}\n" "$(t creating_env)"
     
-    cat > "$env_file" << EOF
-# ============================================================================
-# DataCop Enterprise Platform - Environment Variables
-# Generated automatically by installation script (scripts/install.sh)
-# Date: $(date '+%Y-%m-%d %H:%M:%S')
-# ============================================================================
-
-# ========== APPLICATION CONFIG ==========
-APP_BASE_DIR=${APP_BASE_DIR}
-APP_NAME=${APP_NAME}
-REACT_APP_APP_NAME=${APP_NAME}
-APP_DOMAIN=${APP_DOMAIN}
-APP_HOSTNAME=
-APP_IP=
-
-# ========== ROOT USER PASSWORD ==========
-ROOT_PASSWORD=${ROOT_PASSWORD}
-
-# ========== DATABASE PASSWORDS ==========
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-POSTGRES_DB=datacop_db
-POSTGRES_HOST=postgres-auth-db
-POSTGRES_PORT=5432
-
-GRAFANA_DB_USER=grafana
-GRAFANA_DB_PASSWORD=${GRAFANA_DB_PASSWORD}
-GRAFANA_DB_NAME=grafana_db
-GRAFANA_DB_HOST=postgres-grafana-db
-GRAFANA_DB_PORT=5432
-
-GRAFANA_VMWARE_DB_USER=grafana_vmware
-GRAFANA_VMWARE_DB_PASSWORD=${GRAFANA_VMWARE_DB_PASSWORD}
-GRAFANA_VMWARE_DB_NAME=grafana_vmware_db
-GRAFANA_VMWARE_DB_HOST=postgres-grafana-vmware-db
-GRAFANA_VMWARE_DB_PORT=5432
-
-# ========== SECURITY KEYS ==========
-SECRET_KEY=${SECRET_KEY}
-ENCRYPTION_KEY=${ENCRYPTION_KEY}
-INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN}
-MASTER_ENCRYPTION_KEY=${MASTER_ENCRYPTION_KEY}
-MASTER_KEY_FILE=/etc/datacop/master.key
-
-# ========== GRAFANA ADMIN ==========
-GRAFANA_ADMIN_USER=admin
-GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
-
-# ========== REDIS ==========
-REDIS_PASSWORD=${REDIS_PASSWORD}
-REDIS_HOST=redis
-REDIS_PORT=6379
-REDIS_DB=0
-
-# ========== NETWORK PORTS ==========
-BACKEND_PORT=8000
-FRONTEND_PORT=3000
-GRAFANA_PORT=3001
-NGINX_HTTP_PORT=80
-NGINX_HTTPS_PORT=443
-POSTGRES_AUTH_PORT=5432
-POSTGRES_GRAFANA_PORT=5433
-POSTGRES_GRAFANA_VMWARE_PORT=5434
-
-# ========== ANSIBLE WORKER ==========
-FASTAPI_BACKEND_CONTAINER=fastapi-backend
-
-# ========== OWASP ZAP ==========
-OWASP_ZAP_API_KEY=${OWASP_ZAP_API_KEY}
-OWASP_ZAP_PORT=8090
-EOF
+    # Determine if encryption is available (from generate_secrets)
+    local use_encryption="${ENCRYPTION_AVAILABLE:-false}"
+    
+    # Write header
+    {
+        echo "# ============================================================================"
+        echo "# DttAdvance Enterprise Platform - Environment Variables"
+        echo "# Generated automatically by installation script (scripts/install.sh)"
+        echo "# Date: $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "# ============================================================================"
+        echo ""
+        echo "# ========== APPLICATION CONFIG =========="
+        echo "APP_BASE_DIR=${APP_BASE_DIR}"
+        echo "APP_NAME=${APP_NAME}"
+        echo "REACT_APP_APP_NAME=${APP_NAME}"
+        echo "APP_DOMAIN=${APP_DOMAIN}"
+        echo "APP_HOSTNAME=${APP_HOSTNAME}"
+        echo "APP_IP="
+        echo ""
+        
+        # ROOT USER PASSWORD
+        echo "# ========== ROOT USER PASSWORD =========="
+        if [ "$use_encryption" = "true" ]; then
+            echo "ENCRYPTED_ROOT_PASSWORD=${ENCRYPTED_ROOT_PASSWORD}"
+        else
+            echo "ROOT_PASSWORD=${ROOT_PASSWORD}"
+        fi
+        echo ""
+        
+        # DATABASE PASSWORDS
+        echo "# ========== DATABASE PASSWORDS =========="
+        echo "POSTGRES_USER=postgres"
+        if [ "$use_encryption" = "true" ]; then
+            echo "ENCRYPTED_POSTGRES_PASSWORD=${ENCRYPTED_POSTGRES_PASSWORD}"
+        else
+            echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+        fi
+        echo "POSTGRES_DB=datacop_db"
+        echo "POSTGRES_HOST=postgres-auth-db"
+        echo "POSTGRES_PORT=5432"
+        echo ""
+        echo "GRAFANA_DB_USER=grafana"
+        if [ "$use_encryption" = "true" ]; then
+            echo "ENCRYPTED_GRAFANA_DB_PASSWORD=${ENCRYPTED_GRAFANA_DB_PASSWORD}"
+        else
+            echo "GRAFANA_DB_PASSWORD=${GRAFANA_DB_PASSWORD}"
+        fi
+        echo "GRAFANA_DB_NAME=grafana_db"
+        echo "GRAFANA_DB_HOST=postgres-grafana-db"
+        echo "GRAFANA_DB_PORT=5432"
+        echo ""
+        echo "GRAFANA_VMWARE_DB_USER=grafana_vmware"
+        if [ "$use_encryption" = "true" ]; then
+            echo "ENCRYPTED_GRAFANA_VMWARE_DB_PASSWORD=${ENCRYPTED_GRAFANA_VMWARE_DB_PASSWORD}"
+        else
+            echo "GRAFANA_VMWARE_DB_PASSWORD=${GRAFANA_VMWARE_DB_PASSWORD}"
+        fi
+        echo "GRAFANA_VMWARE_DB_NAME=grafana_vmware_db"
+        echo "GRAFANA_VMWARE_DB_HOST=postgres-grafana-vmware-db"
+        echo "GRAFANA_VMWARE_DB_PORT=5432"
+        echo ""
+        
+        # SECURITY KEYS
+        echo "# ========== SECURITY KEYS =========="
+        if [ "$use_encryption" = "true" ]; then
+            echo "ENCRYPTED_SECRET_KEY=${ENCRYPTED_SECRET_KEY}"
+            echo "ENCRYPTED_ENCRYPTION_KEY=${ENCRYPTED_ENCRYPTION_KEY}"
+            echo "ENCRYPTED_INTERNAL_API_TOKEN=${ENCRYPTED_INTERNAL_API_TOKEN}"
+        else
+            echo "SECRET_KEY=${SECRET_KEY}"
+            echo "ENCRYPTION_KEY=${ENCRYPTION_KEY}"
+            echo "INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN}"
+        fi
+        echo "MASTER_ENCRYPTION_KEY=${MASTER_ENCRYPTION_KEY}"
+        echo "MASTER_KEY_FILE=/etc/datacop/master.key"
+        echo ""
+        
+        # GRAFANA ADMIN
+        echo "# ========== GRAFANA ADMIN =========="
+        echo "GRAFANA_ADMIN_USER=admin"
+        if [ "$use_encryption" = "true" ]; then
+            echo "ENCRYPTED_GRAFANA_ADMIN_PASSWORD=${ENCRYPTED_GRAFANA_ADMIN_PASSWORD}"
+        else
+            echo "GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}"
+        fi
+        echo ""
+        
+        # REDIS
+        echo "# ========== REDIS =========="
+        if [ "$use_encryption" = "true" ]; then
+            echo "ENCRYPTED_REDIS_PASSWORD=${ENCRYPTED_REDIS_PASSWORD}"
+        else
+            echo "REDIS_PASSWORD=${REDIS_PASSWORD}"
+        fi
+        echo "REDIS_HOST=redis"
+        echo "REDIS_PORT=6379"
+        echo "REDIS_DB=0"
+        echo ""
+        
+        # NETWORK PORTS
+        echo "# ========== NETWORK PORTS =========="
+        echo "BACKEND_PORT=8000"
+        echo "FRONTEND_PORT=3000"
+        echo "GRAFANA_PORT=3001"
+        echo "NGINX_HTTP_PORT=80"
+        echo "NGINX_HTTPS_PORT=443"
+        echo "POSTGRES_AUTH_PORT=5432"
+        echo "POSTGRES_GRAFANA_PORT=5433"
+        echo "POSTGRES_GRAFANA_VMWARE_PORT=5434"
+        echo ""
+        
+        # ANSIBLE WORKER
+        echo "# ========== ANSIBLE WORKER =========="
+        echo "FASTAPI_BACKEND_CONTAINER=fastapi-backend"
+        echo ""
+        
+        # OWASP ZAP
+        echo "# ========== OWASP ZAP =========="
+        echo "OWASP_ZAP_API_KEY=${OWASP_ZAP_API_KEY}"
+        echo "OWASP_ZAP_PORT=8090"
+        echo ""
+        
+        # LICENSE
+        echo "# ========== LICENSE =========="
+        echo "LICENSE_PUBLIC_KEY="
+    } > "$env_file"
 
     printf "${GREEN}✓${NC} %s %s\n" "$(t env_file_location)" "${env_file}"
 }
@@ -645,6 +1019,10 @@ main() {
     select_language
     cleanup_existing_environment
     collect_user_input
+    
+    # Check and install Python dependencies before generating secrets
+    check_and_install_python_dependencies
+    
     generate_secrets
     
     # Create directories first (needed for certificate generation)

@@ -41,8 +41,9 @@ def init_db():
         # Check if admin user exists
         admin = db.query(User).filter(User.username == "root").first()
         if not admin:
-            # Get root password from environment variable (default: root123 for backward compatibility)
-            root_password = os.getenv("ROOT_PASSWORD", "root123")
+            # Get root password from settings (supports encrypted passwords)
+            from app.core.config import settings
+            root_password = settings.resolved_root_password
             admin = User(
                 username="root",
                 email="admin@datacop.local",

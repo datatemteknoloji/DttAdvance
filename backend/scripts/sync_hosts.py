@@ -8,7 +8,7 @@ import re
 
 def sync_hosts_from_host_system():
     """Host sistemdeki /etc/hosts dosyasını okuyup container'a ekle"""
-    host_hosts_file = "/etc/hosts_host"  # Mount edilen host /etc/hosts
+    host_hosts_file = "/etc/hosts"  # Mount edilen host /etc/hosts (docker-compose.yml'de /etc/hosts:/etc/hosts:ro)
     container_hosts_file = "/etc/hosts"
     
     if not os.path.exists(host_hosts_file):

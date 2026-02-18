@@ -202,7 +202,7 @@ const MFASetup: React.FC = () => {
       clearTimeout(redirectTimer);
     }
     
-    // Wait 5 seconds to show success message, then clear token and redirect
+    // Wait 2 seconds to show success message, then clear token and redirect
     const timer = setTimeout(() => {
       setShowSuccessMessage(false);
     // Clear MFA setup token from localStorage
@@ -211,7 +211,7 @@ const MFASetup: React.FC = () => {
       setTimeout(() => {
     navigate('/login');
       }, 100);
-    }, 5000); // Wait 5 seconds for user to read the success message
+    }, 2000); // Wait 2 seconds for user to read the success message
     
     setRedirectTimer(timer);
     
@@ -543,7 +543,7 @@ const MFASetup: React.FC = () => {
           open={showSuccessMessage}
           autoHideDuration={null}
           onClose={() => {}}
-          anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         >
           <Alert 
             onClose={() => {}} 

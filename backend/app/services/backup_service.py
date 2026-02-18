@@ -25,21 +25,21 @@ DATABASES = {
         "host": settings.POSTGRES_HOST,
         "port": settings.POSTGRES_PORT,
         "user": settings.POSTGRES_USER,
-        "password": settings.POSTGRES_PASSWORD,
+        "password": settings.resolved_postgres_password,
         "dbname": settings.POSTGRES_DB
     },
     "grafana_db": {
         "host": settings.GRAFANA_DB_HOST,
         "port": settings.GRAFANA_DB_PORT,
         "user": settings.GRAFANA_DB_USER,
-        "password": settings.GRAFANA_DB_PASSWORD,
+        "password": settings.resolved_grafana_db_password,
         "dbname": settings.GRAFANA_DB_NAME
     },
     "grafana_vmware_db": {
         "host": settings.GRAFANA_VMWARE_DB_HOST,
         "port": settings.GRAFANA_VMWARE_DB_PORT,
         "user": settings.GRAFANA_VMWARE_DB_USER,
-        "password": settings.GRAFANA_VMWARE_DB_PASSWORD,
+        "password": settings.resolved_grafana_vmware_db_password,
         "dbname": settings.POSTGRES_GRAFANA_VMWARE_DB_NAME
     }
 }

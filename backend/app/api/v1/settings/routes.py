@@ -7,6 +7,7 @@ from app.models.user import User, UserRole
 from app.core.security import get_password_hash, get_encryption_key
 from app.core.audit import AuditService
 from app.core.logging import get_logger
+from app.core.secret_manager import get_master_key, encrypt_secret_with_master_key
 from app.services.session_service import SessionService
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.models.iam_settings import IAMSettings
@@ -212,6 +213,58 @@ async def change_root_password(
     
     # Revoke all refresh tokens
     refresh_token_repo.revoke_user_tokens(root_user.id)
+    
+    # Update ENCRYPTED_ROOT_PASSWORD in .env file
+    try:
+        env_file_path = os.path.join(app_settings.APP_BASE_DIR, ".env")
+        if os.path.exists(env_file_path):
+            # Encrypt new password
+            master_key = get_master_key()
+            encrypted_password = encrypt_secret_with_master_key(request.new_password, master_key)
+            
+            # Read .env file
+            with open(env_file_path, 'r') as f:
+                lines = f.readlines()
+            
+            # Update ENCRYPTED_ROOT_PASSWORD and remove ROOT_PASSWORD if exists
+            updated_lines = []
+            found_encrypted = False
+            for line in lines:
+                stripped = line.strip()
+                # Skip ROOT_PASSWORD line (plain password, we only want encrypted)
+                if stripped.startswith("ROOT_PASSWORD=") and not stripped.startswith("ENCRYPTED_ROOT_PASSWORD="):
+                    continue
+                # Update ENCRYPTED_ROOT_PASSWORD
+                if stripped.startswith("ENCRYPTED_ROOT_PASSWORD="):
+                    updated_lines.append(f"ENCRYPTED_ROOT_PASSWORD={encrypted_password}\n")
+                    found_encrypted = True
+                else:
+                    updated_lines.append(line)
+            
+            # If ENCRYPTED_ROOT_PASSWORD not found, add it after ROOT USER PASSWORD section
+            if not found_encrypted:
+                # Find the ROOT USER PASSWORD section and add after it
+                insert_index = len(updated_lines)
+                for i, line in enumerate(updated_lines):
+                    if "# ========== ROOT USER PASSWORD" in line:
+                        # Find the next empty line or next section
+                        for j in range(i + 1, len(updated_lines)):
+                            if updated_lines[j].strip() == "" or updated_lines[j].startswith("# =========="):
+                                insert_index = j
+                                break
+                        break
+                updated_lines.insert(insert_index, f"ENCRYPTED_ROOT_PASSWORD={encrypted_password}\n")
+            
+            # Write updated .env file
+            with open(env_file_path, 'w') as f:
+                f.writelines(updated_lines)
+            
+            logger.info("ENCRYPTED_ROOT_PASSWORD updated in .env file")
+        else:
+            logger.warning(f".env file not found at {env_file_path}, skipping .env update")
+    except Exception as e:
+        logger.error(f"Failed to update ENCRYPTED_ROOT_PASSWORD in .env file: {e}", exc_info=True)
+        # Don't fail the request if .env update fails, password is already changed in DB
     
     logger.info(f"Password changed for root user - all sessions and refresh tokens invalidated")
     

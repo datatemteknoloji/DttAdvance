@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     GRAFANA_VMWARE_DB_HOST: str = Field(default="postgres-grafana-vmware-db", description="Grafana VMware DB host")
     GRAFANA_VMWARE_DB_PORT: int = Field(default=5432, description="Grafana VMware DB port")
     POSTGRES_GRAFANA_VMWARE_DB_NAME: str = Field(default="grafana_vmware_db", description="Grafana VMware database name")
+    ENCRYPTED_GRAFANA_VMWARE_DB_PASSWORD: Optional[str] = Field(default=None, description="Encrypted Grafana VMware DB password")
+    
+    # Root User Password
+    # Backward compatibility: ROOT_PASSWORD (plain) or ENCRYPTED_ROOT_PASSWORD
+    ROOT_PASSWORD: str = Field(default="root123", description="Root user password")
+    ENCRYPTED_ROOT_PASSWORD: Optional[str] = Field(default=None, description="Encrypted root user password")
     
     # Container names (optional, defaults based on service names)
     POSTGRES_AUTH_CONTAINER: str = Field(default="postgres-auth-db", description="PostgreSQL Auth container name")
@@ -286,6 +292,16 @@ class Settings(BaseSettings):
     def resolved_grafana_db_password(self) -> str:
         """Get Grafana DB password (decrypted if encrypted, plain if not)"""
         return self._get_decrypted_value("ENCRYPTED_GRAFANA_DB_PASSWORD", "GRAFANA_DB_PASSWORD", "grafana123")
+    
+    @property
+    def resolved_grafana_vmware_db_password(self) -> str:
+        """Get Grafana VMware DB password (decrypted if encrypted, plain if not)"""
+        return self._get_decrypted_value("ENCRYPTED_GRAFANA_VMWARE_DB_PASSWORD", "GRAFANA_VMWARE_DB_PASSWORD", "grafana_vmware123")
+    
+    @property
+    def resolved_root_password(self) -> str:
+        """Get root user password (decrypted if encrypted, plain if not)"""
+        return self._get_decrypted_value("ENCRYPTED_ROOT_PASSWORD", "ROOT_PASSWORD", "root123")
     
     @property
     def resolved_secret_key(self) -> str:
