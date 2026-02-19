@@ -60,8 +60,12 @@ const VCenterManagement: React.FC = () => {
   const [uploadingCert, setUploadingCert] = useState(false);
   const [syncingVcenters, setSyncingVcenters] = useState<Record<number, boolean>>({});
   const [creatingVcenter, setCreatingVcenter] = useState(false);
+  const [loading, setLoading] = useState(false); // Başlangıçta false - sayfa hemen görünsün
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [vcenterToDelete, setVcenterToDelete] = useState<number | null>(null);
 
   useEffect(() => {
+    // Component mount olduğunda hemen yükle
     fetchVCenters();
   }, []);
 
@@ -85,13 +89,47 @@ const VCenterManagement: React.FC = () => {
   }, [vcenters]);
 
   const fetchVCenters = async () => {
+    setLoading(true);
     try {
       // Aktif olmayan vCenter'ları da dahil et (hata durumunda görülebilmeli)
-      const response = await api.get('/vcenters?include_inactive=true');
-      setVcenters(response.data);
-    } catch (error) {
+      // Timeout ekle - 10 saniye içinde cevap gelmezse hata say
+      const response = await Promise.race([
+        api.get('/vcenters?include_inactive=true'),
+        new Promise((_, reject) => 
+          setTimeout(() => reject(new Error('Request timeout')), 10000)
+        )
+      ]) as any;
+      
+      // Başarılı response - her zaman state'i güncelle
+      if (response && response.data && Array.isArray(response.data)) {
+        setVcenters(response.data);
+      } else {
+        // Response formatı beklenmedik
+        console.error('Unexpected response format:', response?.data);
+        setVcenters([]);
+        showSnackbar(t('vcenter.loadFailed'), 'error');
+      }
+    } catch (error: any) {
       console.error('vCenter fetch failed:', error);
-      showSnackbar(t('vcenter.loadFailed'), 'error');
+      
+      // CRITICAL: Backend artık exception fırlatmıyor, direkt DB'den çekiyor
+      // Ama yine de network/timeout hataları olabilir
+      // Bu durumda boş liste göster ama retry butonu ile tekrar dene
+      setVcenters([]);
+      const errorMsg = error.response?.data?.detail || error.message || t('vcenter.loadFailed');
+      const isTimeout = error.message === 'Request timeout';
+      const displayMsg = isTimeout 
+        ? `${t('vcenter.loadFailed')}: Timeout - Backend yanıt vermiyor`
+        : `${t('vcenter.loadFailed')}: ${errorMsg}`;
+      showSnackbar(displayMsg, 'error');
+      
+      // Eğer 401/403 hatası varsa, authentication sorunu olabilir
+      if (error.response?.status === 401 || error.response?.status === 403) {
+        console.error('Authentication error - user may need to re-login');
+      }
+    } finally {
+      // Her durumda loading'i kapat - sayfa görünsün
+      setLoading(false);
     }
   };
 
@@ -226,16 +264,24 @@ const VCenterManagement: React.FC = () => {
     setOpen(true);
   };
 
-  const handleDelete = async (id: number) => {
-    if (!window.confirm(t('vcenter.deleteConfirm'))) {
-      return;
-    }
+  const handleDelete = (id: number) => {
+    setVcenterToDelete(id);
+    setDeleteDialogOpen(true);
+  };
+
+  const confirmDelete = async () => {
+    if (!vcenterToDelete) return;
+    
     try {
-      await api.delete(`/vcenters/${id}`);
+      await api.delete(`/vcenters/${vcenterToDelete}`);
       showSnackbar(t('vcenter.deleted'), 'success');
+      setDeleteDialogOpen(false);
+      setVcenterToDelete(null);
       fetchVCenters();
     } catch (err: any) {
       showSnackbar(err.response?.data?.detail || t('vcenter.deleteFailed'), 'error');
+      setDeleteDialogOpen(false);
+      setVcenterToDelete(null);
     }
   };
 
@@ -341,8 +387,36 @@ const VCenterManagement: React.FC = () => {
               <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }} align="center">{t('vcenter.actions')}</TableCell>
             </TableRow>
           </TableHead>
-          <TableBody>
-            {vcenters.map((vc) => (
+          {loading ? (
+            <TableBody>
+              <TableRow>
+                <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
+                  <CircularProgress />
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          ) : vcenters.length === 0 ? (
+            <TableBody>
+              <TableRow>
+                <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                    <Typography variant="body1" color="text.secondary">
+                      {t('vcenter.noVcenters')}
+                    </Typography>
+                    <Button
+                      variant="outlined"
+                      onClick={() => fetchVCenters()}
+                      startIcon={<RefreshIcon />}
+                    >
+                      {t('common.retry')}
+                    </Button>
+                  </Box>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          ) : (
+            <TableBody>
+              {vcenters.map((vc) => (
               <TableRow key={vc.id}>
                 <TableCell align="center">{vc.environment_name}</TableCell>
                 <TableCell align="center">{vc.hostname}</TableCell>
@@ -457,10 +531,46 @@ const VCenterManagement: React.FC = () => {
                   </IconButton>
                 </TableCell>
               </TableRow>
-            ))}
-          </TableBody>
+              ))}
+            </TableBody>
+          )}
         </Table>
       </TableContainer>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog
+        open={deleteDialogOpen}
+        onClose={() => {
+          setDeleteDialogOpen(false);
+          setVcenterToDelete(null);
+        }}
+      >
+        <DialogTitle>
+          {t('vcenter.deleteConfirm')}
+        </DialogTitle>
+        <DialogContent>
+          <Typography>
+            {t('vcenter.deleteConfirm')}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setDeleteDialogOpen(false);
+              setVcenterToDelete(null);
+            }}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            onClick={confirmDelete}
+            color="error"
+            variant="contained"
+          >
+            {t('common.delete')}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={open} onClose={handleCloseDialog} maxWidth="sm" fullWidth>
         <DialogTitle>{editingId ? t('vcenter.editTitle') : t('vcenter.addTitle')}</DialogTitle>

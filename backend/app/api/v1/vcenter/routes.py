@@ -335,21 +335,58 @@ async def list_vcenters(
     
     Args:
         include_inactive: True ise aktif olmayan vCenter'lar da dahil edilir
-    """
-    vcenter_service = VCenterService(db)
-    vcenters = vcenter_service.get_all_vcenters(include_inactive=include_inactive)
     
-    return [
-        VCenterResponse(
-            id=v.id,
-            environment_name=v.environment_name,
-            hostname=v.hostname,
-            port=v.port,
-            iso_path=v.iso_path,
-            is_active=v.is_active,
-        )
-        for v in vcenters
-    ]
+    Returns:
+        List[VCenterResponse]: vCenter listesi (hata durumunda bile boş liste döner)
+    """
+    # CRITICAL: Önce direkt repository'den çekmeyi dene (service layer'ı bypass et)
+    # Bu sayede service layer'da exception olsa bile DB'den kayıtları alabiliriz
+    # Kullanıcı hatalı vCenter kayıtlarını görmeli ve silebilmeli
+    try:
+        from app.repositories.vcenter_repository import VCenterRepository
+        vcenter_repo = VCenterRepository(db)
+        vcenters = vcenter_repo.get_all(include_inactive=include_inactive)
+        
+        # List comprehension'da da exception olabilir (örn: vCenter objesi corrupt)
+        result = []
+        for v in vcenters:
+            try:
+                result.append(
+                    VCenterResponse(
+                        id=v.id,
+                        environment_name=v.environment_name or "",
+                        hostname=v.hostname or "",
+                        port=v.port or 443,
+                        iso_path=v.iso_path,
+                        is_active=v.is_active if v.is_active is not None else True,
+                    )
+                )
+            except Exception as ve:
+                # Tek bir vCenter'da sorun varsa diğerlerini göster
+                logger.warning(f"Error serializing vCenter ID {v.id}: {ve}", exc_info=True)
+                # Hatalı vCenter'ı da göster (minimal bilgilerle)
+                try:
+                    result.append(
+                        VCenterResponse(
+                            id=v.id,
+                            environment_name=getattr(v, 'environment_name', 'Unknown') or "Unknown",
+                            hostname=getattr(v, 'hostname', 'Unknown') or "Unknown",
+                            port=getattr(v, 'port', 443) or 443,
+                            iso_path=getattr(v, 'iso_path', None),
+                            is_active=getattr(v, 'is_active', False),
+                        )
+                    )
+                except Exception:
+                    # Bu da başarısız olursa atla
+                    logger.error(f"Failed to serialize vCenter ID {v.id} even with fallback", exc_info=True)
+                    continue
+        
+        return result
+    except Exception as e:
+        # DB query hatası - log'la ama boş liste döndür
+        logger.error(f"Error fetching vCenters from DB: {e}", exc_info=True)
+        # DB bağlantı sorunu varsa boş liste döndür
+        return []
 
 
 @router.get("/summaries", response_model=List[VCenterSummaryResponse])
@@ -383,21 +420,24 @@ async def list_vcenter_summaries(
         ]
     except Exception as e:
         logger.error(f"get_summaries_from_db failed: {e}", exc_info=True)
-        # Fallback: Eski yöntem (direkt vCenter'dan çek)
-        vcenter_service = VCenterService(db)
-        vcenters = vcenter_service.get_all_vcenters()
-        summaries: List[VCenterSummaryResponse] = []
-        for v in vcenters:
-            summary = vcenter_service.get_summary(v)
-            summaries.append(
+        # Fallback: DB'den vCenter kayıtlarını al, boş summary ile döndür
+        # ASLA canlı vCenter bağlantısı yapılmaz (uygulama kilitleniyor)
+        try:
+            from app.repositories.vcenter_repository import VCenterRepository
+            vcenter_repo = VCenterRepository(db)
+            vcenters = vcenter_repo.get_all(include_inactive=False)
+            return [
                 VCenterSummaryResponse(
                     id=v.id,
-                    environment_name=v.environment_name,
-                    hostname=v.hostname,
-                    summary=summary or {},
+                    environment_name=v.environment_name or "",
+                    hostname=v.hostname or "",
+                    summary={},
                 )
-            )
-        return summaries
+                for v in vcenters
+            ]
+        except Exception as e2:
+            logger.error(f"Fallback vCenter list from DB failed: {e2}", exc_info=True)
+            return []
 
 
 @router.put("/{vcenter_id}", response_model=VCenterResponse)
@@ -817,24 +857,39 @@ async def get_connection_statuses(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Tüm vCenter'lar için bağlantı durumlarını getir (Admin/Customer) - Cache'ten okur"""
-    cache_service = DashboardCacheService(db)
+    """Tüm vCenter'lar için bağlantı durumlarını getir (Admin/Customer) - SADECE Cache'ten okur
+    
+    CRITICAL: Bu endpoint her 1 dakikada bir çağrılıyor (frontend health check).
+    ASLA canlı vCenter bağlantı denemesi yapılmaz - sadece cache/DB okunur.
+    vCenter bağlantı testi sadece Celery periodic task'ları ile yapılır.
+    Exception durumunda bile boş liste döndürmeli, HTTPException fırlatmamalı.
+    """
     try:
+        cache_service = DashboardCacheService(db)
         statuses = cache_service.get_connection_statuses_from_db()
-        return statuses
+        return statuses if statuses else []
     except Exception as e:
         logger.error(f"get_connection_statuses_from_db failed: {e}", exc_info=True)
-        # Fallback: Eski yöntem
-        vcenter_service = VCenterService(db)
+        # Fallback: DB'den vCenter kayıtlarını al ve disconnected olarak döndür
+        # ASLA canlı bağlantı denemesi yapılmaz
         try:
-            statuses = vcenter_service.get_connection_statuses()
-            return statuses
+            from app.repositories.vcenter_repository import VCenterRepository
+            vcenter_repo = VCenterRepository(db)
+            vcenters = vcenter_repo.get_all(include_inactive=False)
+            return [
+                {
+                    "vcenter_id": vc.id,
+                    "vcenter_name": vc.environment_name or vc.hostname or "Unknown",
+                    "hostname": vc.hostname or "Unknown",
+                    "connected": False,
+                    "status": "Durum bilinmiyor",
+                    "version": None,
+                }
+                for vc in vcenters
+            ]
         except Exception as e2:
-            logger.error(f"get_connection_statuses failed: {e2}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Bağlantı durumları alınırken hata oluştu: {str(e2)}",
-            )
+            logger.error(f"Fallback vCenter list from DB failed: {e2}", exc_info=True)
+            return []
 
 
 @router.get("/alarms", response_model=List[dict])
@@ -854,17 +909,8 @@ async def get_alarms(
         return alarms
     except Exception as e:
         logger.error(f"get_alarm_counts_from_db failed: {e}", exc_info=True)
-        # Fallback: Eski yöntem
-        vcenter_service = VCenterService(db)
-        try:
-            alarms = vcenter_service.get_all_alarms()
-            return alarms
-        except Exception as e2:
-            logger.error(f"get_alarms failed: {e2}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Alarm sayıları alınırken hata oluştu: {str(e2)}",
-            )
+        # ASLA canlı vCenter bağlantısı yapılmaz - boş liste döndür
+        return []
 
 
 @router.get("/critical-alarms", response_model=List[dict])
@@ -874,22 +920,18 @@ async def get_critical_alarms(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """En kritik alarm'ları getir (Admin/Customer) - önbellek destekli"""
+    """En kritik alarm'ları getir (Admin/Customer) - DB/cache'den okur, ASLA canlı vCenter bağlantısı yapmaz"""
     cache_service = DashboardCacheService(db)
     try:
-        result = cache_service.get_critical_alarms_cached(limit=limit)
-        if isinstance(result, dict):
-            generated_at = result.get("generated_at")
-            if generated_at:
-                response.headers["X-Generated-At"] = generated_at
-            return result.get("data", [])
-        return result
+        # DB-based alarm counts kullan (critical alarms da aynı veriden türetilir)
+        alarms = cache_service.get_alarm_counts_from_db()
+        # Critical alarm sayısına göre sırala ve limit uygula
+        critical_alarms = sorted(alarms, key=lambda x: x.get("critical", 0), reverse=True)[:limit]
+        return critical_alarms
     except Exception as e:
         logger.error(f"get_critical_alarms failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Kritik alarm'lar alınırken hata oluştu: {str(e)}",
-        )
+        # ASLA canlı vCenter bağlantısı yapılmaz - boş liste döndür
+        return []
 
 
 @router.get("/alarms/{vcenter_id}/details", response_model=List[dict])
@@ -945,24 +987,8 @@ async def get_vm_performance_metrics(
         return metrics
     except Exception as e:
         logger.error(f"get_vm_performance_metrics_from_db failed: {e}", exc_info=True)
-        # Fallback: Eski yöntem
-        try:
-            if force_refresh:
-                result = cache_service.refresh_performance_metrics(hours=hours, limit=limit)
-            else:
-                result = cache_service.get_performance_metrics_cached(hours=hours, limit=limit)
-            if isinstance(result, dict):
-                generated_at = result.get("generated_at")
-                if generated_at:
-                    response.headers["X-Generated-At"] = generated_at
-                return result.get("data", [])
-            return result if isinstance(result, list) else []
-        except Exception as e2:
-            logger.error(f"get_vm_performance_metrics failed: {e2}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"VM performans metrikleri alınırken hata oluştu: {str(e2)}",
-            )
+        # ASLA canlı vCenter bağlantısı yapılmaz - boş liste döndür
+        return []
 
 
 @router.get("/top-talkers", response_model=List[dict])
@@ -991,22 +1017,6 @@ async def get_top_talkers(
         return talkers
     except Exception as e:
         logger.error(f"get_top_talkers_from_db failed: {e}", exc_info=True)
-        # Fallback: Eski yöntem
-        try:
-            if force_refresh:
-                result = cache_service.refresh_top_talkers(limit=limit)
-            else:
-                result = cache_service.get_top_talkers_cached(limit=limit)
-            if isinstance(result, dict):
-                generated_at = result.get("generated_at")
-                if generated_at:
-                    response.headers["X-Generated-At"] = generated_at
-                return result.get("data", [])
-            return result if isinstance(result, list) else []
-        except Exception as e2:
-            logger.error(f"get_top_talkers failed: {e2}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"En çok kaynak kullanan VM'ler alınırken hata oluştu: {str(e2)}",
-            )
+        # ASLA canlı vCenter bağlantısı yapılmaz - boş liste döndür
+        return []
 

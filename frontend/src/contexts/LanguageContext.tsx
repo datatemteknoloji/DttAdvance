@@ -474,6 +474,7 @@ const translations: Record<Language, Record<string, string>> = {
     'vcenter.duplicatesCleaned': 'duplicate kayıt temizlendi',
     'vcenter.cleanupFailed': 'Duplicate temizlik başarısız',
     'vcenter.loadFailed': 'vCenter listesi yüklenemedi',
+    'vcenter.loadedWithErrors': 'vCenter listesi hatalarla yüklendi',
     'vcenter.updated': 'vCenter güncellendi',
     'vcenter.added': 'vCenter eklendi',
     'vcenter.operationFailed': 'vCenter işlemi başarısız',
@@ -491,6 +492,8 @@ const translations: Record<Language, Record<string, string>> = {
     'vcenter.syncTooltip': 'Bu vCenter için VM senkronizasyonu başlat',
     'vcenter.vmsSynced': 'VM senkronize edildi',
     'vcenter.syncFailed': 'VM senkronizasyonu başarısız',
+    'vcenter.noVcenters': 'vCenter kaydı bulunamadı',
+    'common.retry': 'Yeniden Dene',
     
     // Audit Logs
     'auditLogs.title': 'Audit Logs',
@@ -1690,6 +1693,7 @@ const translations: Record<Language, Record<string, string>> = {
     'vcenter.creating': 'Creating vCenter',
     'vcenter.creatingMessage': 'vCenter is being added, VMs are being synchronized and summary information is being created. Please wait...',
     'vcenter.loadFailed': 'Failed to load vCenter list',
+    'vcenter.loadedWithErrors': 'vCenter list loaded with errors',
     'vcenter.updated': 'vCenter updated',
     'vcenter.added': 'vCenter added',
     'vcenter.operationFailed': 'vCenter operation failed',
@@ -1707,6 +1711,8 @@ const translations: Record<Language, Record<string, string>> = {
     'vcenter.syncTooltip': 'Start VM synchronization for this vCenter',
     'vcenter.vmsSynced': 'VMs synced',
     'vcenter.syncFailed': 'VM sync failed',
+    'vcenter.noVcenters': 'No vCenter records found',
+    'common.retry': 'Retry',
     
     // Audit Logs
     'auditLogs.title': 'Audit Logs',

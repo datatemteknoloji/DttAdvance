@@ -87,18 +87,45 @@ def refresh_dashboard_data_task():
     try:
         cache_service = DashboardCacheService(db)
         
-        # DB'ye yazma işlemleri (1 hafta hariç tüm dashboard verileri)
-        cache_service.refresh_summaries_to_db()
-        cache_service.refresh_alarm_counts_to_db()
-        cache_service.refresh_connection_statuses_to_db()
-        cache_service.refresh_top_talkers_to_db(limit=10)
-        # 1 saat ve 24 saat için refresh (settings'den alınan interval'e göre)
-        cache_service.refresh_performance_metrics_to_db(hours=1, limit=10)
-        cache_service.refresh_performance_metrics_to_db(hours=24, limit=10)
+        # CRITICAL: Her refresh işlemini ayrı try-catch ile izole et
+        # Bir vCenter hatası diğer refresh işlemlerini etkilememeli
         
-        logger.info(f"Dashboard data refreshed successfully (1 hour and 24 hours) - Interval: {interval_minutes} minutes")
+        # DB'ye yazma işlemleri (1 hafta hariç tüm dashboard verileri)
+        try:
+            cache_service.refresh_summaries_to_db()
+        except Exception as e:
+            logger.error(f"refresh_summaries_to_db failed in refresh_dashboard_data_task: {e}", exc_info=True)
+        
+        try:
+            cache_service.refresh_alarm_counts_to_db()
+        except Exception as e:
+            logger.error(f"refresh_alarm_counts_to_db failed in refresh_dashboard_data_task: {e}", exc_info=True)
+        
+        try:
+            cache_service.refresh_connection_statuses_to_db()
+        except Exception as e:
+            logger.error(f"refresh_connection_statuses_to_db failed in refresh_dashboard_data_task: {e}", exc_info=True)
+        
+        try:
+            cache_service.refresh_top_talkers_to_db(limit=10)
+        except Exception as e:
+            logger.error(f"refresh_top_talkers_to_db failed in refresh_dashboard_data_task: {e}", exc_info=True)
+        
+        # 1 saat ve 24 saat için refresh (settings'den alınan interval'e göre)
+        try:
+            cache_service.refresh_performance_metrics_to_db(hours=1, limit=10)
+        except Exception as e:
+            logger.error(f"refresh_performance_metrics_to_db (1h) failed in refresh_dashboard_data_task: {e}", exc_info=True)
+        
+        try:
+            cache_service.refresh_performance_metrics_to_db(hours=24, limit=10)
+        except Exception as e:
+            logger.error(f"refresh_performance_metrics_to_db (24h) failed in refresh_dashboard_data_task: {e}", exc_info=True)
+        
+        logger.info(f"Dashboard data refresh completed (1 hour and 24 hours) - Interval: {interval_minutes} minutes")
     except Exception as e:
-        logger.error(f"refresh_dashboard_data_task failed: {e}", exc_info=True)
+        # Genel exception - log'la ama task'ı başarısız sayma (kısmi başarı olabilir)
+        logger.error(f"refresh_dashboard_data_task general error: {e}", exc_info=True)
     finally:
         db.close()
 
@@ -112,10 +139,15 @@ def refresh_dashboard_data_168h_task():
     db = SessionLocal()
     try:
         cache_service = DashboardCacheService(db)
-        cache_service.refresh_performance_metrics_to_db(hours=168, limit=10)
-        logger.info("Dashboard data refreshed successfully (168 hours / 1 week)")
+        try:
+            cache_service.refresh_performance_metrics_to_db(hours=168, limit=10)
+            logger.info("Dashboard data refreshed successfully (168 hours / 1 week)")
+        except Exception as e:
+            # CRITICAL: Performance metrics hatası task'ı başarısız saymamalı
+            logger.error(f"refresh_performance_metrics_to_db (168h) failed in refresh_dashboard_data_168h_task: {e}", exc_info=True)
     except Exception as e:
-        logger.error(f"refresh_dashboard_data_168h_task failed: {e}", exc_info=True)
+        # Genel exception - log'la ama task'ı başarısız sayma
+        logger.error(f"refresh_dashboard_data_168h_task general error: {e}", exc_info=True)
     finally:
         db.close()
 

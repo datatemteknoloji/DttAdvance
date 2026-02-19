@@ -236,24 +236,62 @@ class VCenterService:
         return all_talkers[:limit]
     
     def get_connection_statuses(self) -> List[dict]:
-        """Tüm vCenter'lar için bağlantı durumlarını getir"""
+        """Tüm vCenter'lar için bağlantı durumlarını getir
+        
+        CRITICAL: Her vCenter için ayrı try-catch ile izole edilmiş.
+        Bir vCenter'da hata olsa bile diğerleri işlenir.
+        """
         statuses = []
-        vcenters = self.get_all_vcenters()
+        try:
+            vcenters = self.get_all_vcenters()
+        except Exception as e:
+            # DB query hatası - boş liste döndür
+            logger.error(f"get_all_vcenters failed in get_connection_statuses: {e}", exc_info=True)
+            return []
         
         for vcenter in vcenters:
-            adapter = self.get_adapter(vcenter, use_cache=True)
-            # Connection pool'dan alınan adapter zaten bağlı olabilir
-            if not adapter.service_instance:
-                # get_connection_status içinde connect çağrılabilir, bu yüzden burada kontrol etmeye gerek yok
-                pass
             try:
-                status = adapter.get_connection_status()
-                status["vcenter_id"] = vcenter.id
-                status["vcenter_name"] = vcenter.environment_name or vcenter.hostname
-                status["hostname"] = vcenter.hostname
-                statuses.append(status)
+                # Adapter oluşturma hatası olabilir (decrypt hatası, vb.)
+                try:
+                    adapter = self.get_adapter(vcenter, use_cache=True)
+                except Exception as adapter_error:
+                    logger.error(f"get_adapter failed for vcenter {vcenter.id}: {adapter_error}", exc_info=True)
+                    statuses.append({
+                        "vcenter_id": vcenter.id,
+                        "vcenter_name": vcenter.environment_name or vcenter.hostname,
+                        "hostname": vcenter.hostname,
+                        "connected": False,
+                        "status": "Bağlantı Kesik",
+                        "version": None,
+                        "error": f"Adapter creation failed: {str(adapter_error)}",
+                    })
+                    continue
+                
+                # Connection pool'dan alınan adapter zaten bağlı olabilir
+                if not adapter.service_instance:
+                    # get_connection_status içinde connect çağrılabilir, bu yüzden burada kontrol etmeye gerek yok
+                    pass
+                
+                try:
+                    status = adapter.get_connection_status()
+                    status["vcenter_id"] = vcenter.id
+                    status["vcenter_name"] = vcenter.environment_name or vcenter.hostname
+                    status["hostname"] = vcenter.hostname
+                    statuses.append(status)
+                except Exception as e:
+                    logger.error(f"get_connection_status failed for vcenter {vcenter.id}: {e}", exc_info=True)
+                    statuses.append({
+                        "vcenter_id": vcenter.id,
+                        "vcenter_name": vcenter.environment_name or vcenter.hostname,
+                        "hostname": vcenter.hostname,
+                        "connected": False,
+                        "status": "Bağlantı Kesik",
+                        "version": None,
+                        "error": str(e),
+                    })
             except Exception as e:
-                logger.error(f"get_connection_status failed for vcenter {vcenter.id}: {e}")
+                # Beklenmeyen hata - bu vCenter'ı atla, diğerlerine devam et
+                logger.error(f"Unexpected error processing vcenter {vcenter.id} in get_connection_statuses: {e}", exc_info=True)
                 statuses.append({
                     "vcenter_id": vcenter.id,
                     "vcenter_name": vcenter.environment_name or vcenter.hostname,
@@ -261,7 +299,7 @@ class VCenterService:
                     "connected": False,
                     "status": "Bağlantı Kesik",
                     "version": None,
-                    "error": str(e),
+                    "error": f"Unexpected error: {str(e)}",
                 })
             # Connection pool bağlantıyı yönetir, disconnect etme
         

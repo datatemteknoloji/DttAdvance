@@ -94,7 +94,14 @@ class ConnectionStatusService {
 
     this.isPolling = true;
     try {
-      const response = await api.get<ConnectionStatus[]>('/vcenters/connection-statuses');
+      // Timeout ekle - 10 saniye içinde cevap gelmezse mevcut state'i koru
+      const response = await Promise.race([
+        api.get<ConnectionStatus[]>('/vcenters/connection-statuses'),
+        new Promise<{ data: ConnectionStatus[] }>((_, reject) => 
+          setTimeout(() => reject(new Error('Connection status check timeout')), 10000)
+        )
+      ]) as { data: ConnectionStatus[] };
+      
       const statuses = response.data || [];
       
       // Önceki durumla karşılaştır
@@ -116,7 +123,8 @@ class ConnectionStatusService {
       if (error.response?.status === 401 && error.response?.data?.error_code === 'SESSION_TIMEOUT') {
         throw error; // Hata fırlat, API interceptor logout yapacak
       }
-      // Diğer hatalar için mevcut durumu koru, sadece log'la
+      // CRITICAL: Diğer hatalar için mevcut durumu koru - uygulama çalışmaya devam etmeli
+      // Timeout veya vCenter hatası durumunda mevcut state korunur, uygulama etkilenmez
     } finally {
       this.isPolling = false;
     }
@@ -127,7 +135,14 @@ class ConnectionStatusService {
    */
   async refresh(): Promise<ConnectionStatus[]> {
     try {
-      const response = await api.get<ConnectionStatus[]>('/vcenters/connection-statuses');
+      // Timeout ekle - 10 saniye içinde cevap gelmezse mevcut state'i koru
+      const response = await Promise.race([
+        api.get<ConnectionStatus[]>('/vcenters/connection-statuses'),
+        new Promise<{ data: ConnectionStatus[] }>((_, reject) => 
+          setTimeout(() => reject(new Error('Connection status refresh timeout')), 10000)
+        )
+      ]) as { data: ConnectionStatus[] };
+      
       const statuses = response.data || [];
       
       const disconnectedCount = statuses.filter(s => !s.connected).length;
@@ -148,7 +163,8 @@ class ConnectionStatusService {
       if (error.response?.status === 401 && error.response?.data?.error_code === 'SESSION_TIMEOUT') {
         throw error; // Hata fırlat, API interceptor logout yapacak
       }
-      // Diğer hatalar için mevcut durumu döndür
+      // CRITICAL: Diğer hatalar için mevcut durumu döndür - uygulama çalışmaya devam etmeli
+      // Timeout veya vCenter hatası durumunda mevcut state korunur, uygulama etkilenmez
       return this.currentStatuses;
     }
   }

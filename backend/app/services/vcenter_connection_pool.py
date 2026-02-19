@@ -65,10 +65,11 @@ class VCenterConnectionPool:
     ) -> Optional[PyVmomiAdapter]:
         """
         vCenter için geçerli bir connection al veya oluştur
-        Thread-safe
+        Thread-safe - CRITICAL: Lock sadece cache okuma/yazma için tutulur,
+        connect() sırasında lock serbest bırakılır (13+ saniye bloklama önlenir)
         """
+        # 1. Lock ile cache'den oku
         with self._lock:
-            # Mevcut connection var mı kontrol et
             if vcenter_id in self._connections:
                 connection = self._connections[vcenter_id]
                 if connection.is_valid():
@@ -82,23 +83,26 @@ class VCenterConnectionPool:
                     except Exception as e:
                         logger.warning(f"Error disconnecting old connection for vCenter ID {vcenter_id}: {e}")
                     del self._connections[vcenter_id]
-            
-            # Yeni connection oluştur
-            adapter = PyVmomiAdapter(
-                hostname=hostname,
-                port=port,
-                username=username,
-                password=password,
-                vcenter_id=vcenter_id  # vCenter ID'yi adapter'a geçir
-            )
-            if adapter.connect():
+        
+        # 2. Lock SERBEST - Yeni connection oluştur (bu 10+ saniye sürebilir)
+        # Lock tutulmadığı için diğer vCenter'lar bloklanmaz
+        adapter = PyVmomiAdapter(
+            hostname=hostname,
+            port=port,
+            username=username,
+            password=password,
+            vcenter_id=vcenter_id
+        )
+        if adapter.connect():
+            # 3. Lock ile cache'e yaz
+            with self._lock:
                 connection = VCenterConnection(adapter=adapter, connected_at=datetime.now())
                 self._connections[vcenter_id] = connection
                 logger.info(f"New persistent connection created and cached for vCenter ID: {vcenter_id}")
-                return adapter
-            else:
-                logger.error(f"Failed to create connection for vCenter ID: {vcenter_id}")
-                return None
+            return adapter
+        else:
+            logger.error(f"Failed to create connection for vCenter ID: {vcenter_id}")
+            return None
     
     def invalidate_connection(self, vcenter_id: int):
         """Connection'ı geçersiz kıl ve kapat"""
