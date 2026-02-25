@@ -289,6 +289,8 @@ const VCenterManagement: React.FC = () => {
     try {
       await api.post(`/vcenters/${id}/test-connection`);
       showSnackbar(t('vcenter.connectionSuccess'), 'success');
+      // Cache'i hemen refresh et - backend cache'i güncelledi, frontend state'i de güncelle
+      await refreshConnectionStatus();
     } catch (err: any) {
       const errorMsg = err.response?.data?.detail || t('common.error');
       showSnackbar(`${t('vcenter.connectionFailed')}: ${errorMsg}`, 'error');
@@ -303,6 +305,8 @@ const VCenterManagement: React.FC = () => {
         response.data.message || `${response.data.vms_synced} ${t('vcenter.vmsSynced')}`,
         'success'
       );
+      // Cache'i hemen refresh et - backend cache'i güncelledi, frontend state'i de güncelle
+      await refreshConnectionStatus();
     } catch (err: any) {
       showSnackbar(err.response?.data?.detail || t('vcenter.syncFailed'), 'error');
     } finally {
