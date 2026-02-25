@@ -8,7 +8,7 @@ from app.models.user import User
 from app.models.vcenter import VCenter
 from app.services.vcenter_service import VCenterService
 from app.services.dashboard_cache_service import DashboardCacheService
-from app.services.cache_service import get_json_cache
+from app.services.cache_service import get_json_cache, set_json_cache
 from app.services.prometheus_vmware_config_service import PrometheusVMwareConfigService
 from app.services.vmware_exporter_service import VMwareExporterService
 from app.core.audit import AuditService
@@ -787,6 +787,57 @@ async def sync_single_vcenter(
         vm_service = VMService(db)
         count = vm_service.sync_vms_from_vcenter(vcenter_id)
         
+        # VM sync başarılı - connection status cache'ini güncelle (non-blocking)
+        try:
+            # Adapter'dan connection status'ü al (sync sırasında zaten bağlantı var)
+            adapter = vcenter_service.get_adapter(vcenter, use_cache=True)
+            try:
+                status_info = adapter.get_connection_status()
+                
+                # Cache'den mevcut statuses'i al
+                cache_key = "dashboard:connection_statuses:db"
+                cached = get_json_cache(cache_key)
+                statuses = cached.get("data", []) if cached and isinstance(cached, dict) else []
+                
+                # Bu vCenter'ın status'ünü güncelle
+                updated = False
+                for i, status_item in enumerate(statuses):
+                    if status_item.get("vcenter_id") == vcenter_id:
+                        statuses[i] = {
+                            "vcenter_id": vcenter_id,
+                            "vcenter_name": vcenter.environment_name or vcenter.hostname,
+                            "hostname": vcenter.hostname,
+                            "connected": status_info.get("connected", True),
+                            "status": status_info.get("status", "Bağlı"),
+                            "version": status_info.get("version"),
+                        }
+                        updated = True
+                        break
+                
+                # Eğer statuses'te yoksa ekle
+                if not updated:
+                    statuses.append({
+                        "vcenter_id": vcenter_id,
+                        "vcenter_name": vcenter.environment_name or vcenter.hostname,
+                        "hostname": vcenter.hostname,
+                        "connected": status_info.get("connected", True),
+                        "status": status_info.get("status", "Bağlı"),
+                        "version": status_info.get("version"),
+                    })
+                
+                # Cache'e yaz
+                from datetime import datetime, timezone
+                payload = {
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "data": statuses
+                }
+                set_json_cache(cache_key, payload, ttl_seconds=600)
+            except Exception as status_error:
+                logger.warning(f"Failed to update connection status cache after sync: {status_error}")
+        except Exception as cache_error:
+            # Cache güncelleme hatası - kritik değil, sadece log'la
+            logger.warning(f"Failed to update connection status cache after VM sync: {cache_error}")
+        
         # Audit log
         audit_service = AuditService()
         audit_service.log_action(
@@ -831,6 +882,61 @@ async def test_vcenter_connection(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="vCenter bağlantısı başarısız. Lütfen hostname, port, kullanıcı adı ve şifrenin doğru olduğundan emin olun.",
             )
+        
+        # Test başarılı - connection status cache'ini güncelle (non-blocking)
+        try:
+            vcenter = vcenter_service.get_vcenter_by_id(vcenter_id)
+            if vcenter:
+                # Adapter'dan connection status'ü al
+                adapter = vcenter_service.get_adapter(vcenter, use_cache=False)
+                try:
+                    adapter.connect()
+                    status_info = adapter.get_connection_status()
+                    adapter.disconnect()
+                    
+                    # Cache'den mevcut statuses'i al
+                    cache_key = "dashboard:connection_statuses:db"
+                    cached = get_json_cache(cache_key)
+                    statuses = cached.get("data", []) if cached and isinstance(cached, dict) else []
+                    
+                    # Bu vCenter'ın status'ünü güncelle
+                    updated = False
+                    for i, status_item in enumerate(statuses):
+                        if status_item.get("vcenter_id") == vcenter_id:
+                            statuses[i] = {
+                                "vcenter_id": vcenter_id,
+                                "vcenter_name": vcenter.environment_name or vcenter.hostname,
+                                "hostname": vcenter.hostname,
+                                "connected": status_info.get("connected", True),
+                                "status": status_info.get("status", "Bağlı"),
+                                "version": status_info.get("version"),
+                            }
+                            updated = True
+                            break
+                    
+                    # Eğer statuses'te yoksa ekle
+                    if not updated:
+                        statuses.append({
+                            "vcenter_id": vcenter_id,
+                            "vcenter_name": vcenter.environment_name or vcenter.hostname,
+                            "hostname": vcenter.hostname,
+                            "connected": status_info.get("connected", True),
+                            "status": status_info.get("status", "Bağlı"),
+                            "version": status_info.get("version"),
+                        })
+                    
+                    # Cache'e yaz
+                    from datetime import datetime, timezone
+                    payload = {
+                        "generated_at": datetime.now(timezone.utc).isoformat(),
+                        "data": statuses
+                    }
+                    set_json_cache(cache_key, payload, ttl_seconds=600)
+                except Exception as status_error:
+                    logger.warning(f"Failed to update connection status cache after test: {status_error}")
+        except Exception as cache_error:
+            # Cache güncelleme hatası - kritik değil, sadece log'la
+            logger.warning(f"Failed to update connection status cache after test connection: {cache_error}")
         
         return {"status": "success", "message": "Bağlantı başarılı"}
     except ValueError as e:
@@ -920,14 +1026,17 @@ async def get_critical_alarms(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """En kritik alarm'ları getir (Admin/Customer) - DB/cache'den okur, ASLA canlı vCenter bağlantısı yapmaz"""
+    """En kritik alarm'ları getir (Admin/Customer) - DB/cache'den okur, ASLA canlı vCenter bağlantısı yapmaz
+    
+    Çoklu vCenter desteği: Tüm vCenter'lardan gelen alarm'lar severity'ye göre sıralanır ve limit uygulanır.
+    Her alarm'da vcenter_id ve vcenter_name bilgisi bulunur.
+    """
     cache_service = DashboardCacheService(db)
     try:
-        # DB-based alarm counts kullan (critical alarms da aynı veriden türetilir)
-        alarms = cache_service.get_alarm_counts_from_db()
-        # Critical alarm sayısına göre sırala ve limit uygula
-        critical_alarms = sorted(alarms, key=lambda x: x.get("critical", 0), reverse=True)[:limit]
-        return critical_alarms
+        # Alarm detaylarını cache'den oku (çoklu vCenter desteği ile)
+        # get_critical_alarms_cached() tüm vCenter'lardan alarm'ları toplar, severity'ye göre sıralar ve limit uygular
+        cached = cache_service.get_critical_alarms_cached(limit=limit)
+        return cached.get("data", [])
     except Exception as e:
         logger.error(f"get_critical_alarms failed: {e}", exc_info=True)
         # ASLA canlı vCenter bağlantısı yapılmaz - boş liste döndür
