@@ -244,10 +244,21 @@ export_docker_images() {
         "ghcr.io/zaproxy/zaproxy:stable"
     )
     
+    # Critical images - mutlaka olması gerekenler (offline kurulum için zorunlu)
+    local critical_images=(
+        "python:3.11-slim"
+        "node:20-alpine"
+        "postgres:15-alpine"
+        "redis:7-alpine"
+        "nginx:alpine"
+    )
+    
     local image_file="${OFFLINE_DEPS_DIR}/docker-images/images.txt"
     echo "# Docker images list" > "${image_file}"
     
     local pulled_images=()
+    local failed_images=()
+    
     for image in "${images[@]}"; do
         log "  → Pulling ${image}..."
         set +e  # Temporarily disable exit on error
@@ -258,10 +269,52 @@ export_docker_images() {
         if [ $pull_exit -eq 0 ]; then
             pulled_images+=("${image}")
             echo "${image}" >> "${image_file}"
+            success "Pulled ${image}"
         else
-            warning "Failed to pull ${image} (continuing with available images)"
+            failed_images+=("${image}")
+            warning "Failed to pull ${image}"
         fi
     done
+    
+    # Critical image kontrolü - kritik image'lerden biri başarısızsa hata ver
+    for critical_image in "${critical_images[@]}"; do
+        local is_critical_failed=false
+        for failed_image in "${failed_images[@]}"; do
+            if [ "${failed_image}" = "${critical_image}" ]; then
+                is_critical_failed=true
+                break
+            fi
+        done
+        
+        if [ "$is_critical_failed" = true ]; then
+            error "Critical image failed to pull: ${critical_image}. Cannot proceed without this image."
+            error "Please check your internet connection and Docker registry access."
+            error "Offline package cannot be created without all critical images."
+        fi
+    done
+    
+    # Non-critical image'ler başarısız olduysa warning ver ama devam et
+    if [ ${#failed_images[@]} -gt 0 ]; then
+        local non_critical_failed=()
+        for failed_image in "${failed_images[@]}"; do
+            local is_critical=false
+            for critical_image in "${critical_images[@]}"; do
+                if [ "${failed_image}" = "${critical_image}" ]; then
+                    is_critical=true
+                    break
+                fi
+            done
+            
+            if [ "$is_critical" = false ]; then
+                non_critical_failed+=("${failed_image}")
+            fi
+        done
+        
+        if [ ${#non_critical_failed[@]} -gt 0 ]; then
+            warning "Some non-critical images failed to pull: ${non_critical_failed[*]}"
+            warning "Package will be created without these images"
+        fi
+    fi
     
     if [ ${#pulled_images[@]} -eq 0 ]; then
         error "No Docker images were pulled successfully"
@@ -272,6 +325,7 @@ export_docker_images() {
         # Get size
         local size=$(du -h "${OFFLINE_DEPS_DIR}/docker-images/docker-images.tar" | cut -f1)
         success "Docker images exported (${size})"
+        log "  → Exported images: ${pulled_images[*]}"
     else
         error "Failed to save Docker images"
     fi
