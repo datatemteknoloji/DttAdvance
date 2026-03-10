@@ -126,9 +126,46 @@ load_docker_images() {
     fi
     
     log "  → Loading images from archive..."
-    docker load -i "${images_file}" || error "Failed to load Docker images"
+    local load_output=$(docker load -i "${images_file}" 2>&1)
+    local load_exit=$?
     
-    success "Docker images loaded"
+    if [ $load_exit -ne 0 ]; then
+        error "Failed to load Docker images"
+    fi
+    
+    # Parse loaded images from output
+    echo "$load_output" | grep "Loaded image:" | while read -r line; do
+        log "  → $line"
+    done
+    
+    # Verify required images are loaded
+    log "  → Verifying required images..."
+    local required_images=(
+        "python:3.11-slim"
+        "node:20-alpine"
+        "postgres:15-alpine"
+        "redis:7-alpine"
+        "grafana/grafana:latest"
+        "prom/prometheus:latest"
+        "nginx:alpine"
+        "pryorda/vmware_exporter:latest"
+        "ghcr.io/zaproxy/zaproxy:stable"
+    )
+    
+    local missing_images=()
+    for image in "${required_images[@]}"; do
+        if ! docker image inspect "${image}" &>/dev/null; then
+            missing_images+=("${image}")
+        fi
+    done
+    
+    if [ ${#missing_images[@]} -gt 0 ]; then
+        error "Required images are missing: ${missing_images[*]}"
+        error "Please check docker load output above for errors"
+        error "The offline package may be incomplete. Please regenerate the package."
+    fi
+    
+    success "Docker images loaded and verified"
 }
 
 # Install Python packages (for local development, not needed for Docker build)

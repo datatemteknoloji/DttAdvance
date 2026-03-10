@@ -240,8 +240,8 @@ collect_user_input() {
         exit 1
     fi
     
-    read -p "$(t app_name) [DataCop Enterprise Platform]: " APP_NAME
-    APP_NAME=${APP_NAME:-DataCop Enterprise Platform}
+    read -p "$(t app_name) [DttAdvance Enterprise Platform]: " APP_NAME
+    APP_NAME=${APP_NAME:-DttAdvance Enterprise Platform}
     
     # Validate APP_NAME
     if [ -z "$APP_NAME" ]; then

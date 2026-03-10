@@ -47,6 +47,7 @@ services:
   # Redis
   redis:
     image: redis:7-alpine
+    pull_policy: never  # Offline mode: use only local images, never pull from registry
     container_name: redis
     restart: unless-stopped
     ports:
@@ -152,6 +153,7 @@ services:
         python scripts/wait_for_db.py &&
         alembic upgrade head &&
         python scripts/init_db.py &&
+        (python scripts/init_grafana_vmware.py &) &&
         uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
       "
 

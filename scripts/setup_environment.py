@@ -100,7 +100,7 @@ def main():
     # Application config (preserve existing or use defaults)
     APP_BASE_DIR = existing_env.get("APP_BASE_DIR", "/datacop")
     # Remove quotes from APP_NAME if present
-    app_name_raw = existing_env.get("APP_NAME", "Datacop Enterprise Platform")
+    app_name_raw = existing_env.get("APP_NAME", "DttAdvance Enterprise Platform")
     APP_NAME = app_name_raw.strip('"').strip("'")
     APP_DOMAIN = existing_env.get("APP_DOMAIN", "")
     APP_HOSTNAME = existing_env.get("APP_HOSTNAME", "")

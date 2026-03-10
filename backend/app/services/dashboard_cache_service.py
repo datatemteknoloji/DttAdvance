@@ -16,6 +16,16 @@ logger = get_logger(__name__)
 DASHBOARD_CACHE_TTL = 300  # 5 minutes (for DB read caching)
 
 
+def _get_dashboard_refresh_interval_seconds() -> int:
+    """Dashboard refresh interval in seconds (from settings file). TTL should be >= this to avoid empty cache before next refresh."""
+    try:
+        from app.api.v1.settings.routes import load_settings
+        settings = load_settings()
+        return int(settings.get("dashboard_refresh_interval_minutes", 15) * 60)
+    except Exception:
+        return 900  # 15 min default
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -326,11 +336,12 @@ class DashboardCacheService:
         CRITICAL: Exception durumunda bile çalışmaya devam etmeli.
         vCenter hatası uygulamayı etkilememeli.
         """
+        ttl = _get_dashboard_refresh_interval_seconds()  # >= dashboard refresh interval to avoid "Durum bilinmiyor"
         try:
             statuses = self.vcenter_service.get_connection_statuses()
             cache_key = "dashboard:connection_statuses:db"
             payload = self._wrap(statuses if statuses else [])
-            set_json_cache(cache_key, payload, ttl_seconds=600)  # 10 minutes
+            set_json_cache(cache_key, payload, ttl_seconds=ttl)
         except Exception as e:
             # CRITICAL: Exception durumunda bile çalışmaya devam et
             logger.error(f"refresh_connection_statuses_to_db failed: {e}", exc_info=True)
@@ -338,7 +349,7 @@ class DashboardCacheService:
             try:
                 cache_key = "dashboard:connection_statuses:db"
                 payload = self._wrap([])
-                set_json_cache(cache_key, payload, ttl_seconds=600)
+                set_json_cache(cache_key, payload, ttl_seconds=ttl)
             except Exception as cache_error:
                 logger.error(f"Failed to write empty connection statuses to cache: {cache_error}", exc_info=True)
     
@@ -375,10 +386,10 @@ class DashboardCacheService:
                     "status": "Durum bilinmiyor",
                     "version": None,
                 })
-            # Cache'e yaz (kısa TTL ile - Celery task günceller)
+            # Cache'e yaz (TTL >= dashboard refresh interval - Celery task günceller)
             if statuses:
                 payload = self._wrap(statuses)
-                set_json_cache(cache_key, payload, ttl_seconds=120)  # 2 dakika
+                set_json_cache(cache_key, payload, ttl_seconds=_get_dashboard_refresh_interval_seconds())
             return statuses
         except Exception as e:
             logger.error(f"Failed to get vCenters from DB for fallback statuses: {e}", exc_info=True)
