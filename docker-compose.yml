@@ -88,7 +88,7 @@ services:
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-datacop-internal-token}
       ROOT_PASSWORD: ${ROOT_PASSWORD:-root123}
       ENCRYPTED_ROOT_PASSWORD: ${ENCRYPTED_ROOT_PASSWORD:-}
-      APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
+      APP_NAME: ${APP_NAME:-dttAdvance platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}
       APP_IP: ${APP_IP:-}
@@ -172,7 +172,7 @@ services:
       REACT_APP_HOSTNAME: ${APP_HOSTNAME:-}
       REACT_APP_IP: ${APP_IP:-}
       REACT_APP_DOMAIN: ${APP_DOMAIN:-}
-      REACT_APP_APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
+      REACT_APP_APP_NAME: ${APP_NAME:-dttAdvance platform}
     volumes:
       - ${APP_BASE_DIR:-/datacop}/frontend:/app
       - /app/node_modules
@@ -200,7 +200,7 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
+      APP_NAME: ${APP_NAME:-dttAdvance platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}
       APP_IP: ${APP_IP:-}
@@ -234,7 +234,7 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      APP_NAME: ${APP_NAME:-DataCop Enterprise Platform}
+      APP_NAME: ${APP_NAME:-dttAdvance platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}
       APP_IP: ${APP_IP:-}

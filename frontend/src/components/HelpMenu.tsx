@@ -51,7 +51,7 @@ const HelpMenu: React.FC<HelpMenuProps> = ({ collapsed = false, isCustomer = fal
         console.error('Failed to load app info:', err);
         // Set default values if API fails
         setAppInfo({
-          app_name: 'DttAdvance Enterprise Platform',
+          app_name: 'dttAdvance platform',
           app_version: '1.0.0',
         });
       }

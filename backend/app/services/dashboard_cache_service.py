@@ -1,3 +1,4 @@
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, List
 
@@ -5,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from app.core.logging import get_logger
-from app.services.cache_service import get_json_cache, set_json_cache
+from app.services.cache_service import get_json_cache, set_json_cache, try_set_lock
 from app.services.vcenter_service import VCenterService
 from app.models.dashboard import VCenterSummary, VCenterAlarmCount, VMPerformanceMetric, VMTopTalker
 from app.models.vcenter import VCenter
@@ -357,21 +358,36 @@ class DashboardCacheService:
         """DB'den connection statuses oku (cache'ten)
         
         CRITICAL: Cache'deki veriler ne olursa olsun (tüm vCenter'lar disconnected bile olsa)
-        direkt döndür. Yeniden bağlanma denemesi ASLA bu endpoint'te yapılmaz.
-        Refresh sadece Celery periodic task ile yapılır.
+        direkt döndür. Yeniden bağlanma denemesi ASLA bu endpoint'te senkron yapılmaz.
         
-        Eski mantık: Tüm vCenter'lar disconnected → refresh → 13 saniye bekleme → uygulama kilitleniyor
-        Yeni mantık: Cache ne diyorsa onu döndür. Cache boşsa DB'den vCenter kayıtlarını disconnected olarak döndür.
+        Cache boşsa: Fallback döndür + tek seferlik arka planda refresh tetikle (lock ile).
+        Böylece ilk açılışta "Durum bilinmiyor" kısa süre sonra veya Retry ile düzelir.
         """
         cache_key = "dashboard:connection_statuses:db"
+        lock_key = "dashboard:connection_statuses:refresh_lock"
+        lock_ttl_seconds = 60  # Aynı anda birden fazla refresh önlenir
+
         cached = get_json_cache(cache_key)
         if cached and isinstance(cached, dict) and cached.get("data") is not None:
-            # Cache'de ne varsa döndür - ALL disconnected bile olsa
-            # Refresh sadece Celery task'ları ile yapılır, API endpoint'te ASLA
             return cached.get("data", [])
-        
-        # Cache tamamen boş - DB'den vCenter kayıtlarını al ve disconnected olarak döndür
-        # Bu ASLA vCenter'a bağlanmaz, sadece DB'den kayıtları okur
+
+        # Cache boş - fallback oluştur ve (lock alınabiliyorsa) arka planda refresh tetikle
+        def _refresh_in_background() -> None:
+            from app.core.database import SessionLocal
+            db = SessionLocal()
+            try:
+                DashboardCacheService(db).refresh_connection_statuses_to_db()
+                logger.info("Connection status cache populated by lazy refresh")
+            except Exception as e:
+                logger.error(f"Lazy refresh_connection_statuses_to_db failed: {e}", exc_info=True)
+            finally:
+                db.close()
+
+        if try_set_lock(lock_key, "1", lock_ttl_seconds):
+            thread = threading.Thread(target=_refresh_in_background, daemon=True)
+            thread.start()
+
+        # Fallback: DB'den vCenter listesi, connected=False, status="Durum bilinmiyor"
         try:
             from app.repositories.vcenter_repository import VCenterRepository
             vcenter_repo = VCenterRepository(self.db)
@@ -386,7 +402,6 @@ class DashboardCacheService:
                     "status": "Durum bilinmiyor",
                     "version": None,
                 })
-            # Cache'e yaz (TTL >= dashboard refresh interval - Celery task günceller)
             if statuses:
                 payload = self._wrap(statuses)
                 set_json_cache(cache_key, payload, ttl_seconds=_get_dashboard_refresh_interval_seconds())

@@ -79,7 +79,7 @@ const AdminDashboard: React.FC = () => {
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [appName, setAppName] = useState<string>(() => {
     // Get app_name from localStorage, fallback to default
-    return localStorage.getItem('app_name') || 'DttAdvance Enterprise Platform';
+    return localStorage.getItem('app_name') || 'dttAdvance platform';
   });
   
   // Authentication kontrolü - defense in depth (ProtectedRoute ile birlikte)

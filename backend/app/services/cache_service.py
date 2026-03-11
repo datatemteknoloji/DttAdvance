@@ -46,6 +46,15 @@ def delete_json_cache(key: str) -> None:
         logger.warning(f"delete_json_cache failed for key={key}: {e}")
 
 
+def try_set_lock(key: str, value: str = "1", ttl_seconds: int = 60) -> bool:
+    """Set a lock key only if it does not exist (NX). Returns True if lock was acquired."""
+    try:
+        return bool(redis_client.set(key, value, nx=True, ex=ttl_seconds))
+    except Exception as e:
+        logger.warning(f"try_set_lock failed for key={key}: {e}")
+        return False
+
+
 
 
 

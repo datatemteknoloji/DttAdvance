@@ -45,7 +45,7 @@ describe('HelpMenu', () => {
     // Default API response
     (mockApiGet as jest.Mock).mockResolvedValue({
       data: {
-        app_name: 'DttAdvance Enterprise Platform',
+        app_name: 'dttAdvance platform',
         app_version: '1.0.0',
       },
     });
@@ -92,7 +92,7 @@ describe('HelpMenu', () => {
       await user.click(helpButton);
       
       await waitFor(() => {
-        expect(screen.getByText('DttAdvance Enterprise Platform')).toBeInTheDocument();
+        expect(screen.getByText('dttAdvance platform')).toBeInTheDocument();
         expect(screen.getByText(/Version/i)).toBeInTheDocument();
       });
     }

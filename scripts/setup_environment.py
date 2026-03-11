@@ -100,7 +100,7 @@ def main():
     # Application config (preserve existing or use defaults)
     APP_BASE_DIR = existing_env.get("APP_BASE_DIR", "/datacop")
     # Remove quotes from APP_NAME if present
-    app_name_raw = existing_env.get("APP_NAME", "DttAdvance Enterprise Platform")
+    app_name_raw = existing_env.get("APP_NAME", "dttAdvance platform")
     APP_NAME = app_name_raw.strip('"').strip("'")
     APP_DOMAIN = existing_env.get("APP_DOMAIN", "")
     APP_HOSTNAME = existing_env.get("APP_HOSTNAME", "")
@@ -220,7 +220,7 @@ def main():
     
     with open(env_file, 'w') as f:
         f.write("# ============================================================================\n")
-        f.write("# DataCop Enterprise Platform - Environment Variables\n")
+        f.write("# dttAdvance platform - Environment Variables\n")
         f.write("# Generated automatically by environment setup script (scripts/setup_environment.py)\n")
         from datetime import datetime
         f.write(f"# Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")

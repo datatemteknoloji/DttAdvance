@@ -38,7 +38,7 @@ def resolve_path_template(template: str, context: Optional[Dict[str, str]] = Non
         context['APP_BASE_DIR'] = os.getenv('APP_BASE_DIR', '/datacop')
     
     if 'APP_NAME_NORMALIZED' not in context:
-        app_name = os.getenv('APP_NAME', 'DataCop Enterprise Platform')
+        app_name = os.getenv('APP_NAME', 'dttAdvance platform')
         context['APP_NAME_NORMALIZED'] = normalize_app_name_for_path(app_name)
     
     if 'APP_HOSTNAME' not in context:
@@ -74,7 +74,7 @@ def get_path_config() -> Dict[str, str]:
         Dict[str, str]: Dictionary of path configuration keys and resolved paths
     """
     app_base_dir = os.getenv('APP_BASE_DIR', '/datacop')
-    app_name = os.getenv('APP_NAME', 'DataCop Enterprise Platform')
+    app_name = os.getenv('APP_NAME', 'dttAdvance platform')
     app_name_normalized = normalize_app_name_for_path(app_name)
     
     context = {

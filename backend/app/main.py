@@ -433,7 +433,7 @@ app.include_router(websocket_router)
 @app.get("/")
 async def root():
     return {
-        "message": "DataCop Enterprise Platform API",
+        "message": f"{settings.APP_NAME} API",
         "version": settings.APP_VERSION,
     }
 
