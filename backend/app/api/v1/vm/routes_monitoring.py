@@ -1,37 +1,70 @@
-"""VM Monitoring endpoints for Customer Panel"""
+"""VM Monitoring endpoints (admin panel only)."""
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from typing import Optional
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
+import httpx
+import os
+import logging
+
 from app.core.database import get_db
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_admin
 from app.models.user import User
 from app.services.vm_service import VMService
 from app.core.logging import get_logger
-from datetime import datetime, timedelta
-import httpx
-import os
-import re
-import logging
+from app.api.v1.vm.routes_monitoring_helpers import (
+    fetch_vm_metric_series,
+    get_metric_unit,
+    prometheus_health_check,
+)
 
-# Disable httpx HTTP request logging (too verbose)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 router = APIRouter()
 logger = get_logger(__name__)
 
+FILTER_LABEL_CAP = 500
+
+
+def _escape_promql_label_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+async def fetch_vm_names_for_esxi_host(prometheus_url: str, host_name: str) -> List[str]:
+    """Prometheus VM metriklerinden host_name ile eşleşen vm_name değerleri (exporter sürümüne göre metrik değişebilir)."""
+    esc = _escape_promql_label_value(host_name.strip())
+    base = prometheus_url.rstrip("/")
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        for metric in ("vmware_vm_power_state", "vmware_vm_cpu_usage_average"):
+            matcher = f'{metric}{{host_name="{esc}"}}'
+            resp = await client.get(
+                f"{base}/api/v1/label/vm_name/values",
+                params=[("match[]", matcher)],
+            )
+            if resp.status_code != 200:
+                logger.warning("Prometheus vm_name/values for host (%s): HTTP %s", metric, resp.status_code)
+                continue
+            data = resp.json()
+            if data.get("status") != "success":
+                continue
+            names = list(data.get("data") or [])
+            if names:
+                return names
+    return []
+
 
 @router.get("/monitoring/vcenters")
 async def get_authorized_vcenters_for_monitoring(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
 ):
-    """Customer'ın yetkili olduğu vCenter listesini döndür"""
+    """Admin: yetkili VM'lerden türetilen vCenter listesi."""
     try:
         vm_service = VMService(db)
         authorized_vms = vm_service.get_all_vms(user=current_user)
-        
-        # VM'lerden unique vCenter'ları çıkar
-        vcenters = {}
+
+        vcenters: Dict[int, Dict[str, Any]] = {}
         for vm in authorized_vms:
             if vm.vcenter:
                 vcenter_id = vm.vcenter.id
@@ -42,10 +75,8 @@ async def get_authorized_vcenters_for_monitoring(
                         "name": vcenter_name,
                         "environment_name": vm.vcenter.environment_name,
                     }
-        
-        return {
-            "vcenters": list(vcenters.values())
-        }
+
+        return {"vcenters": list(vcenters.values())}
     except Exception as e:
         logger.error(f"Yetkili vCenter listesi alınırken hata: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -54,50 +85,80 @@ async def get_authorized_vcenters_for_monitoring(
 @router.get("/monitoring/authorized-vms")
 async def get_authorized_vms_for_monitoring(
     vcenter_ids: Optional[str] = Query(None, description="Filter by vCenter IDs (comma-separated)"),
-    power_state: Optional[str] = Query(None, description="Filter by power state (poweredOn, poweredOff, etc.). Default: only poweredOn"),
+    power_state: Optional[str] = Query(None, description="Filter by power state"),
+    host: Optional[str] = Query(None, description="ESXi host name (Prometheus host_name); narrows VMs to this host"),
+    page: int = Query(1, ge=1, description="Page number (1-based)"),
+    page_size: int = Query(50, ge=1, le=200, description="Page size"),
+    q: Optional[str] = Query(None, description="VM name search (case-insensitive contains)"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
 ):
-    """Customer'ın yetkili olduğu VM listesini döndür (opsiyonel vCenter ve power state filtresi ile)"""
+    """Admin: sayfalı VM listesi + toplam sayı."""
     try:
+        # ESXi host seçilmeden VM listelenmez (admin VM Monitoring akışı).
+        if not (host and host.strip()):
+            return {"total": 0, "page": page, "page_size": page_size, "vms": []}
+
         from app.models.vm import PowerState
-        
+
         vm_service = VMService(db)
         authorized_vms = vm_service.get_all_vms(user=current_user)
-        
-        # vCenter filtresi uygula
+
         if vcenter_ids:
             try:
-                vcenter_id_list = [int(id.strip()) for id in vcenter_ids.split(',') if id.strip()]
+                vcenter_id_list = [int(x.strip()) for x in vcenter_ids.split(",") if x.strip()]
                 if vcenter_id_list:
                     authorized_vms = [vm for vm in authorized_vms if vm.vcenter and vm.vcenter.id in vcenter_id_list]
             except ValueError:
-                # Geçersiz format, filtreleme yapma
                 pass
-        
-        # Power state filtresi uygula (sadece parametre gönderildiğinde)
-        # NOT: Default filtreleme yok, frontend'den power_state parametresi gönderilmediğinde tüm VM'ler döner
+
         if power_state:
             try:
-                # Kullanıcı belirli bir power state istedi
                 target_state = PowerState(power_state)
                 authorized_vms = [vm for vm in authorized_vms if vm.power_state == target_state]
             except ValueError:
-                # Geçersiz power state, filtreleme yapma
                 pass
-        
+
+        vm_list = [vm for vm in authorized_vms if vm.name]
+
+        if host and host.strip():
+            prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
+            try:
+                prom_vm_names = await fetch_vm_names_for_esxi_host(prometheus_url, host.strip())
+            except Exception as e:
+                logger.warning("Host filter Prometheus error: %s", e)
+                prom_vm_names = []
+            allowed = {n.lower() for n in prom_vm_names if n}
+            if allowed:
+                vm_list = [vm for vm in vm_list if vm.name and vm.name.lower() in allowed]
+            else:
+                vm_list = []
+
+        if q and q.strip():
+            ql = q.strip().lower()
+            vm_list = [vm for vm in vm_list if vm.name and ql in vm.name.lower()]
+
+        vm_list.sort(key=lambda x: (x.name or "").lower())
+        total = len(vm_list)
+        start = (page - 1) * page_size
+        page_vms = vm_list[start : start + page_size]
+
         return {
+            "total": total,
+            "page": page,
+            "page_size": page_size,
             "vms": [
                 {
                     "id": vm.id,
                     "name": vm.name,
                     "vcenter_id": vm.vcenter.id if vm.vcenter else None,
-                    "vcenter_name": vm.vcenter.vcenter_name if vm.vcenter and vm.vcenter.vcenter_name else (vm.vcenter.environment_name if vm.vcenter else None),
+                    "vcenter_name": vm.vcenter.vcenter_name
+                    if vm.vcenter and vm.vcenter.vcenter_name
+                    else (vm.vcenter.environment_name if vm.vcenter else None),
                     "power_state": vm.power_state.value if vm.power_state else None,
                 }
-                for vm in authorized_vms
-                if vm.name
-            ]
+                for vm in page_vms
+            ],
         }
     except Exception as e:
         logger.error(f"Yetkili VM listesi alınırken hata: {e}")
@@ -106,472 +167,160 @@ async def get_authorized_vms_for_monitoring(
 
 @router.get("/monitoring/filters")
 async def get_monitoring_filters(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
 ):
-    """Datacenter, Host, Datastore listesini döndür (Prometheus'tan)"""
+    """Datacenter, Host, Datastore listeleri (Prometheus); büyük ortamlarda boyut sınırlı."""
+    prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
     try:
-        # VMware Prometheus container'ına bağlan
-        prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
-        
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                # Datacenter listesi - Prometheus label values endpoint kullan
-                datacenters = []
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            datacenters: List[str] = []
+            hosts: List[str] = []
+            datastores: List[str] = []
+
+            for label, target in [
+                ("dc_name", "datacenters"),
+                ("host_name", "hosts"),
+                ("ds_name", "datastores"),
+            ]:
                 try:
-                    dc_response = await client.get(
-                        f"{prometheus_url}/api/v1/label/dc_name/values"
-                    )
-                    if dc_response.status_code == 200:
-                        dc_data = dc_response.json()
-                        if dc_data.get("status") == "success":
-                            datacenters = dc_data.get("data", [])
-                        else:
-                            logger.warning(f"Datacenter listesi alınamadı: {dc_data.get('error', 'Bilinmeyen hata')}")
+                    resp = await client.get(f"{prometheus_url}/api/v1/label/{label}/values")
+                    if resp.status_code == 200:
+                        jd = resp.json()
+                        if jd.get("status") == "success":
+                            data = jd.get("data", [])
+                            if target == "datacenters":
+                                datacenters = data
+                            elif target == "hosts":
+                                hosts = data
+                            else:
+                                datastores = data
                 except httpx.ConnectError:
-                    logger.warning(f"Prometheus'a bağlanılamadı (datacenter): {prometheus_url}")
+                    logger.warning(f"Prometheus label {label}: connect error")
                 except Exception as e:
-                    logger.warning(f"Datacenter listesi alınamadı: {e}")
-                
-                # Host listesi
-                hosts = []
-                try:
-                    host_response = await client.get(
-                        f"{prometheus_url}/api/v1/label/host_name/values"
-                    )
-                    if host_response.status_code == 200:
-                        host_data = host_response.json()
-                        if host_data.get("status") == "success":
-                            hosts = host_data.get("data", [])
-                        else:
-                            logger.warning(f"Host listesi alınamadı: {host_data.get('error', 'Bilinmeyen hata')}")
-                except httpx.ConnectError:
-                    logger.warning(f"Prometheus'a bağlanılamadı (host): {prometheus_url}")
-                except Exception as e:
-                    logger.warning(f"Host listesi alınamadı: {e}")
-                
-                # Datastore listesi
-                datastores = []
-                try:
-                    ds_response = await client.get(
-                        f"{prometheus_url}/api/v1/label/ds_name/values"
-                    )
-                    if ds_response.status_code == 200:
-                        ds_data = ds_response.json()
-                        if ds_data.get("status") == "success":
-                            datastores = ds_data.get("data", [])
-                        else:
-                            logger.warning(f"Datastore listesi alınamadı: {ds_data.get('error', 'Bilinmeyen hata')}")
-                except httpx.ConnectError:
-                    logger.warning(f"Prometheus'a bağlanılamadı (datastore): {prometheus_url}")
-                except Exception as e:
-                    logger.warning(f"Datastore listesi alınamadı: {e}")
-                
-                return {
-                    "datacenters": sorted(list(set(datacenters))),
-                    "hosts": sorted(list(set(hosts))),
-                    "datastores": sorted(list(set(datastores))),
-                }
-        except httpx.ConnectError as e:
-            logger.error(f"Prometheus'a bağlanılamadı: {prometheus_url}, Hata: {e}")
+                    logger.warning(f"Prometheus label {label}: {e}")
+
+            def cap_sorted(lst: List[str]) -> List[str]:
+                s = sorted(set(lst))
+                return s[:FILTER_LABEL_CAP]
+
             return {
-                "datacenters": [],
-                "hosts": [],
-                "datastores": [],
+                "datacenters": cap_sorted(datacenters),
+                "hosts": cap_sorted(hosts),
+                "datastores": cap_sorted(datastores),
             }
+    except httpx.ConnectError as e:
+        logger.error(f"Prometheus filters: {e}")
+        return {"datacenters": [], "hosts": [], "datastores": []}
     except Exception as e:
-        logger.error(f"Filter listesi alınırken hata: {e}", exc_info=True)
-        return {
-            "datacenters": [],
-            "hosts": [],
-            "datastores": [],
-        }
+        logger.error(f"Filter listesi: {e}", exc_info=True)
+        return {"datacenters": [], "hosts": [], "datastores": []}
 
 
 @router.get("/monitoring/metrics/{vm_name}")
 async def get_vm_metrics_for_monitoring(
     vm_name: str,
-    metric_type: str = Query(..., description="Metric type: cpu_usage, memory_usage, etc."),
-    time_range: str = Query("1h", description="Time range: 5m, 15m, 30m, 1h, 3h, 6h, 12h, 24h, 2d, 7d"),
-    datastores: Optional[str] = Query(None, description="Filter by datastores (comma-separated)"),
-    vcenter_id: Optional[int] = Query(None, description="Filter by vCenter ID (optional)"),
+    metric_type: str = Query(..., description="Metric type"),
+    time_range: str = Query("1h"),
+    datastores: Optional[str] = Query(None),
+    vcenter_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
 ):
-    """VM metriklerini Prometheus'tan çek ve JSON formatında döndür"""
-    try:
-        # 1. VM yetkisi kontrolü
-        vm_service = VMService(db)
-        authorized_vms = vm_service.get_all_vms(user=current_user)
-        logger.debug(f"VM metrics request: user={current_user.username}, vm_name={vm_name}, vcenter_id={vcenter_id}, authorized_vms_count={len(authorized_vms)}")
-        
-        # VM name eşleşmesi (case-insensitive)
-        vm = next((v for v in authorized_vms if v.name.lower() == vm_name.lower()), None)
-        
-        if not vm:
-            # Debug: Yetkili VM isimlerini logla
-            authorized_vm_names = [v.name for v in authorized_vms[:10]]  # İlk 10'unu göster
-            logger.warning(f"VM not found or no access: user={current_user.username}, vm_name={vm_name}, authorized_vms_sample={authorized_vm_names}")
-            raise HTTPException(
-                status_code=404,
-                detail="VM bulunamadı veya erişim yetkiniz yok"
-            )
-        
-        # VM name'i Prometheus için kullan (exact match yerine case-insensitive veya regex kullanabiliriz)
-        # Prometheus'ta VM name'in nasıl saklandığını kontrol etmek için önce exact match deneyelim
-        prometheus_vm_name = vm.name  # DB'deki exact name'i kullan
-        logger.debug(f"VM name mapping: DB name='{vm.name}', Requested name='{vm_name}', Using for Prometheus='{prometheus_vm_name}'")
-        
-        # 2. vCenter ID kontrolü (eğer parametre gönderilmişse)
-        if vcenter_id is not None:
-            if not vm.vcenter:
-                logger.warning(f"VM has no vCenter: vm_name={vm_name}, vm_id={vm.id}, requested_vcenter_id={vcenter_id}")
-                raise HTTPException(
-                    status_code=400,
-                    detail="VM'nin vCenter bilgisi bulunamadı"
-                )
-            
-            if vm.vcenter.id != vcenter_id:
-                logger.warning(f"VM vCenter mismatch: vm_name={vm_name}, vm_id={vm.id}, vm_vcenter_id={vm.vcenter.id}, requested_vcenter_id={vcenter_id}")
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"VM seçilen vCenter'a ({vcenter_id}) ait değil. VM'nin vCenter ID'si: {vm.vcenter.id}"
-                )
-        
-        logger.debug(f"VM found: {vm.name} (ID: {vm.id}, vCenter ID: {vm.vcenter.id if vm.vcenter else None}), proceeding with metrics query")
-        
-        # VM name'i Prometheus için kullan (exact match yerine case-insensitive veya regex kullanabiliriz)
-        # Prometheus'ta VM name'in nasıl saklandığını kontrol etmek için önce exact match deneyelim
-        prometheus_vm_name = vm.name  # DB'deki exact name'i kullan
-        logger.debug(f"VM name mapping: DB name='{vm.name}', Requested name='{vm_name}', Using for Prometheus='{prometheus_vm_name}'")
-        
-        # 2. Zaman aralığını hesapla
-        time_ranges = {
-            "5m": timedelta(minutes=5),
-            "15m": timedelta(minutes=15),
-            "30m": timedelta(minutes=30),
-            "1h": timedelta(hours=1),
-            "3h": timedelta(hours=3),
-            "6h": timedelta(hours=6),
-            "12h": timedelta(hours=12),
-            "24h": timedelta(hours=24),
-            "2d": timedelta(days=2),
-            "7d": timedelta(days=7),
-        }
-        delta = time_ranges.get(time_range, timedelta(hours=1))
-        end_time = datetime.now()
-        start_time = end_time - delta
-        
-        # Step hesapla (zaman aralığına göre)
-        if delta.total_seconds() <= 1800:  # 30 dakika veya daha az
-            step = "15s"
-        elif delta.total_seconds() <= 3600:  # 1 saat veya daha az
-            step = "30s"
-        elif delta.total_seconds() <= 21600:  # 6 saat veya daha az
-            step = "1m"
-        elif delta.total_seconds() <= 86400:  # 24 saat veya daha az
-            step = "5m"
-        else:  # 24 saatten fazla
-            step = "15m"
-        
-        # 3. Prometheus query'leri - Grafana'daki tüm metrikler
-        # Label filtreleri - VM name'i DB'den alınan exact name ile kullan
-        # Prometheus'ta case-sensitive olabilir, bu yüzden exact name kullanıyoruz
-        base_label_filters = [f'vm_name="{prometheus_vm_name}"']
-        
-        # vCenter ID label filtresi ekle (Prometheus scrape config'inde her vCenter için vcenter_id label'ı var)
-        if vm.vcenter and vm.vcenter.id:
-            base_label_filters.append(f'vcenter_id="{vm.vcenter.id}"')
-            logger.debug(f"Adding vCenter ID filter: vcenter_id={vm.vcenter.id}")
-        
-        logger.debug(f"Prometheus base label filter: {base_label_filters}")
-        
-        # Datastore filtresi sadece disk metrikleri için geçerlidir (disk metriklerinde ds_name label'ı var)
-        # CPU, Memory, Network metriklerinde ds_name label'ı yok, bu yüzden bu metriklerde filtre kullanılmamalı
-        label_filter_str = "{" + ",".join(base_label_filters) + "}"
-        
-        # Disk metrikleri için datastore filtresi ekle
-        disk_label_filters = base_label_filters.copy()
-        if datastores:
-            try:
-                datastore_list = [ds.strip() for ds in datastores.split(',') if ds.strip()]
-                if datastore_list:
-                    # Prometheus'ta OR koşulu için regex kullan
-                    ds_regex = '|'.join([f'^{re.escape(ds)}$' for ds in datastore_list])
-                    disk_label_filters.append(f'ds_name=~"{ds_regex}"')
-                    logger.debug(f"Adding datastore filter for disk metrics: {datastore_list}")
-            except Exception as e:
-                logger.warning(f"Datastore filtresi uygulanamadı: {e}")
-        
-        disk_label_filter_str = "{" + ",".join(disk_label_filters) + "}"
-        
-        queries = {
-            # CPU Metrikleri
-            "cpu_usage": f'avg(vmware_vm_cpu_usage_average{label_filter_str})',
-            "cpu_usage_percent": f'avg(vmware_vm_cpu_usage_average{label_filter_str})',  # CPU usage zaten yüzde olarak geliyor
-            "cpu_usage_mhz": f'avg(vmware_vm_cpu_usagemhz_average{label_filter_str})',
-            "cpu_ready": f'avg(vmware_vm_cpu_ready_summation{label_filter_str})',
-            "cpu_scheduler_ready": f'avg(vmware_vm_cpu_ready_summation{label_filter_str})',
-            "cpu_scheduler_costop": f'avg(vmware_vm_cpu_costop_summation{label_filter_str})',
-            "cpu_scheduler_limited": f'avg(vmware_vm_cpu_maxlimited_summation{label_filter_str})',
-            
-            # Memory Metrikleri
-            "memory_usage": f'avg(vmware_vm_mem_consumed_average{label_filter_str})',
-            "memory_usage_percent": f'avg(vmware_vm_mem_usage_average{label_filter_str})',
-            "swap_usage": f'avg(vmware_vm_mem_swapped_average{label_filter_str})',
-            
-            # Disk Metrikleri (datastore filtresi dahil)
-            "disk_latency_max": f'max(vmware_vm_disk_maxTotalLatency_latest{disk_label_filter_str})',
-            "disk_throughput_read": f'avg(vmware_vm_disk_read_average{disk_label_filter_str})',
-            "disk_throughput_write": f'avg(vmware_vm_disk_write_average{disk_label_filter_str})',
-            "disk_capacity": f'avg(vmware_vm_guest_disk_capacity{disk_label_filter_str})',
-            "disk_free": f'avg(vmware_vm_guest_disk_free{disk_label_filter_str})',
-            
-            # Network Metrikleri
-            "network_broadcast": f'sum(vmware_vm_net_broadcastRx_summation{label_filter_str}) + sum(vmware_vm_net_broadcastTx_summation{label_filter_str})',
-            "network_multicast": f'sum(vmware_vm_net_multicastRx_summation{label_filter_str}) + sum(vmware_vm_net_multicastTx_summation{label_filter_str})',
-            "network_in": f'avg(vmware_vm_net_received_average{label_filter_str})',
-            "network_out": f'avg(vmware_vm_net_transmitted_average{label_filter_str})',
-        }
-        
-        query = queries.get(metric_type)
-        if not query:
+    """Tek VM tek metrik (geriye dönük uyumluluk)."""
+    vm_service = VMService(db)
+    authorized_vms = vm_service.get_all_vms(user=current_user)
+    vm = next((v for v in authorized_vms if v.name and v.name.lower() == vm_name.lower()), None)
+    if not vm:
+        raise HTTPException(status_code=404, detail="VM bulunamadı veya erişim yetkiniz yok")
+
+    if vcenter_id is not None:
+        if not vm.vcenter:
+            raise HTTPException(status_code=400, detail="VM'nin vCenter bilgisi bulunamadı")
+        if vm.vcenter.id != vcenter_id:
             raise HTTPException(
                 status_code=400,
-                detail=f"Geçersiz metrik tipi: {metric_type}"
+                detail=f"VM seçilen vCenter'a ({vcenter_id}) ait değil.",
             )
-        
-        # 4. Prometheus'tan metrikleri çek (VMware Prometheus)
-        prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
-        
-        # Debug: Query bilgilerini logla (sadece debug seviyesinde, normal operasyon için gereksiz)
-        logger.debug(f"Prometheus query başlatılıyor: VM={vm_name}, Metric={metric_type}, Query={query}, URL={prometheus_url}, TimeRange={time_range}")
-        
-        # Önce Prometheus bağlantısını test et
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as test_client:
-                health_response = await test_client.get(f"{prometheus_url}/-/healthy")
-                if health_response.status_code != 200:
-                    logger.error(f"Prometheus-vmware health check failed: {health_response.status_code}")
-                    raise HTTPException(
-                        status_code=503,
-                        detail=f"Prometheus-vmware servisi sağlıksız (status: {health_response.status_code})"
-                    )
-        except httpx.ConnectError as e:
-            logger.error(f"Prometheus-vmware'a bağlanılamadı: {prometheus_url}, Hata: {e}")
-            raise HTTPException(
-                status_code=503,
-                detail=f"Prometheus-vmware servisine bağlanılamadı: {prometheus_url}. Container'ın çalıştığından emin olun."
-            )
-        except httpx.TimeoutException as e:
-            logger.error(f"Prometheus-vmware health check timeout: {prometheus_url}")
-            raise HTTPException(
-                status_code=503,
-                detail=f"Prometheus-vmware servisi yanıt vermiyor: {prometheus_url}. Container'ın çalıştığından ve erişilebilir olduğundan emin olun."
-            )
-        except Exception as e:
-            logger.warning(f"Prometheus-vmware health check hatası (devam ediliyor): {e}")
-        
-        try:
-            # Timeout'u 15 saniye olarak azalt (Prometheus yavaşsa daha hızlı hata döner)
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                response = await client.get(
-                    f"{prometheus_url}/api/v1/query_range",
-                    params={
-                        "query": query,
-                        "start": start_time.timestamp(),
-                        "end": end_time.timestamp(),
-                        "step": step
-                    }
+
+    prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
+    try:
+        await prometheus_health_check(prometheus_url)
+    except ConnectionError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except httpx.ConnectError as e:
+        raise HTTPException(status_code=503, detail=f"Prometheus-vmware bağlanamadı: {e}")
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=503, detail="Prometheus-vmware health timeout")
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        result = await fetch_vm_metric_series(vm, metric_type, time_range, datastores, client, prometheus_url)
+    if result.get("error") == "invalid_metric_type":
+        raise HTTPException(status_code=400, detail=f"Geçersiz metrik tipi: {metric_type}")
+    return result
+
+
+class MetricsBatchRequest(BaseModel):
+    vm_names: List[str] = Field(..., min_length=1, max_length=32)
+    metric_types: List[str] = Field(..., min_length=1, max_length=24)
+    time_range: str = "1h"
+    datastores: Optional[str] = None
+
+
+@router.post("/monitoring/metrics/batch")
+async def post_vm_metrics_batch(
+    body: MetricsBatchRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Birden fazla VM ve metrik tipi için tek istekte sonuçlar."""
+    import asyncio
+
+    vm_service = VMService(db)
+    authorized_vms = vm_service.get_all_vms(user=current_user)
+    by_name = {v.name.lower(): v for v in authorized_vms if v.name}
+
+    prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
+    try:
+        await prometheus_health_check(prometheus_url)
+    except ConnectionError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except httpx.ConnectError as e:
+        raise HTTPException(status_code=503, detail=f"Prometheus-vmware bağlanamadı: {e}")
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=503, detail="Prometheus-vmware health timeout")
+
+    sem = asyncio.Semaphore(16)
+
+    async def run_batch(client: httpx.AsyncClient):
+        async def one(vm_name: str, mtype: str):
+            vm = by_name.get(vm_name.strip().lower())
+            if not vm:
+                return (vm_name, mtype, None)
+            async with sem:
+                r = await fetch_vm_metric_series(
+                    vm, mtype, body.time_range, body.datastores, client, prometheus_url
                 )
-                
-                # HTTP status kontrolü
-                if response.status_code != 200:
-                    logger.error(f"Prometheus HTTP hatası: {response.status_code}, Response: {response.text[:500]}")
-                    raise HTTPException(
-                        status_code=500,
-                        detail=f"Prometheus HTTP hatası: {response.status_code}"
-                    )
-                
-                data = response.json()
-                
-                # Prometheus response status kontrolü
-                if data.get("status") != "success":
-                    error_type = data.get("errorType", "unknown")
-                    error_msg = data.get("error", "Bilinmeyen hata")
-                    logger.error(f"Prometheus query hatası: {error_type} - {error_msg}, Query: {query}, VM: {vm_name}")
-                    raise HTTPException(
-                        status_code=500,
-                        detail=f"Prometheus query hatası: {error_type} - {error_msg}"
-                    )
-                
-                # 5. Plotly için formatla
-                result = data.get("data", {}).get("result", [])
-                
-                # Debug: Sonuç bilgilerini logla (sadece debug seviyesinde, normal operasyon için gereksiz)
-                logger.debug(f"Prometheus query sonucu: VM={vm_name}, Metric={metric_type}, ResultCount={len(result)}")
-                
-                if not result:
-                    logger.warning(f"Prometheus'tan veri dönmedi: VM={vm_name} (Prometheus name: {prometheus_vm_name}), Metric={metric_type}, Query={query}, LabelFilter={label_filter_str}, TimeRange={time_range}")
-                    # Debug: Prometheus'ta bu VM name ile metrik var mı kontrol et
-                    try:
-                        async with httpx.AsyncClient(timeout=10.0) as debug_client:
-                            # 1. VM name label values'ları kontrol et
-                            vm_names_response = await debug_client.get(
-                                f"{prometheus_url}/api/v1/label/vm_name/values"
-                            )
-                            if vm_names_response.status_code == 200:
-                                vm_names_data = vm_names_response.json()
-                                if vm_names_data.get("status") == "success":
-                                    available_vm_names = vm_names_data.get("data", [])
-                                    # VM name'e benzer isimleri bul
-                                    similar_names = [name for name in available_vm_names if prometheus_vm_name.lower() in name.lower() or name.lower() in prometheus_vm_name.lower()]
-                                    if similar_names:
-                                        logger.info(f"Prometheus'ta benzer VM isimleri bulundu: {similar_names[:5]}")
-                                    else:
-                                        logger.warning(f"Prometheus'ta VM name '{prometheus_vm_name}' bulunamadı. Mevcut VM isimleri (ilk 10): {available_vm_names[:10]}")
-                            
-                            # 2. vcenter_id label values'ları kontrol et
-                            if vm.vcenter and vm.vcenter.id:
-                                vcenter_id_response = await debug_client.get(
-                                    f"{prometheus_url}/api/v1/label/vcenter_id/values"
-                                )
-                                if vcenter_id_response.status_code == 200:
-                                    vcenter_id_data = vcenter_id_response.json()
-                                    if vcenter_id_data.get("status") == "success":
-                                        available_vcenter_ids = vcenter_id_data.get("data", [])
-                                        logger.info(f"Prometheus'ta mevcut vcenter_id'ler: {available_vcenter_ids}")
-                                        if str(vm.vcenter.id) not in available_vcenter_ids:
-                                            logger.warning(f"Prometheus'ta vcenter_id '{vm.vcenter.id}' bulunamadı. Mevcut vcenter_id'ler: {available_vcenter_ids}")
-                            
-                            # 3. Metrik var mı kontrol et (label filtresi olmadan)
-                            test_metric_name = metric_type.split('_')[0] if '_' in metric_type else metric_type
-                            test_query = f'{{vm_name="{prometheus_vm_name}"}}'
-                            test_response = await debug_client.get(
-                                f"{prometheus_url}/api/v1/label/__name__/values",
-                                params={"match[]": f"vmware_vm_{test_metric_name}*"}
-                            )
-                            if test_response.status_code == 200:
-                                test_data = test_response.json()
-                                if test_data.get("status") == "success":
-                                    available_metrics = test_data.get("data", [])
-                                    logger.info(f"Prometheus'ta '{test_metric_name}' ile başlayan metrikler (ilk 20): {available_metrics[:20]}")
-                            
-                            # 4. Basit bir query ile metrik var mı kontrol et
-                            simple_query = f'vmware_vm_cpu_usage_average{{vm_name="{prometheus_vm_name}"}}'
-                            simple_response = await debug_client.get(
-                                f"{prometheus_url}/api/v1/query",
-                                params={"query": simple_query}
-                            )
-                            if simple_response.status_code == 200:
-                                simple_data = simple_response.json()
-                                if simple_data.get("status") == "success":
-                                    simple_result = simple_data.get("data", {}).get("result", [])
-                                    if simple_result:
-                                        logger.info(f"Basit query ile metrik bulundu: {simple_query}, Sonuç sayısı: {len(simple_result)}")
-                                        logger.info(f"İlk sonuç labels: {simple_result[0].get('metric', {})}")
-                                    else:
-                                        logger.warning(f"Basit query ile metrik bulunamadı: {simple_query}")
-                    except Exception as debug_e:
-                        logger.warning(f"Prometheus debug kontrolü başarısız: {debug_e}", exc_info=True)
-                    
-                    return {
-                        "metric_type": metric_type,
-                        "vm_name": vm_name,
-                        "timestamps": [],
-                        "values": [],
-                        "unit": get_metric_unit(metric_type)
-                    }
-                
-                # Debug: İlk seri bilgilerini logla
-                if result:
-                    first_series = result[0]
-                    labels = first_series.get("metric", {})
-                    values_count = len(first_series.get("values", []))
-                    logger.debug(f"İlk seri: Labels={labels}, ValuesCount={values_count}")
-                
-                # Tüm serileri birleştir (birden fazla seri olabilir)
-                all_timestamps = []
-                all_values = []
-                
-                for series in result:
-                    values = series.get("values", [])
-                    for ts, val in values:
-                        timestamp = int(float(ts)) * 1000  # JavaScript timestamp (ms)
-                        value = float(val) if val != "NaN" else None
-                        if value is not None:
-                            all_timestamps.append(timestamp)
-                            all_values.append(value)
-                
-                # Zaman sırasına göre sırala
-                sorted_data = sorted(zip(all_timestamps, all_values))
-                timestamps = [ts for ts, _ in sorted_data]
-                values = [val for _, val in sorted_data]
-                
-                return {
-                    "metric_type": metric_type,
-                    "vm_name": vm_name,
-                    "timestamps": timestamps,
-                    "values": values,
-                    "unit": get_metric_unit(metric_type),
-                    "time_range": time_range,
+            return (vm_name, mtype, r)
+
+        tasks = [one(vn.strip(), mt) for vn in body.vm_names for mt in body.metric_types]
+        return await asyncio.gather(*tasks)
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        results = await run_batch(client)
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for vm_name, mtype, payload in results:
+        if mtype not in out:
+            out[mtype] = {"unit": get_metric_unit(mtype), "series": []}
+        if payload and payload.get("values"):
+            out[mtype]["series"].append(
+                {
+                    "vm_name": payload.get("vm_name", vm_name),
+                    "timestamps": payload.get("timestamps", []),
+                    "values": payload.get("values", []),
                 }
-                
-        except httpx.ConnectError as e:
-            logger.error(f"Prometheus-vmware'a bağlanılamadı: {prometheus_url}, Hata: {e}")
-            raise HTTPException(
-                status_code=503,
-                detail=f"Prometheus-vmware servisine bağlanılamadı: {prometheus_url}. Container'ın çalıştığından emin olun. (docker ps | grep prometheus-vmware)"
             )
-        except httpx.TimeoutException as e:
-            logger.warning(f"Prometheus-vmware query timeout: {prometheus_url}, Query: {query}, VM: {vm_name}, Metric: {metric_type}")
-            # Timeout durumunda boş veri döndür (hata fırlatma, frontend hata yönetimi yapacak)
-            return {
-                "metric_type": metric_type,
-                "vm_name": vm_name,
-                "timestamps": [],
-                "values": [],
-                "unit": get_metric_unit(metric_type),
-                "error": "Prometheus-vmware query timeout - servis yanıt vermiyor"
-            }
-        except httpx.HTTPStatusError as e:
-            logger.error(f"Prometheus HTTP hatası: {e.response.status_code}, Response: {e.response.text[:500]}")
-            raise HTTPException(
-                status_code=500,
-                detail=f"Prometheus HTTP hatası: {e.response.status_code}"
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"VM metrikleri alınırken beklenmeyen hata: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Metrikler alınamadı: {str(e)}"
-        )
+        elif payload and not out[mtype].get("unit"):
+            out[mtype]["unit"] = payload.get("unit", get_metric_unit(mtype))
 
-
-def get_metric_unit(metric_type: str) -> str:
-    """Metrik tipine göre birim döndür"""
-    units = {
-        "cpu_usage": "%",
-        "cpu_usage_percent": "%",
-        "cpu_usage_mhz": "MHz",
-        "cpu_ready": "ms",
-        "cpu_scheduler_ready": "",
-        "cpu_scheduler_costop": "",
-        "cpu_scheduler_limited": "",
-        "memory_usage": "MB",
-        "memory_usage_percent": "%",
-        "swap_usage": "MB",
-        "disk_latency_max": "ms",
-        "disk_throughput_read": "KB/s",
-        "disk_throughput_write": "KB/s",
-        "disk_capacity": "GB",
-        "disk_free": "GB",
-        "network_broadcast": "packets/s",
-        "network_multicast": "packets/s",
-        "network_in": "KB/s",
-        "network_out": "KB/s",
-    }
-    return units.get(metric_type, "")
-
+    return {"metrics": out, "time_range": body.time_range}

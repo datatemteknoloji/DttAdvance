@@ -21,7 +21,7 @@ logger = get_logger(__name__)
 class Settings(BaseSettings):
     # ========== APPLICATION CONFIG ==========
     APP_NAME: str = Field(default="dttAdvance platform", description="Application name")
-    APP_VERSION: str = Field(default="1.0.0", description="Application version")
+    APP_VERSION: str = Field(default="1.1.0", description="Application version")
     APP_BASE_DIR: str = Field(default="/datacop", description="Application base directory")
     APP_HOSTNAME: Optional[str] = Field(default=None, description="Application hostname (auto-detect if None)")
     APP_IP: Optional[str] = Field(default=None, description="Application IP address (auto-detect if None)")
@@ -166,70 +166,6 @@ class Settings(BaseSettings):
     # SSL
     SSL_CERT_PATH: Optional[str] = None
     SSL_KEY_PATH: Optional[str] = None
-    
-    # OWASP ZAP Configuration
-    OWASP_ZAP_URL: str = "http://owasp-zap:8090"
-    OWASP_ZAP_API_KEY: str = Field(
-        default="",
-        description="OWASP ZAP API key for authentication (empty if API key disabled)"
-    )
-    OWASP_ZAP_SCAN_MODE: str = "passive"  # "passive" or "active"
-    OWASP_ZAP_TIMEOUT: int = 600  # 10 minutes timeout for scans
-    
-    # SQLMap Configuration (DEPRECATED - removed in favor of OWASP ZAP)
-    SQLMAP_TIMEOUT: int = 300  # 5 minutes timeout for SQL injection scans
-    SQLMAP_WHITELIST_ENDPOINTS: str = Field(
-        default='["/api/v1/auth/login", "/api/v1/vms"]',
-        description="JSON list of endpoints to test (whitelist) - DEPRECATED"
-    )
-    
-    # Trivy Configuration
-    TRIVY_BINARY: str = Field(
-        default="trivy",
-        description="Trivy binary path (should be in PATH)"
-    )
-    TRIVY_TIMEOUT: int = Field(
-        default=600,
-        description="Trivy scan timeout in seconds (default: 10 minutes)"
-    )
-    TRIVY_SCAN_CONTAINERS: bool = Field(
-        default=True,
-        description="Enable Trivy container scanning"
-    )
-    TRIVY_SCAN_HOST: bool = Field(
-        default=False,
-        description="Enable Trivy host OS filesystem scanning (disabled by default - only scan Docker containers/images)"
-    )
-    TRIVY_SCAN_IMAGES: bool = Field(
-        default=True,
-        description="Enable Trivy Docker image scanning"
-    )
-    
-    # Nuclei Configuration
-    NUCLEI_BINARY: str = Field(
-        default="nuclei",
-        description="Nuclei binary path (should be in PATH)"
-    )
-    NUCLEI_TIMEOUT: int = Field(
-        default=600,
-        description="Nuclei scan timeout in seconds (default: 10 minutes)"
-    )
-    NUCLEI_TARGET: Optional[str] = Field(
-        default=None,
-        description="Nuclei target IP/hostname for OS/network scanning (auto-detect if not set)"
-    )
-    NUCLEI_TEMPLATES_PATH: str = Field(
-        default="",
-        description="Nuclei templates path (empty = use default templates)"
-    )
-    NUCLEI_RATE_LIMIT: int = Field(
-        default=150,
-        description="Nuclei rate limit (requests per second)"
-    )
-    NUCLEI_SEVERITY: str = Field(
-        default="critical,high,medium",
-        description="Nuclei severity filter (comma-separated: critical,high,medium,low,info)"
-    )
     
     # Session Management
     SESSION_TIMEOUT_MINUTES: int = 30  # Idle timeout (30 minutes)

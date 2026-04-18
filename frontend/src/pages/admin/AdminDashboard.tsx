@@ -55,7 +55,7 @@ import Dashboard from './Dashboard';
 import VCenterManagement from './VCenterManagement';
 import VMList from './VMList';
 import VMPerformance from './VMPerformance';
-import VMMonitoring from '../customer/VMMonitoring';
+import VMMonitoring from './VMMonitoring';
 import AuditLogs from './AuditLogs';
 import IAMModule from './IAMModule';
 import Settings from './Settings';
@@ -449,18 +449,6 @@ const AdminDashboard: React.FC = () => {
         // Logout yap ve login sayfasına yönlendir
         logout();
         navigate('/login', { replace: true });
-      } else if (message.type === 'vulnerability_scan_completed' || message.type === 'vulnerability_scan_failed') {
-        console.log('[AdminDashboard] Vulnerability scan notification received:', message);
-        const notificationData = message.data;
-        // Backend'den gelen TR/EN mesajları kullan
-        const messageText = language === 'tr' ? notificationData.message_tr : notificationData.message_en;
-        const severity = message.type === 'vulnerability_scan_completed' ? 'success' : 'error';
-        
-        // Snackbar history'ye ekle
-        setSnackbarHistory((prev) => [
-          { message: messageText, severity: severity as 'success' | 'error', timestamp: new Date() },
-          ...prev
-        ]);
       }
     };
 

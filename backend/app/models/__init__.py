@@ -24,7 +24,6 @@ from app.models.token_blacklist import TokenBlacklist
 from app.models.refresh_token import RefreshToken
 from app.models.session import Session
 from app.models.encryption_key import EncryptionKey
-from app.models.vulnerability_scan import VulnerabilityScan, ScanStatus
 from app.models.license import License
 
 __all__ = [
@@ -67,8 +66,6 @@ __all__ = [
     "RefreshToken",
     "Session",
     "EncryptionKey",
-    "VulnerabilityScan",
-    "ScanStatus",
     "License",
 ]
 

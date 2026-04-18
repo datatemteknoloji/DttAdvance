@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { 
   Grid, 
   Paper, 
@@ -449,81 +449,79 @@ const Dashboard: React.FC = () => {
     setEditingAnnouncement(null);
   }, []);
 
-  // Tooltip içeriklerini useRef ile sakla (flickering önlemek için - AnnouncementDialogContent pattern'i)
-  const totalVMTooltipRef = useRef<string | undefined>(undefined);
-  const vcenterCountTooltipRef = useRef<string | undefined>(undefined);
-  const poweredOnTooltipRef = useRef<string | undefined>(undefined);
-  const poweredOffTooltipRef = useRef<string | undefined>(undefined);
+  const totalEsxiHostsCount = useMemo(
+    () =>
+      vcSummaries.reduce((acc, vc) => acc + (vc.summary.hosts?.total ?? 0), 0),
+    [vcSummaries]
+  );
 
-  // Tooltip içeriklerini hesapla ve ref'e kaydet (sadece değiştiğinde güncelle)
-  // JSON.stringify ile karşılaştırma yaparak sadece gerçekten değiştiğinde güncelle
-  const vmCountByVcenterStr = JSON.stringify(vmCountByVcenter);
-  useEffect(() => {
-    if (Object.keys(vmCountByVcenter).length > 0) {
-      const newTooltip = Object.entries(vmCountByVcenter)
-        .map(([vcenter, count]) => `${vcenter}: ${count}`)
-        .join('\n');
-      // Sadece değiştiyse güncelle
-      if (totalVMTooltipRef.current !== newTooltip) {
-        totalVMTooltipRef.current = newTooltip;
-      }
-    } else {
-      totalVMTooltipRef.current = undefined;
-    }
-  }, [vmCountByVcenterStr]);
+  const totalVMTooltip = useMemo(() => {
+    const keys = Object.keys(vmCountByVcenter);
+    if (keys.length === 0) return undefined;
+    const header = `${t('dashboard.tooltipVmByVcenter')}:\n`;
+    const body = keys
+      .sort()
+      .map((vc) => {
+        const total = vmCountByVcenter[vc];
+        const on = vmPowerStateByVcenter.poweredOn[vc] ?? 0;
+        const off = vmPowerStateByVcenter.poweredOff[vc] ?? 0;
+        return `${vc}: ${total} VM — ${on} ${t('dashboard.powerOnCount')}, ${off} ${t('dashboard.powerOffCount')}`;
+      })
+      .join('\n');
+    return header + body;
+  }, [vmCountByVcenter, vmPowerStateByVcenter, t]);
 
-  const connectionStatusesStr = JSON.stringify(connectionStatuses);
-  useEffect(() => {
-    if (connectionStatuses.length > 0) {
-      const newTooltip = connectionStatuses
-        .map((status) => {
-          const statusText = status.connected 
-            ? (status.status === 'Connected' 
-                ? (t('dashboard.connected') === 'Connected' ? '✓ Connected' : '✓ Bağlı')
-                : `✓ ${status.status}`)
-            : (t('dashboard.disconnected') === 'Disconnected' ? '✗ Disconnected' : '✗ Bağlantı Kesik');
-          return `${status.vcenter_name || status.hostname}: ${statusText}`;
-        })
-        .join('\n');
-      // Sadece değiştiyse güncelle
-      if (vcenterCountTooltipRef.current !== newTooltip) {
-        vcenterCountTooltipRef.current = newTooltip;
-      }
-    } else {
-      vcenterCountTooltipRef.current = undefined;
-    }
-  }, [connectionStatusesStr, t]);
+  const vcenterConnectionTooltip = useMemo(() => {
+    if (connectionStatuses.length === 0) return undefined;
+    return connectionStatuses
+      .map((status) => {
+        const statusText = status.connected
+          ? status.status === 'Connected'
+            ? t('dashboard.connected') === 'Connected'
+              ? '✓ Connected'
+              : '✓ Bağlı'
+            : `✓ ${status.status}`
+          : t('dashboard.disconnected') === 'Disconnected'
+            ? '✗ Disconnected'
+            : '✗ Bağlantı Kesik';
+        return `${status.vcenter_name || status.hostname}: ${statusText}`;
+      })
+      .join('\n');
+  }, [connectionStatuses, t]);
 
-  const vmPowerStateByVcenterStr = JSON.stringify(vmPowerStateByVcenter);
-  useEffect(() => {
-    const poweredOnEntries = Object.entries(vmPowerStateByVcenter.poweredOn);
-    if (poweredOnEntries.length > 0) {
-      const newTooltip = poweredOnEntries
-        .map(([vcenter, count]) => `${vcenter}: ${count}`)
-        .join('\n');
-      // Sadece değiştiyse güncelle
-      if (poweredOnTooltipRef.current !== newTooltip) {
-        poweredOnTooltipRef.current = newTooltip;
-      }
-    } else {
-      poweredOnTooltipRef.current = undefined;
-    }
-  }, [vmPowerStateByVcenterStr]);
+  const vmPowerStateByVcenterTooltip = useMemo(() => {
+    const names = new Set([
+      ...Object.keys(vmPowerStateByVcenter.poweredOn),
+      ...Object.keys(vmPowerStateByVcenter.poweredOff),
+    ]);
+    if (names.size === 0) return undefined;
+    const header = `${t('dashboard.tooltipVmByVcenter')}:\n`;
+    const body = [...names]
+      .sort()
+      .map((vc) => {
+        const on = vmPowerStateByVcenter.poweredOn[vc] ?? 0;
+        const off = vmPowerStateByVcenter.poweredOff[vc] ?? 0;
+        return `${vc}: ${on} ${t('dashboard.poweredOn')} — ${off} ${t('dashboard.poweredOff')}`;
+      })
+      .join('\n');
+    return header + body;
+  }, [vmPowerStateByVcenter, t]);
 
-  useEffect(() => {
-    const poweredOffEntries = Object.entries(vmPowerStateByVcenter.poweredOff);
-    if (poweredOffEntries.length > 0) {
-      const newTooltip = poweredOffEntries
-        .map(([vcenter, count]) => `${vcenter}: ${count}`)
-        .join('\n');
-      // Sadece değiştiyse güncelle
-      if (poweredOffTooltipRef.current !== newTooltip) {
-        poweredOffTooltipRef.current = newTooltip;
-      }
-    } else {
-      poweredOffTooltipRef.current = undefined;
-    }
-  }, [vmPowerStateByVcenterStr]);
+  const totalEsxiHostsTooltip = useMemo(() => {
+    if (!vcSummaries.length) return undefined;
+    const lines: string[] = [t('dashboard.tooltipHostsByVcenter') + ':', ''];
+    vcSummaries.forEach((vc) => {
+      const h = vc.summary.hosts;
+      if (!h) return;
+      const label = vc.environment_name || vc.hostname;
+      lines.push(
+        `${label} (${vc.hostname})`,
+        `  ${t('dashboard.totalLabel')}: ${h.total ?? 0} — ${t('dashboard.connected')}: ${h.connected ?? 0}, ${t('dashboard.disconnected')}: ${h.disconnected ?? 0}, ${t('dashboard.maintenance')}: ${h.maintenance ?? 0}`,
+        ''
+      );
+    });
+    return lines.join('\n').trimEnd();
+  }, [vcSummaries, t]);
 
   const TopTalkersTable: React.FC<{ 
     talkers: TopTalker[];
@@ -911,36 +909,41 @@ const Dashboard: React.FC = () => {
       )}
 
 
-      <Grid container spacing={3} sx={{ mt: 1 }}>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard 
-            title={t('dashboard.totalVM')} 
-            value={stats.vms}
-            tooltip={totalVMTooltipRef.current}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard 
-            title={t('dashboard.vCentersCount')} 
-            value={stats.vcenters}
-            tooltip={vcenterCountTooltipRef.current}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard 
-            title={t('dashboard.poweredOnVMs')} 
-            value={stats.poweredOnVMs}
-            tooltip={poweredOnTooltipRef.current}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard 
-            title={t('dashboard.poweredOffVMs')} 
-            value={stats.poweredOffVMs}
-            tooltip={poweredOffTooltipRef.current}
-          />
-        </Grid>
-      </Grid>
+      <Box
+        sx={{
+          display: 'grid',
+          gap: 3,
+          mt: 1,
+          gridTemplateColumns: {
+            xs: '1fr',
+            sm: 'repeat(2, minmax(0, 1fr))',
+            md: 'repeat(3, minmax(0, 1fr))',
+            lg: 'repeat(5, minmax(0, 1fr))',
+          },
+        }}
+      >
+        <StatCard title={t('dashboard.totalVM')} value={stats.vms} tooltip={totalVMTooltip} />
+        <StatCard
+          title={t('dashboard.vCentersCount')}
+          value={stats.vcenters}
+          tooltip={vcenterConnectionTooltip}
+        />
+        <StatCard
+          title={t('dashboard.totalEsxiHosts')}
+          value={totalEsxiHostsCount}
+          tooltip={totalEsxiHostsTooltip}
+        />
+        <StatCard
+          title={t('dashboard.poweredOnVMs')}
+          value={stats.poweredOnVMs}
+          tooltip={vmPowerStateByVcenterTooltip}
+        />
+        <StatCard
+          title={t('dashboard.poweredOffVMs')}
+          value={stats.poweredOffVMs}
+          tooltip={vmPowerStateByVcenterTooltip}
+        />
+      </Box>
 
       {/* Aktif Duyurular - Accordion */}
       <Box sx={{ mt: 3 }}>

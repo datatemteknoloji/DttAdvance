@@ -1,37 +1,29 @@
 # Changelog
 
-Tüm önemli değişiklikler bu dosyada dokümante edilecektir.
+## [1.1.0] — 2026-04-18
 
-Format [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) standardına uygundur,
-ve bu proje [Semantic Versioning](https://semver.org/spec/v2.0.0.html) kullanır.
+### Version
 
-## [Unreleased]
+- Application version set to **1.1.0** (`APP_VERSION`, `frontend/package.json`, Help/About).
 
-### Added
-- GitHub Actions CI/CD pipeline
-- Semantic versioning support
-- Contributing guidelines
-- Version management script
+### VM Monitoring
 
-## [1.0.0] - 2024-02-02
+- **Customer** panel: VM Monitoring menu and route removed.
+- **Admin** panel: VM Monitoring retained with a **paged** authorized-VM list (search/query), **admin-only** monitoring APIs (`get_current_admin`), and **batch** metrics requests to reduce N×HTTP load.
 
-### Added
-- Initial release
-- vCenter/vSphere integration
-- VM management features
-- RBAC system with IAM (Active Directory)
-- Audit logging (DB + Syslog)
-- WebSocket support
-- MFA/SSO support
-- License management system
-- Key management system (encryption key rotation)
-- Vulnerability scanning (OWASP ZAP, Nuclei, Trivy)
-- Backup/Restore system
-- DevTools (log viewing, vulnerability scan management)
-- 3 PostgreSQL instances (app, grafana, grafana-vmware)
-- Prometheus-vmware integration
-- Grafana integration
+### VM Performance (Grafana)
 
-[Unreleased]: https://github.com/datatemteknoloji/DttAdvance/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/datatemteknoloji/DttAdvance/releases/tag/v1.0.0
+- VMware Grafana iframe URLs no longer force template variables `var-dc/host/vm/ds=$__all__`; lighter default load when opening the dashboard.
 
+### Vulnerability scanning (removed)
+
+- DevTools **Vulnerability Scanning** tab, related backend routes, Celery `run_vulnerability_scan` task and Beat entries, **`owasp-zap`** Docker service (and related env/setup scripts), and scanning adapters (OWASP ZAP, Nuclei, Trivy, SQLMap) removed.
+- Database: **`vulnerability_scans`** table dropped via Alembic migration (`20260418_drop_vuln`).
+
+### Documentation
+
+- `.cursorrules` updated for v1.1 behavior.
+
+### Release
+
+- After merge: create tag **`v1.1.0`** and publish a GitHub Release using this changelog as the description.

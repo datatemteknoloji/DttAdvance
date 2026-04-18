@@ -201,13 +201,6 @@ def main():
     else:
         print_success("Using existing REDIS_PASSWORD")
     
-    owasp_zap_api_key = existing_env.get("OWASP_ZAP_API_KEY")
-    if not owasp_zap_api_key:
-        owasp_zap_api_key = generate_random_password(32)
-        print_success("Generated new OWASP_ZAP_API_KEY")
-    else:
-        print_success("Using existing OWASP_ZAP_API_KEY")
-    
     # Encrypt other secrets
     encrypted_secret_key = encrypt_password(secret_key, master_key)
     encrypted_encryption_key = encrypt_password(encryption_key, master_key)
@@ -287,10 +280,6 @@ def main():
         
         f.write("# ========== ANSIBLE WORKER ==========\n")
         f.write("FASTAPI_BACKEND_CONTAINER=fastapi-backend\n\n")
-        
-        f.write("# ========== OWASP ZAP ==========\n")
-        f.write(f"OWASP_ZAP_API_KEY={owasp_zap_api_key}\n")
-        f.write("OWASP_ZAP_PORT=8090\n\n")
         
         if LICENSE_PUBLIC_KEY:
             f.write("# ========== LICENSE ==========\n")

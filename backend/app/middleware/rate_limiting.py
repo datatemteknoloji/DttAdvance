@@ -59,7 +59,7 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
     
     # Endpoints to skip rate limiting (whitelist)
     SKIP_RATE_LIMIT_PATHS = [
-        "/api/v1/vms/monitoring/metrics",  # VM Monitoring metrics endpoint (needs many requests)
+        "/api/v1/vms/monitoring/metrics",  # VM Monitoring metrics (single + batch)
         "/api/v1/vms/snapshot/status",  # Snapshot status endpoint (progress polling için çok fazla request)
     ]
     

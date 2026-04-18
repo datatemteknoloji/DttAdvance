@@ -47,26 +47,19 @@ async def get_vmware_dashboard(
         dashboard_uid = "q1yCDNbWz"
         dashboard_slug = "vmware-stats"  # Correct slug from Grafana API
         
-        # Dashboard variables (tüm vCenter bileşenlerini göster)
-        variables = [
-            "var-dc=$__all",      # Datacenter
-            "var-host=$__all",    # ESXi Hosts
-            "var-vm=$__all",      # Virtual Machines
-            "var-ds=$__all",      # Datastores
-        ]
-        
-        # Base URL parameters
+        # Base URL parameters — template vars boş; dashboard JSON'da includeAll:false ile "All" kalkar (JSON yeniden import gerekir)
         base_params = [
             "orgId=1",
-            # Dark tema zorlanıyor (UI'da açık tema geçmesin diye)
             "theme=dark",
             "from=now-1h",
             "to=now",
             "timezone=browser",
+            "var-dc=",
+            "var-host=",
+            "var-vm=",
+            "var-ds=",
         ]
-        
-        # Combine parameters
-        all_params = base_params + variables
+        all_params = base_params
         
         # Dashboard URL (normal view)
         dashboard_params = all_params + ["refresh=30s"]

@@ -301,56 +301,6 @@ services:
     depends_on:
       - fastapi-backend
 
-  # OWASP ZAP - Web Application Security Scanner
-  owasp-zap:
-    image: ghcr.io/zaproxy/zaproxy:stable
-    container_name: owasp-zap
-    command: ["/bin/bash", "/app/owasp-zap-init.sh"]
-    environment:
-      ZAP_PORT: 8090
-      ZAP_HOST: 0.0.0.0
-      ZAP_API_KEY: ${OWASP_ZAP_API_KEY:-changeme-in-production}
-    volumes:
-      - ./owasp-zap-init.sh:/app/owasp-zap-init.sh:ro
-    ports:
-      - "8090:8090"
-    networks:
-      - datacop-network
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-          cpus: '1.0'
-        reservations:
-          memory: 1G
-          cpus: '0.5'
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8090/JSON/core/view/version/"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 90s
-    restart: unless-stopped
-
-  # SQLMap - SQL Injection Scanner (DEPRECATED)
-  # Note: SQLMap is deprecated in favor of OWASP ZAP
-  # This container is kept for backward compatibility
-  sqlmap:
-    image: python:3.11-slim
-    container_name: sqlmap
-    command: ["tail", "-f", "/dev/null"]  # Keep container running
-    networks:
-      - datacop-network
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-          cpus: '0.5'
-        reservations:
-          memory: 512M
-          cpus: '0.25'
-    restart: unless-stopped
-
   # Nginx Reverse Proxy (Opsiyonel - Production için)
   # Development'ta frontend (3000) ve backend (8000) doğrudan erişilebilir
   # Production'da SSL termination ve tek entry point için kullanılır

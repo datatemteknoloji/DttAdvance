@@ -358,37 +358,6 @@ services:
       - datacop-network
     restart: unless-stopped
 
-  # OWASP ZAP - Web Application Security Scanner
-  owasp-zap:
-    image: ghcr.io/zaproxy/zaproxy:stable
-    container_name: owasp-zap
-    command: ["/bin/bash", "/app/owasp-zap-init.sh"]
-    environment:
-      ZAP_PORT: 8090
-      ZAP_HOST: 0.0.0.0
-      ZAP_API_KEY: ${OWASP_ZAP_API_KEY:-changeme-in-production}
-    volumes:
-      - ${APP_BASE_DIR:-/datacop}/docker/owasp-zap-init.sh:/app/owasp-zap-init.sh:ro
-    ports:
-      - "${OWASP_ZAP_PORT:-8090}:8090"
-    networks:
-      - datacop-network
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-          cpus: '1.0'
-        reservations:
-          memory: 1G
-          cpus: '0.5'
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8090/JSON/core/view/version/"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 90s
-    restart: unless-stopped
-
 networks:
   datacop-network:
     driver: bridge

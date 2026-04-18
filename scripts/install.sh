@@ -473,9 +473,6 @@ print(urlsafe_b64encode(key_bytes).decode('utf-8'))
     # Optional: Redis password
     REDIS_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')
     
-    # Optional: OWASP ZAP API key
-    OWASP_ZAP_API_KEY=$(openssl rand -hex 32 | tr -d '\n')
-    
     # Encrypt all passwords and keys using MASTER_ENCRYPTION_KEY (Fernet)
     # MASTER_ENCRYPTION_KEY is now in Fernet key format (base64url encoded)
     # Fallback: If Python3 or cryptography is not available, use plain passwords
@@ -814,12 +811,6 @@ create_env_file() {
         # ANSIBLE WORKER
         echo "# ========== ANSIBLE WORKER =========="
         echo "FASTAPI_BACKEND_CONTAINER=fastapi-backend"
-        echo ""
-        
-        # OWASP ZAP
-        echo "# ========== OWASP ZAP =========="
-        echo "OWASP_ZAP_API_KEY=${OWASP_ZAP_API_KEY}"
-        echo "OWASP_ZAP_PORT=8090"
         echo ""
         
         # LICENSE

@@ -46,7 +46,7 @@ describe('HelpMenu', () => {
     (mockApiGet as jest.Mock).mockResolvedValue({
       data: {
         app_name: 'dttAdvance platform',
-        app_version: '1.0.0',
+        app_version: '1.1.0',
       },
     });
   });

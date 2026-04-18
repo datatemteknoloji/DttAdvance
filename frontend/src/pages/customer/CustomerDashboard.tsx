@@ -23,7 +23,6 @@ import {
 import {
   Dashboard as DashboardIcon,
   Computer as VMIcon,
-  Speed as PerformanceIcon,
   ExitToApp as LogoutIcon,
   ChevronLeft as ChevronLeftIcon,
   ChevronRight as ChevronRightIcon,
@@ -37,7 +36,6 @@ import { websocketService } from '../../services/websocket';
 import api from '../../services/api';
 import Dashboard from './Dashboard';
 import VMList from './VMList';
-import VMMonitoring from './VMMonitoring';
 import ProfileDialog from '../../components/ProfileDialog';
 
 // Logo dosyası public/assets klasöründe olmalı
@@ -227,7 +225,6 @@ const CustomerDashboard: React.FC = () => {
   const menuItems = [
     { text: t('menu.dashboard'), icon: <DashboardIcon />, path: '/customer' },
     { text: t('menu.vmList'), icon: <VMIcon />, path: '/customer/vms' },
-    { text: t('menu.vmMonitoring'), icon: <PerformanceIcon />, path: '/customer/vm-monitoring' },
   ];
 
   // Unread count hesapla (toplam bildirim sayısı - son görüntülenen sayı)
@@ -519,7 +516,6 @@ const CustomerDashboard: React.FC = () => {
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/vms" element={<VMList />} />
-          <Route path="/vm-monitoring" element={<VMMonitoring />} />
           <Route path="*" element={<Navigate to="/customer" replace />} />
         </Routes>
       </Box>

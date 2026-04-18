@@ -52,7 +52,7 @@ const HelpMenu: React.FC<HelpMenuProps> = ({ collapsed = false, isCustomer = fal
         // Set default values if API fails
         setAppInfo({
           app_name: 'dttAdvance platform',
-          app_version: '1.0.0',
+          app_version: '1.1.0',
         });
       }
     };

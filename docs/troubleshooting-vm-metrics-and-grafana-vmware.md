@@ -6,8 +6,20 @@ Bu dokümanda **VM Monitoring** sayfasında "Metrik bulunamadı" ve **VM Perform
 
 | Sayfa | Veri kaynağı | Hata |
 |-------|----------------|------|
-| **VMMonitoring** (Customer) | Prometheus-vmware → `/api/v1/vms/monitoring/metrics/{vm_name}` | "Seçilen VM'ler için metrik bulunamadı" |
+| **VMMonitoring** (Admin) | Prometheus-vmware → monitoring API | "Seçilen VM'ler için metrik bulunamadı" |
 | **VMPerformance** (Admin) | Grafana-VMware iframe → `/grafana-vmware/d/q1yCDNbWz/vmware-stats` | "Dashboard not found" |
+
+---
+
+## 0. VM Performance: Açılışta datacenter / host / vm / datastore "All" görünmesi
+
+**Sebep:** Grafana panosunda şablon değişkenlerinde `includeAll: true` olduğunda veya eski içe aktarılmış bir pano kullanıldığında, varsayılan seçim "All" olur ve ağır sorgular tetiklenebilir.
+
+**Çözüm:**
+
+1. Repodaki güncel tanımı kullanın: `backend/scripts/dashboards/vmware-vsphere-overview.json` içinde bu değişkenler için `includeAll: false` ayarlanmıştır.
+2. Grafana-VMware’de bu JSON’u **yeniden içe aktarın** (mevcut panonun üzerine yazın) veya `init_grafana_vmware.py` ile kurulumu tekrarlayın.
+3. Uygulama iframe URL’si `var-dc=&var-host=&var-vm=&var-ds=` parametreleriyle boş başlangıç taşır; asıl "All" kalkışı pano tanımındaki `includeAll: false` ile olur.
 
 ---
 
