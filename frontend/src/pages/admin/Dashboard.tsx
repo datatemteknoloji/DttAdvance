@@ -922,7 +922,6 @@ const Dashboard: React.FC = () => {
           },
         }}
       >
-        <StatCard title={t('dashboard.totalVM')} value={stats.vms} tooltip={totalVMTooltip} />
         <StatCard
           title={t('dashboard.vCentersCount')}
           value={stats.vcenters}
@@ -933,6 +932,7 @@ const Dashboard: React.FC = () => {
           value={totalEsxiHostsCount}
           tooltip={totalEsxiHostsTooltip}
         />
+        <StatCard title={t('dashboard.totalVM')} value={stats.vms} tooltip={totalVMTooltip} />
         <StatCard
           title={t('dashboard.poweredOnVMs')}
           value={stats.poweredOnVMs}

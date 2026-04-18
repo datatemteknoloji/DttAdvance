@@ -11,6 +11,10 @@
 - **Customer** panel: VM Monitoring menu and route removed.
 - **Admin** panel: VM Monitoring retained with a **paged** authorized-VM list (search/query), **admin-only** monitoring APIs (`get_current_admin`), and **batch** metrics requests to reduce N×HTTP load.
 
+### Admin Dashboard
+
+- Top stat cards row order: **vCenters** → **Total ESXi Hosts** → **Total VM** → **Powered On VMs** → **Powered Off VMs** (`frontend/src/pages/admin/Dashboard.tsx`).
+
 ### VM Performance (Grafana)
 
 - VMware Grafana iframe URLs no longer force template variables `var-dc/host/vm/ds=$__all__`; lighter default load when opening the dashboard.

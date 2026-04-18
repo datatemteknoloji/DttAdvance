@@ -1,0 +1,1763 @@
+# DataCop Enterprise Platform - Cursor Rules
+
+## Git Commit Kuralları
+
+### Commit Alma Kuralları
+- **ASLA `git add -A` komutunu kullanma**
+- Commit alırken `.gitignore` dosyasına bak ve volume'leri hariç tut
+- Volume'ler ve ignore edilmesi gereken dosyalar:
+  - `docker/volumes/` (zaten .gitignore'da)
+  - `docker/containers/` (volume benzeri, ignore edilmeli)
+  - `docker/rootfs/overlayfs/` (volume benzeri, ignore edilmeli)
+  - `backup/full_backup_*/` (zaten .gitignore'da)
+  - `.cursorignore`, `.cursorrules` (opsiyonel, kullanıcı isterse eklenebilir)
+- Commit alırken: `git add` komutunu dosya/dizin bazında kullan veya `git add .` kullan ama volume'leri manuel olarak exclude et
+- Örnek: `git add backend/ frontend/ docker/nginx/ docker-compose.yml` (volume'leri hariç)
+
+## Proje Genel Bilgileri
+
+### Proje Yapısı
+- **Backend**: FastAPI (Python 3.11) - `/backend`
+- **Frontend**: React 18 + TypeScript + Material-UI - `/frontend`
+- **Database**: PostgreSQL (3 instance: app, grafana, grafana-vmware)
+- **Orchestration**: Docker Compose
+- **Reverse Proxy**: Nginx (SSL termination, Grafana subpath routing)
+- **Real-time**: WebSocket (FastAPI WebSocket endpoints)
+- **Background Jobs**: Celery + Celery Beat
+- **Monitoring**: Prometheus + Grafana integration (Grafana-vmware instance for VM performance monitoring)
+- **Cache/Queue**: Redis
+
+### DataCop 1.1 (mevcut sürüm)
+- **Sürüm kaynağı**: Backend `APP_VERSION` (`backend/app/core/config.py`), frontend `version` (`frontend/package.json`); About API bu değerleri okur.
+- **Admin Dashboard** üst istatistik kartları (ilk satır) sırası: **vCenter sayısı** → **Toplam ESXi host** → **Toplam VM** → **Açık VM** → **Kapalı VM** (`frontend/src/pages/admin/Dashboard.tsx`).
+- **VM Monitoring**: Yalnızca **admin** panelde (`/admin/vm-monitoring`); müşteri panelinde yok. İlgili API’ler `get_current_admin` ile korunur; VM listesi sayfalı + metrikler batch endpoint ile yüklenir.
+- **Vulnerability scanning**: v1.1 ile kaldırıldı (DevTools sekmesi, ilgili API’ler, Celery `run_vulnerability_scan`, `owasp-zap` servisi ve `vulnerability_scans` tablosu — migration ile düşürülür).
+
+### Önemli Teknik Kararlar
+1. **Grafana Integration**: Nginx subpath routing (`/grafana-vmware`) kullanılıyor (VM Performance monitoring için)
+2. **SSL Sertifikaları**: AD CA ile yönetiliyor, self-signed test için de destekleniyor
+   - **CSR Generation**: Dynamic subject info (User Input > AD CA > Env Vars > Defaults)
+   - **SAN Support**: Multi-domain support, wildcard manual addition via SAN field
+   - **Private Key**: Auto-generated if missing, stored at `/datacop/docker/nginx/ssl/key.pem`
+   - **Self-Signed**: Auto wildcard (`DNS:*.parent_domain`), test için
+   - **CSR**: No auto wildcard, user adds via SAN field if needed
+   - **Path**: `/datacop/docker/nginx/ssl/` (hardcoded, Phase 2'de dinamik olacak)
+3. **Dashboard Cache**: DB'de cache'leniyor, 15 dakikada bir Celery Beat ile refresh
+4. **WebSocket**: Real-time bildirimler için kullanılıyor, connection manager pattern
+5. **Authentication**: JWT token + SSO (Kerberos) + MFA (TOTP) desteği
+6. **Authorization**: IAM modülü ile AD grupları ve kullanıcıları yönetiliyor
+7. **Encryption**: Fernet encryption (vCenter credentials, IP addresses, emails, audit logs)
+8. **Repository Pattern**: Database işlemleri için repository layer
+9. **Service Layer**: Business logic için service layer
+10. **Adapter Pattern**: External service entegrasyonları için (vCenter, Ansible)
+11. **Syslog Integration**: Audit loglar Unix socket (`/dev/log`) üzerinden rsyslog'a gönderilir, dinamik path ile `/var/log/$app_name/audit.log` dosyasına yazılır
+12. **Prometheus-vmware Integration**: 
+    - **Auto Config Update**: vCenter CRUD işlemlerinde (`create`, `update`, `delete`) Prometheus-vmware config'i otomatik güncellenir (`PrometheusVMwareConfigService.update_and_reload()`)
+    - **VMware Exporter Config File Mode**: Exporter config file mode'da çalışır (`config.yml`). Çoklu vCenter desteği için her vCenter için ayrı section (`vcenter_{id}`) oluşturulur (`VMwareExporterConfigFileService.create_or_update_config_yml()`)
+    - **Config File Path**: `/datacop/docker/prometheus-vmware/vmware-exporter-config.yml` (backend container içinde). Docker compose'da exporter container'a mount edilir (`/config.yml`)
+    - **Prometheus Config Path**: `/datacop/docker/prometheus-vmware/prometheus-vmware.yml` (kalıcı dizin, `/tmp` kullanılmaz çünkü geçici dosyalar için). Backend container'a mount edilir (`./prometheus-vmware:/datacop/docker/prometheus-vmware:rw`)
+    - **Exporter Container**: Config file ile başlatılır (`-c /config.yml`). vCenter CRUD işlemlerinde config.yml güncellenir ve exporter container restart edilir (`VMwareExporterService.update_exporter_config()`). Docker-compose ile yönetilir, container restart edilir (silinip yeniden oluşturulmaz)
+    - **Prometheus Scrape Config**: Her vCenter için ayrı scrape config oluşturulur. Prometheus `section` parametresi ile exporter'a hangi vCenter'ın metriklerini istediğini söyler (`_create_config_with_vcenters()`)
+    - **Default Section**: `pryorda/vmware_exporter` zorunlu olarak `default` section gerektirir. İlk aktif vCenter'ın bilgileri default section olarak kullanılır
+    - **vCenter DNS / extra_hosts**: VMware Exporter, config'teki `vsphere_host` (örn. `vcenter.datatem.local`) hostname'ini çözer. DNS yoksa (offline/izole ortam) container `socket.gaierror: [Errno -3] Try again` alır ve metrik gelmez. Bu durumda docker-compose'da `vmware-exporter` servisine `extra_hosts` ekleyin (örn. `"vcenter.datatem.local:192.168.1.10"`). Alternatif: Uygulamada vCenter'ı IP ile tanımlayın, exporter config'te de IP kullanılır.
+    - **Connection Status Cache TTL**: Connection status cache TTL, dashboard refresh interval'ına eşit veya büyük olmalı; aksi halde cache erken dolar ve UI'da "Durum bilinmiyor" görünebilir.
+    - **Background Updates**: Config güncellemeleri background'da yapılır (`asyncio.create_task`), exception handling ile hata durumları error seviyesinde log'lanır. Background task'larda yeni DB session oluşturulur (thread-safe)
+    - **Config Synchronization**: vCenter silindiğinde config'ten otomatik silinir (sadece aktif vCenter'lar config'te kalır). vCenter eklendiğinde config'e otomatik eklenir
+    - **Manual Update**: Config senkronizasyonu bozulduğunda manuel config güncelleme gerekebilir (`/api/v1/grafana/update-prometheus-vmware-config` ve `/api/v1/grafana/update-vmware-exporter-config` endpoint'leri)
+    - **Note**: Prometheus-vmware config ve VMware exporter config.yml database'deki aktif vCenter'lardan otomatik oluşturulur, hardcoded değildir. Çoklu vCenter desteği tam olarak çalışır
+
+### Import Path Kuralları
+- `components/` dizininden: `../contexts/` ve `../services/` kullanılır (tek seviye yukarı)
+- `pages/` dizininden: `../../contexts/` ve `../../services/` kullanılır (iki seviye yukarı)
+- `api.ts`: Hem named (`export const api`) hem default (`export default api`) export var
+
+---
+
+## Backend Models (31 Model)
+
+### Core Models
+
+#### User (`/backend/app/models/user.py`)
+- **Tablename**: `users`
+- **Fields**: id, username, email (deprecated), encrypted_email, hashed_password, role (UserRole enum: ADMIN, CUSTOMER), is_active, customer_id, created_at, updated_at
+- **Relationships**: audit_logs (AuditLog)
+- **Properties**: `get_email` (decrypts encrypted_email)
+
+#### VCenter (`/backend/app/models/vcenter.py`)
+- **Tablename**: `vcenters`
+- **Fields**: id, environment_name, vcenter_name, hostname, connection_ip, port (default: 443), username, encrypted_password (Fernet), iso_path, is_active, last_sync, created_at, updated_at
+- **Relationships**: vms (VM, cascade delete)
+- **Constraints**: Unique hostname (Index)
+
+#### VM (`/backend/app/models/vm.py`)
+- **Tablename**: `vms`
+- **Fields**: id, vcenter_id (FK), vm_id (unique VMware ID), name, ip_address (deprecated), encrypted_ip_address, power_state (PowerState enum: POWERED_ON, POWERED_OFF, SUSPENDED, UNKNOWN), cpu_count, memory_mb, os_version, tags (JSON), vm_metadata (JSON), summary_data (JSON), summary_data_generated_at, iso_mounted, iso_mounted_path, iso_mounted_last_check, last_console_user_id (FK), last_console_access_time, last_sync, created_at, updated_at
+- **Relationships**: vcenter (VCenter)
+- **Properties**: `get_ip_address` (decrypts encrypted_ip_address)
+- **vm_metadata**: JSON field, disk size bilgisi `disk_total_gb` key'i ile saklanır (GB cinsinden, float)
+- **summary_data**: JSON field, VM detay bilgileri (hardware, snapshots, perf series, tags) cache'lenir
+
+#### VMTag (`/backend/app/models/vm.py`)
+- **Tablename**: `vm_tags`
+- **Fields**: id, vm_id (FK), tag_name, tag_value, created_at
+- **Purpose**: VMware tag'leri (host target için kullanılır)
+
+### IAM Models
+
+#### ADUser (`/backend/app/models/ad_user.py`)
+- **Tablename**: `ad_users`
+- **Fields**: id, username (unique), email (deprecated), encrypted_email, display_name (deprecated), encrypted_display_name, distinguished_name (deprecated), encrypted_distinguished_name, sam_account_name (deprecated), encrypted_sam_account_name, user_principal_name (deprecated), encrypted_user_principal_name, user_role (ADUserRole enum: NONE, ADMIN, CUSTOMER), is_active, created_at, updated_at, last_sync_at
+- **Relationships**: groups (ADGroup, many-to-many via ad_group_members), host_targets (ADUserHostTarget), host_permissions (ADUserHostPermissions, one-to-one)
+- **Properties**: `get_email`, `get_display_name`, `get_distinguished_name`, `get_sam_account_name`, `get_user_principal_name` (all decrypt)
+
+#### ADGroup (`/backend/app/models/ad_group.py`)
+- **Tablename**: `ad_groups`
+- **Fields**: id, group_name (unique), group_dn, encrypted_group_dn, group_role (ADGroupRole enum: NONE, ADMIN, CUSTOMER), is_active, created_at, updated_at, last_sync_at
+- **Relationships**: members (ADUser, many-to-many via ad_group_members), host_targets (ADGroupHostTarget), host_permissions (ADGroupHostPermissions, one-to-one)
+
+#### ADConfig (`/backend/app/models/ad_config.py`)
+- **Tablename**: `ad_config`
+- **Fields**: id, domain, server, port (default: 389), use_ssl, base_dn, bind_username, encrypted_bind_password, certificate_path, created_at, updated_at
+
+#### IAMSettings (`/backend/app/models/iam_settings.py`)
+- **Tablename**: `iam_settings`
+- **Fields**: id, setting_key, setting_value, created_at, updated_at
+
+#### HostTarget (`/backend/app/models/host_target.py`)
+- **Tablename**: `host_targets`
+- **Fields**: id, target_name (unique), description, created_at
+- **Purpose**: VMware tag'leri (host target olarak kullanılır)
+
+#### ADUserHostTarget (`/backend/app/models/host_target.py`)
+- **Tablename**: `ad_user_host_targets`
+- **Fields**: id, ad_user_id (FK), host_target_id (FK), created_at
+- **Relationships**: ad_user (ADUser), host_target (HostTarget)
+
+#### ADGroupHostTarget (`/backend/app/models/host_target.py`)
+- **Tablename**: `ad_group_host_targets`
+- **Fields**: id, ad_group_id (FK), host_target_id (FK), created_at
+- **Relationships**: ad_group (ADGroup), host_target (HostTarget)
+
+#### ADUserHostPermissions (`/backend/app/models/host_permissions.py`)
+- **Tablename**: `ad_user_host_permissions`
+- **Fields**: id, ad_user_id (FK, unique), can_console, can_power, can_iso, snapshot_permission, created_at, updated_at
+- **Relationships**: ad_user (ADUser, one-to-one)
+
+#### ADGroupHostPermissions (`/backend/app/models/host_permissions.py`)
+- **Tablename**: `ad_group_host_permissions`
+- **Fields**: id, ad_group_id (FK, unique), can_console, can_power, can_iso, snapshot_permission, created_at, updated_at
+- **Relationships**: ad_group (ADGroup, one-to-one)
+
+#### UserHostPermissions (`/backend/app/models/user_host_permissions.py`)
+- **Tablename**: `user_host_permissions`
+- **Fields**: id, user_id (FK, unique), console_permission, power_permission, iso_permission, snapshot_permission, created_at, updated_at
+- **Relationships**: user (User, one-to-one)
+
+### Automation Models
+
+#### ScheduledJob (`/backend/app/models/job.py`)
+- **Tablename**: `scheduled_jobs`
+- **Fields**: id, name, description, job_type (JobType enum: NODE_EXPORTER_CHECK, HIGH_CPU_MEMORY_REPORT, CUSTOM), script_id (FK, nullable, deprecated - Ansible execution feature removed), schedule_cron, is_active, last_run_at, last_run_status (JobStatus enum: ACTIVE, INACTIVE, RUNNING, FAILED), created_by (FK), created_at, updated_at, config (JSON)
+- **Relationships**: None (AnsibleScript relationship removed)
+
+### Audit Models
+
+#### AuditLog (`/backend/app/models/audit.py`)
+- **Tablename**: `audit_logs`
+- **Fields**: id, user_id (FK), action, resource_type, resource_id, details (JSON), created_at
+- **Relationships**: user (User)
+
+#### AdminAuditLog (`/backend/app/models/admin_audit.py`)
+- **Tablename**: `admin_audit_logs`
+- **Fields**: id, user_id (FK), action, resource_type, resource_id, details (encrypted JSON), created_at
+- **Purpose**: Admin işlem logları (encrypted)
+
+#### CustomerAuditLog (`/backend/app/models/customer_audit.py`)
+- **Tablename**: `customer_audit_logs`
+- **Fields**: id, user_id (FK), action, resource_type, resource_id, details (encrypted JSON), created_at
+- **Purpose**: Customer işlem logları (encrypted)
+
+#### FailedLoginAttempt (`/backend/app/models/failed_login_attempt.py`)
+- **Tablename**: `failed_login_attempts`
+- **Fields**: id, username, ip_address, user_agent, attempted_at
+
+### Dashboard Models (Cache)
+
+#### VCenterSummary (`/backend/app/models/dashboard.py`)
+- **Tablename**: `vcenter_summaries`
+- **Fields**: id, vcenter_id (FK), total_vms, powered_on_vms, powered_off_vms, total_cpu, total_memory_mb, cached_at
+- **Purpose**: vCenter özet cache (15 dakikada bir refresh)
+
+#### VCenterAlarmCount (`/backend/app/models/dashboard.py`)
+- **Tablename**: `vcenter_alarm_counts`
+- **Fields**: id, vcenter_id (FK), critical_count, warning_count, info_count, cached_at
+
+#### VMPerformanceMetric (`/backend/app/models/dashboard.py`)
+- **Tablename**: `vm_performance_metrics`
+- **Fields**: id, vm_id (FK), metric_type, metric_value, timestamp, cached_at
+
+#### VMTopTalker (`/backend/app/models/dashboard.py`)
+- **Tablename**: `vm_top_talkers`
+- **Fields**: id, vm_id (FK), network_in_mbps, network_out_mbps, cached_at
+
+### Announcement Models
+
+#### Announcement (`/backend/app/models/announcement.py`)
+- **Tablename**: `announcements`
+- **Fields**: id, title, content (Text), is_active, created_at, updated_at, created_by
+
+#### AnnouncementRead (`/backend/app/models/announcement_read.py`)
+- **Tablename**: `announcement_reads`
+- **Fields**: id, announcement_id (FK), user_id (FK), read_at
+- **Purpose**: Duyuru okunma tracking
+
+### Problem Models
+
+#### SystemProblem (`/backend/app/models/problem.py`)
+- **Tablename**: `system_problems`
+- **Fields**: id, problem_type (ProblemType enum: NODE_EXPORTER_NOT_INSTALLED, HIGH_CPU_USAGE, HIGH_MEMORY_USAGE, VM_POWERED_OFF, NO_IP_ADDRESS), vm_id (FK, nullable), severity (low/medium/high/critical), status (ProblemStatus enum: ACTIVE, RESOLVED, ACKNOWLEDGED), description, problem_metadata (JSON), acknowledged_by (FK), acknowledged_at, resolved_at, created_at, updated_at
+- **Relationships**: vm (VM)
+
+### Security Models
+
+#### MFASecret (`/backend/app/models/mfa_secret.py`)
+- **Tablename**: `mfa_secrets`
+- **Fields**: id, user_id (FK), secret_key (encrypted), backup_codes (JSON, encrypted), is_active, created_at, updated_at
+
+#### MFARememberToken (`/backend/app/models/mfa_remember_token.py`)
+- **Tablename**: `mfa_remember_tokens`
+- **Fields**: id, user_id (FK), token_hash, device_fingerprint, expires_at, created_at
+
+### Key Management Models
+
+#### EncryptionKey (`/backend/app/models/encryption_key.py`)
+- **Tablename**: `encryption_keys`
+- **Fields**: id, key_id (unique), key_version, encrypted_key (Text), is_active, is_deprecated, created_at, deprecated_at, created_by (FK), description, usage_count, last_used_at
+- **Purpose**: Encryption key versioning and rotation management
+- **Index**: `idx_encryption_keys_active` on (is_active, is_deprecated)
+
+### User Preference Models
+
+#### UserPreference (`/backend/app/models/user_preference.py`)
+- **Tablename**: `user_preferences`
+- **Fields**: id, username (indexed), user_id (unique, nullable), language ('tr' or 'en'), theme_mode ('light', 'dark', or 'system'), items_per_page (default: 20), created_at, updated_at
+- **Purpose**: User preferences (language, theme, pagination)
+
+### Email Models
+
+#### EmailNotificationPreferences (`/backend/app/models/email_notification_preferences.py`)
+- **Tablename**: `email_notification_preferences`
+- **Fields**: id, vm_power_state, problem_alerts, backup_completion, security_events, vcenter_sync_failures, announcement_created, created_at, updated_at
+- **Purpose**: System-wide email notification preferences (root/developer managed)
+- **Constraint**: Only 1 record allowed (system-wide)
+
+### Security Models (Additional)
+
+#### License (`/backend/app/models/license.py`)
+- **Tablename**: `licenses`
+- **Fields**: id, license_key_hash (SHA256 hash of license_id, unique, indexed), license_data (encrypted JSON, Text), customer_name (encrypted, Text), license_type (trial/standard/enterprise), subscription_period (monthly/yearly), issued_at, starts_at, expires_at, grace_period_days (not used after expiration, only for initial grace period), is_active, activated_at, last_validated_at, created_at, updated_at
+- **Purpose**: License information storage with encryption
+- **Index**: `idx_licenses_active` on (is_active)
+
+---
+
+## Backend Mimari Pattern'leri
+
+### Repository Pattern (`/backend/app/repositories/`)
+- **Purpose**: Database işlemleri için abstraction layer
+- **Classes**: UserRepository, ADUserRepository, ADGroupRepository, VCenterRepository, VMRepository, HostTargetRepository, ADUserHostTargetRepository, ADGroupHostTargetRepository, AuditRepository, AdminAuditRepository, CustomerAuditRepository, ScheduledJobRepository, EncryptionKeyRepository, UserPreferenceRepository, EmailNotificationPreferencesRepository, LicenseRepository
+- **Pattern**: Her model için bir repository class
+- **Session Management**: Repository'ler database session alır, transaction yönetimi service layer'da
+
+### Service Layer (`/backend/app/services/`)
+- **Purpose**: Business logic için service layer
+- **Classes**: 
+  - AuthService: Authentication, login, logout, SSO
+  - ADService: Active Directory sync, user/group management
+  - ADGroupService: AD group operations
+  - VCenterService: vCenter operations, connection management
+  - VMService: VM operations, power, snapshot, ISO
+    - **sync_vms_from_vcenter()**: Full sync işlemi. PropertyCollector'dan gelen ISO bilgileri batch update ile DB'ye yazılır. Ayrı ISO mount check loop'u yok (optimize edildi, 128 VM için ~8-10 saniye tasarruf). Disk size hesaplama yapılmaz, sadece `vm_metadata` merge edilir (mevcut `disk_total_gb` korunur).
+    - **refresh_single_vm_from_vcenter()**: Single VM refresh. ISO bilgileri `get_vm_by_id()` metodundan gelir, ekstra API çağrısı yok. `get_vm_summary()` çağrılarak disk size hesaplanır ve `vm_metadata["disk_total_gb"]` güncellenir.
+    - **get_vm_summary_cached()**: VM detay bilgilerini cache'den veya vCenter'dan çeker. Disk size hesaplanır ve `vm_metadata["disk_total_gb"]` güncellenir.
+  - HostTargetService: Host target management
+  - DashboardCacheService: Dashboard cache refresh
+  - ExportService: CSV, Excel, PDF, Word export
+  - PDFService: PDF generation
+  - ProblemService: Problem detection and management
+  - PatchService: Patch automation
+  - ISOUploadService: ISO upload (chunked)
+  - NodeExporterService: Node Exporter installation
+  - PrometheusService: Prometheus integration
+  - MFAService: MFA (TOTP) operations
+  - KerberosService: SSO (Kerberos) operations
+  - GeoIPService: GeoIP lookup
+  - RateLimitingService: Rate limiting
+  - DeviceFingerprintService: Device fingerprinting
+  - SessionService: Session management (timeout, concurrent limit, invalidation)
+    - **create_session()**: Yeni session oluşturur, concurrent session limit kontrolü yapar
+    - **get_session()**: Session ID ile session getirir, expired kontrolü yapar
+    - **update_activity()**: Session activity günceller (last_activity), expires_at güncellenmez (absolute expiration)
+    - **invalidate_session()**: Belirli bir session'ı invalidate eder (DB'den siler)
+    - **invalidate_user_sessions()**: Kullanıcının tüm session'larını invalidate eder (opsiyonel exclude_session_id ile)
+    - **cleanup_expired_sessions()**: Expired session'ları temizler
+  - BackupService: Database backup/restore
+    - **import_database()**: Asynchronous import support with Celery task, progress tracking via Redis, non-critical error handling
+  - KeyManagementService: Encryption key versioning, rotation, and management
+    - **create_key()**: Yeni encryption key oluşturur, eski aktif key'leri deprecated yapar
+    - **rotate_key()**: Mevcut aktif key'i deprecated yapar ve yeni key oluşturur
+    - **get_active_key()**: Aktif encryption key'i döner
+    - **should_rotate_key()**: Key rotation gerekip gerekmediğini kontrol eder (interval bazlı)
+    - **get_rotation_status()**: Rotation durumu bilgilerini döner
+  - LicenseService: License validation, activation, and status checking
+    - **validate_license_file()**: License JSON structure, version, signature, expiration validation
+    - **validate_license_version()**: Check if license version is supported (SUPPORTED_LICENSE_VERSIONS)
+    - **verify_signature()**: RSA-SHA256 signature verification
+    - **activate_license()**: Save encrypted license to DB, deactivate all other licenses
+    - **check_license_status()**: Get current license status (active/grace_period/locked). Returns `locked` immediately when license expires (no expired_grace_period)
+    - **get_grace_period_status()**: Calculate initial grace period days remaining (only for no license scenario)
+    - **is_license_valid()**: Check if system should be operational (returns True only for active or grace_period, not expired_grace_period)
+    - **get_installation_date()**: Get first installation date (create if not exists - migration-safe)
+    - **ensure_installation_date()**: Ensure installation_date exists after migration (migration-safe)
+    - **get_grace_period_end()**: Get initial grace period end (calculate and save if not exists) - only for no license scenario
+    - **get_license_info()**: Get decrypted license information
+    - **parse_iso_date()**: Parse ISO 8601 date string, handling both Z and +00:00 formats, removes duplicate timezones
+- **Pattern**: Service'ler repository'leri kullanır, transaction yönetimi service layer'da
+
+### Adapter Pattern (`/backend/app/adapters/`)
+- **Purpose**: External service entegrasyonları için adapter pattern
+- **VCenter Adapter** (`/backend/app/adapters/vcenter/`):
+  - `base.py`: VCenterAdapter (ABC abstract class), VMInfo dataclass (iso_mounted, iso_mounted_path fields)
+  - `pyvmomi_adapter.py`: PyVmomiAdapter (pyVmomi implementation)
+    - **PropertyCollector Optimization**: `get_all_vms()` metodunda PropertyCollector API kullanılarak tüm VM'lerin bilgileri (ISO mount durumu dahil) tek API çağrısında çekilir. ISO mount durumu `config.hardware.device` listesinden parse edilir (VirtualCdrom device kontrolü). Disk size hesaplama yapılmaz.
+    - **ISO Mount Status**: ISO mount durumu PropertyCollector'dan gelen device listesinden parse edilir, ayrı API çağrısı yapılmaz.
+    - **Single VM Refresh**: `get_vm_by_id()` ve `_extract_vm_info()` metodları ISO mount durumunu da içerir, ekstra `get_mounted_iso()` çağrısı gerekmez. Disk size hesaplama yapılmaz.
+    - **get_vm_summary()**: VM detay bilgilerini çeker (hardware, snapshots, perf series, tags). Disk size hesaplama yapar ve `hardware.disks` array'inde döner.
+      - **Parameters**: `skip_tags: bool = False` (tag'leri atla), `skip_perf: bool = False` (perf series'i atla), `disk_only: bool = False` (sadece disk bilgilerini çek)
+      - **Disk Size Calculation**: `VirtualDisk` device'larından `capacityInKB` değeri alınır (`dev.capacityInKB` veya `backing.capacityInKB`), GB'ye çevrilir ve `hardware.disks` array'inde döner.
+
+### Dependency Injection
+- **FastAPI Dependencies** (`/backend/app/core/dependencies.py`):
+  - `get_db()`: Database session dependency
+  - `get_current_user()`: Current user from JWT token (supports AD users)
+    - **Session Validation**: Her request'te kullanıcının aktif session'ı kontrol edilir. Eğer session yoksa veya expired ise, token blacklist'e eklenir ve 401 döndürülür. Bu sayede session invalidate edildiğinde kullanıcı bir sonraki request'te logout olur.
+    - **Token Blacklist Check**: Token blacklist'te kontrol edilir, blacklist'te ise 401 döndürülür.
+  - `get_current_admin()`: Admin role check - **Root user her zaman admin yetkisine sahiptir** (username == "root" veya user_type == UserType.ROOT kontrolü yapılır)
+  - `get_current_root_user()`: Root user check
+- **Pattern**: FastAPI dependency system kullanılır
+- **Root User Special Handling**: Root user (`username == "root"` veya `user_type == UserType.ROOT`) her zaman admin yetkisine sahiptir ve admin panel'ine yönlendirilir. Role kontrolü case-insensitive yapılır (ADMIN vs admin).
+
+---
+
+## Backend Core Modules
+
+### Config (`/backend/app/core/config.py`)
+- **Settings Class**: Pydantic BaseSettings
+- **Environment Variables**:
+  - `APP_NAME`, `APP_VERSION`, `DEBUG`
+  - `POSTGRES_*`: Database credentials
+  - `GRAFANA_DB_*`: Grafana database credentials
+  - `REDIS_*`: Redis connection
+  - `SECRET_KEY`: JWT secret
+  - `ALGORITHM`: JWT algorithm (HS256)
+  - `ACCESS_TOKEN_EXPIRE_MINUTES`: Token expiration (default: 1440)
+  - `ENCRYPTION_KEY`: Fernet encryption key
+  - `VCENTER_SYNC_INTERVAL_MINUTES`: vCenter sync interval (default: 5)
+  - `ANSIBLE_WORKER_HOST`, `ANSIBLE_WORKER_PORT`: Ansible worker connection
+  - `GRAFANA_URL`: Internal Grafana URL
+  - `GRAFANA_EXTERNAL_URL`: External Grafana URL (for iframe)
+  - `GRAFANA_VMWARE_EXTERNAL_URL`: VMware Grafana external URL
+  - `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`: Grafana admin credentials
+  - `INTERNAL_API_TOKEN`: Internal API security token
+  - `CORS_ORIGINS`: CORS allowed origins
+  - `SSL_CERT_PATH`, `SSL_KEY_PATH`: SSL certificate paths
+
+### Database (`/backend/app/core/database.py`)
+- **Engine**: SQLAlchemy engine with connection pooling
+  - `pool_pre_ping=True`: Connection health check
+  - `pool_size=10`: Connection pool size
+  - `max_overflow=20`: Max overflow connections
+- **SessionLocal**: SQLAlchemy session factory
+- **Base**: Declarative base for models
+- **get_db()**: Database session dependency (FastAPI)
+
+### Security (`/backend/app/core/security.py`)
+- **Password Hashing**: bcrypt (passlib)
+- **JWT**: python-jose (HS256)
+- **Encryption**: Fernet (cryptography)
+- **Functions**:
+  - `verify_password()`, `get_password_hash()`
+  - `create_access_token()`, `decode_access_token()`
+  - `encrypt_secret()`, `decrypt_secret()`: String encryption
+  - `encrypt_json()`, `decrypt_json()`: JSON encryption
+  - `get_encryption_key()`: Fernet key management
+- **pgcrypto Functions** (Database-level encryption):
+  - `encrypt_column_pgcrypto()`: SQL expression for pgcrypto encryption
+  - `decrypt_column_pgcrypto()`: SQL expression for pgcrypto decryption
+  - `encrypt_column_value()`: Execute pgcrypto encryption via SQLAlchemy
+  - `decrypt_column_value()`: Execute pgcrypto decryption via SQLAlchemy
+  - `check_pgcrypto_extension()`: Check if pgcrypto extension is installed
+  - `create_pgcrypto_extension()`: Create pgcrypto extension
+
+### Logging (`/backend/app/core/logging.py`)
+- **Library**: structlog
+- **Setup**: `setup_logging()`
+- **Logger**: `get_logger(name)`
+- **Log Levels**: DEBUG, INFO, WARNING, ERROR
+
+### Audit (`/backend/app/core/audit.py`)
+- **AuditService**: Audit log service
+- **Functions**: `log_action()`, `log_admin_action()`, `log_customer_action()`
+- **Encryption**: Audit log details encrypted (JSON)
+- **Syslog Integration**: 
+  - Audit loglar hem veritabanına yazılır hem de syslog'a gönderilir
+  - Unix socket (`/dev/log`) üzerinden rsyslog'a mesaj gönderilir
+  - Program name: `APP_NAME`'den path-friendly hale getirilir (örn: `datacop-enterprise-platform`)
+  - rsyslog konfigürasyonu: `/etc/rsyslog.d/50-datacop.conf` (legacy format: `$template DatacopAuditLog,"/var/log/%programname%/audit.log"`)
+  - Log dosyası: `/var/log/$app_name/audit.log` (dinamik path)
+  - IAMSettings ile açma/kapama: `syslog_enabled` key'i (root only edit, admin readonly)
+  - Docker: `/run/systemd/journal/dev-log:/dev/log:ro` volume mount (symlink olduğu için gerçek socket mount edilir)
+  - UDP kullanılmaz, sadece Unix socket kullanılır (güvenlik ve performans için)
+
+---
+
+## Backend Middleware
+
+### WebSocket CORS Middleware (`/backend/app/middleware/websocket_cors.py`)
+- **Purpose**: WebSocket için CORS desteği (FastAPI CORS middleware WebSocket'i handle etmez)
+- **Class**: WebSocketCORSMiddleware (BaseHTTPMiddleware)
+- **Function**: WebSocket upgrade isteklerini yakalar, CORS middleware'i bypass eder
+- **Pattern**: Middleware sırası önemli - WebSocketCORSMiddleware CORS middleware'den önce eklenmeli
+
+---
+
+## Backend WebSocket
+
+### WebSocket Router (`/backend/app/api/websocket/routes.py`)
+- **Endpoint**: `/ws`
+- **Authentication**: Token query parameter
+- **Origin Control**: Manual origin check (CORS middleware WebSocket'i handle etmez)
+- **Connection Manager**: `connection_manager.connect()`, `connection_manager.disconnect()`
+- **Heartbeat**: 30 saniye timeout, ping/pong support
+- **Message Types**: 
+  - `announcement_created`, `announcement_updated`, `announcement_deleted`
+  - `vm_updated`, `vm_power_state_changed`
+  - `heartbeat`
+
+### Connection Manager (`/backend/app/api/websocket/connection_manager.py`)
+- **Class**: ConnectionManager
+- **Pattern**: Singleton (global instance)
+- **Data Structure**: `active_connections: Dict[str, List[WebSocket]]` (username -> connections)
+- **Methods**:
+  - `connect()`: Yeni bağlantı ekle
+  - `disconnect()`: Bağlantı kaldır
+  - `send_personal_message()`: Belirli kullanıcıya mesaj gönder
+  - `broadcast_to_user()`: Kullanıcıya broadcast mesajı gönder
+
+### SSH Console WebSocket (`/backend/app/api/v1/vm/routes.py`)
+- **Endpoint**: `/api/v1/vm/{vm_id}/ssh-console`
+- **Purpose**: Text console (SSH) için WebSocket
+- **Authentication**: Token query parameter
+- **Function**: SSH bağlantısı kurar, WebSocket üzerinden bidirectional communication
+
+### HTML5 Console (WebMKS) - Backend WS Proxy (Yeni **"HTML5"** butonu)
+- **Amaç**: Browser'ın **ESXi host'a asla direkt bağlanmaması** ve ESXi IP/hostname bilgisinin client'a **hiç sızmaması**. Console trafiği tamamen **DataCop üzerinden** akar.
+- **Neden gerekli**:
+  - vCenter `AcquireTicket(WebMKS)` çoğu ortamda **ESXi host** (webmks_ticket.host) döndürür; doğrudan browser bağlantısı ESXi sertifika uyarıları/erişim ihtiyacı doğurur.
+  - vCenter 8.0.x UI console URL’leri (örn: `/ui/#/console/vm-xxx`) genelde **SSO session ister**; “stateless” açılış ticket ile çalışmayabilir.
+- **Frontend akışı**:
+  - Admin/Customer VM List’te yeni menü item: **"HTML5"**
+  - `GET /api/v1/vms/{vm_id}/html5-console-page?token=...` çağrılır
+  - Dönen HTML yeni sekmede açılır (Blob URL)
+  - Sayfa WMKS SDK’yı yükler ve **backend WS proxy**’ye bağlanır
+- **Backend endpoint’leri** (`/backend/app/api/v1/vm/routes.py`):
+  - `GET /api/v1/vms/{vm_id}/html5-console-page`
+    - **WMKS SDK’yı absolute URL ile yükler** (Blob URL’de relative path kırılır)
+    - **Public scheme/host** hesaplamak için `X-Forwarded-Proto` / `X-Forwarded-Host` kullanır  
+      (Aksi halde Nginx arkasında `request.url.scheme=http` görülebilir ve HTTPS sayfada `ws://` hatası oluşur.)
+    - WMKS `connect()` hedefi: `wss://<datacop-host>/api/v1/vms/{vm_id}/html5-console-ws?token=...`
+  - `WEBSOCKET /api/v1/vms/{vm_id}/html5-console-ws?token=...`
+    - JWT token ile auth (query param)
+    - vCenter service account ile `AcquireTicket(WebMKS)` alır
+    - Backend’den gerçek WebMKS websocket’e (çoğunlukla ESXi) bağlanır ve **frame’leri iki yöne proxy eder**
+    - **Kritik**: WMKS subprotocol handshake
+      - Client genelde `Sec-WebSocket-Protocol: binary, vmware-vvc` gönderir
+      - Backend `websocket.accept(subprotocol="binary")` (veya client’ın ilk istediği) ile accept etmezse WMKS client bağlantıyı hemen kapatabilir
+- **Güvenlik notları**:
+  - ESXi host/IP frontend’e asla dönmez; yalnızca backend outbound bağlantıda kullanılır.
+  - Token query string’de olduğu için URL/log exposure riski vardır; mümkünse ileride **kısa ömürlü one-time token** veya server-side session yaklaşımı düşünülmelidir.
+  - Backend upstream WS için TLS verify şu an bypass ediliyor (lab ortamı için). Prod’da CA chain/verify stratejisi netleştirilmeli.
+
+---
+
+## Backend API Routes
+
+### Auth Routes (`/backend/app/api/v1/auth/routes.py`)
+- `GET /auth/sso/status`: SSO durumu
+- `POST /auth/sso/login`: SSO login
+- `POST /auth/login`: Normal login
+- `POST /auth/login/mfa`: MFA ile login
+- `GET /auth/me`: Mevcut kullanıcı bilgileri
+
+### vCenter Routes (`/backend/app/api/v1/vcenter/routes.py`)
+- `POST /vcenters`: Yeni vCenter ekle (admin)
+  - **Prometheus-vmware Config**: vCenter eklendikten sonra otomatik olarak Prometheus-vmware config güncellenir (background'da, exception handling ile, `PrometheusVMwareConfigService.update_and_reload()`)
+  - **VMware Exporter**: vCenter eklendikten sonra config.yml dosyasına yeni section eklenir ve exporter container restart edilir (`VMwareExporterService.update_exporter_config()` ve `VMwareExporterConfigFileService.create_or_update_config_yml()`)
+  - **Error Handling**: Config güncelleme hataları error seviyesinde log'lanır, background task'larda yeni DB session oluşturulur (thread-safe)
+- `GET /vcenters`: vCenter listesi (admin)
+- `GET /vcenters/summaries`: vCenter özetleri (cache'den)
+- `PUT /vcenters/{vcenter_id}`: vCenter güncelle (admin)
+  - **Prometheus-vmware Config**: vCenter güncellendiğinde (özellikle credentials değiştiğinde) Prometheus-vmware config otomatik güncellenir (background'da, exception handling ile)
+  - **VMware Exporter**: Config.yml dosyasındaki ilgili section güncellenir ve exporter container restart edilir
+  - **Error Handling**: Config güncelleme hataları error seviyesinde log'lanır, background task'larda yeni DB session oluşturulur (thread-safe)
+- `DELETE /vcenters/{vcenter_id}`: vCenter sil (admin)
+  - **Prometheus-vmware Config**: vCenter silindikten sonra Prometheus-vmware config otomatik güncellenir (background'da, exception handling ile). Silinen vCenter config'ten çıkarılır (sadece aktif vCenter'lar config'te kalır)
+  - **VMware Exporter**: Config.yml dosyasından ilgili section silinir ve exporter container restart edilir
+  - **Error Handling**: Config güncelleme hataları error seviyesinde log'lanır, background task'larda yeni DB session oluşturulur (thread-safe)
+- `POST /vcenters/cleanup-duplicates`: Duplicate temizle (admin)
+- `POST /vcenters/{vcenter_id}/sync`: VM sync tetikle (admin)
+- `POST /vcenters/{vcenter_id}/test-connection`: Bağlantı testi (admin)
+- `GET /vcenters/connection-statuses`: Bağlantı durumları
+- `GET /vcenters/alarms`: Alarm listesi
+- `GET /vcenters/critical-alarms`: Kritik alarmlar
+- `GET /vcenters/alarms/{vcenter_id}/details`: vCenter alarm detayları
+- `GET /vcenters/vm-performance-metrics`: VM performans metrikleri
+- `GET /vcenters/top-talkers`: Top talker VM'ler
+
+### VM Routes (`/backend/app/api/v1/vm/routes.py`)
+- `GET /vms`: VM listesi (IAM filtreli)
+- `GET /vms/{vm_id}`: VM detayları
+- `GET /vms/{vm_id}/summary`: VM summary (snapshots, hardware)
+- `POST /vms/{vm_id}/refresh`: VM refresh
+- `POST /vms/power`: Power operation (on/off/restart/suspend)
+- `POST /vms/power-on`: VM aç
+- `POST /vms/power-off`: VM kapat
+- `POST /vms/reboot`: VM reboot
+- `POST /vms/snapshot`: Snapshot oluştur (snapshot_permission kontrolü yapılır, admin/root kullanıcılar için atlanır)
+- `GET /vms/{vm_id}/snapshots`: Snapshot listesi
+- `DELETE /vms/{vm_id}/snapshots/{snapshot_id}`: Snapshot sil
+- `DELETE /vms/{vm_id}/snapshots`: Tüm snapshots sil
+- `GET /vms/{vm_id}/console-ticket`: Console ticket (VMRC)
+- `GET /vms/{vm_id}/html5-console`: HTML5 console URL
+- `GET /vms/{vm_id}/html5-console-auth`: HTML5 console auth
+- `GET /vms/{vm_id}/html5-console-proxy`: HTML5 console proxy (WebSocket rewrite)
+- `WEBSOCKET /vms/{vm_id}/ssh-console`: SSH console WebSocket
+- `POST /vms/mount-iso`: ISO mount
+- `POST /vms/disconnect-iso`: ISO disconnect (VM question auto-answer, retry mechanism)
+- `GET /vms/{vm_id}/mounted-iso`: Mounted ISO durumu
+- `GET /vms/{vm_id}/available-isos`: Mevcut ISO listesi
+- `POST /vms/{vm_id}/mount-iso-direct`: Direct ISO mount
+- `DELETE /vms/{vm_id}/mount-iso-direct-cancel`: ISO mount iptal
+- `GET /vms/{vm_id}/datastores`: Datastore listesi
+- `POST /vms/sync`: VM sync tetikle
+- `GET /vms/sync/status/{job_id}`: Sync job durumu
+- `POST /vms/{vm_id}/upload-iso`: ISO upload başlat
+- `GET /vms/upload-iso/{upload_id}/progress`: Upload progress
+- `POST /vms/upload-iso/{upload_id}/cancel`: Upload iptal
+
+### VM Monitoring Routes (`/backend/app/api/v1/vm/routes_monitoring.py`)
+- `GET /vms/monitoring/vcenters`: vCenter listesi (monitoring)
+- `GET /vms/monitoring/authorized-vms`: Yetkili VM'ler (opsiyonel `vcenter_ids` ve `power_state` parametreleri ile filtreleme)
+  - **Power State Filtresi**: `power_state` parametresi gönderilmediğinde tüm VM'ler döner (default filtreleme yok)
+  - **Frontend**: VM Monitoring sayfası `power_state=poweredOn` parametresi gönderir (sadece açık VM'ler gösterilir)
+- `GET /vms/monitoring/filters`: Filtre seçenekleri
+- `GET /vms/monitoring/metrics/{vm_name}`: VM metrikleri
+  - **Prometheus-vmware**: Metrikler Prometheus-vmware'dan çekilir (`PROMETHEUS_VMWARE_URL` env var, default: `http://prometheus-vmware:9090`)
+  - **Health Check**: Prometheus-vmware bağlantısı kontrol edilir, hata durumunda açıklayıcı hata mesajı döner
+  - **Rate Limiting**: Bu endpoint rate limiting'den muaf tutulmuştur (VM Monitoring çok fazla request gönderir)
+  - **Query Format**: VMware exporter metric format'ı kullanılır (örn: `vmware_vm_cpu_usage_average{vm_name="..."}`)
+
+### IAM Routes (`/backend/app/api/v1/iam/routes.py`)
+- `POST /iam/config`: AD config kaydet (admin)
+- `GET /iam/config`: AD config getir
+- `POST /iam/config/test-connection`: AD bağlantı testi
+- `DELETE /iam/config`: AD config sil
+- `POST /iam/sync-all`: Tüm sync (users + groups)
+- `POST /iam/users/sync`: AD users sync
+- `GET /iam/users`: AD users listesi
+- `PUT /iam/users/{user_id}/role`: User rolü güncelle
+- `GET /iam/host-targets`: Host target listesi
+- `GET /iam/users/{user_id}/host-targets`: User host targets
+- `GET /iam/groups/{group_id}/host-targets`: Group host targets
+- `GET /iam/users/{user_id}/vm-permissions`: User VM permissions (includes snapshot_permission, vcenter_name with fallback to environment_name)
+- `GET /iam/local-users/{user_id}/vm-permissions`: Local user VM permissions (includes snapshot_permission, vcenter_name with fallback to environment_name)
+- `PUT /iam/users/{user_id}/host-targets`: User host targets güncelle
+- `DELETE /iam/users/{user_id}/host-targets/{target_name}`: User host target sil
+- `POST /iam/groups/sync`: AD groups sync
+- `GET /iam/groups`: AD groups listesi
+- `PUT /iam/groups/{group_id}/role`: Group rolü güncelle
+- `GET /iam/groups/{group_id}/members`: Group members
+- `GET /iam/sso-settings`: SSO settings
+- `PUT /iam/sso-settings`: SSO settings güncelle
+- `GET /iam/users/{user_id}/host-permissions`: User host permissions (includes snapshot_permission)
+- `GET /iam/current-user/host-permissions`: Current user host permissions (includes snapshot_permission)
+- `PUT /iam/users/{user_id}/host-permissions`: User host permissions güncelle (includes snapshot_permission)
+- `PUT /iam/local-users/{user_id}/host-permissions`: Local user host permissions güncelle (includes snapshot_permission)
+- `GET /iam/groups/{group_id}/host-permissions`: Group host permissions (includes snapshot_permission)
+- `PUT /iam/groups/{group_id}/host-permissions`: Group host permissions güncelle (includes snapshot_permission)
+- `POST /iam/certificates/upload/{cert_type}`: Certificate upload (ad/vcenter)
+- `DELETE /iam/certificates/{cert_type}`: Certificate sil
+- `GET /iam/certificates/{cert_type}/status`: Certificate durumu
+- `GET /iam/certificates/list`: Certificate listesi
+
+### Grafana Routes (`/backend/app/api/v1/grafana/routes.py`)
+- `GET /grafana/dashboard/{vm_id}`: Grafana dashboard URL (Node Exporter)
+- `GET /grafana/vmware-dashboard`: VMware Grafana dashboard URL
+- `POST /grafana/update-prometheus-targets`: Prometheus targets güncelle
+- `POST /grafana/update-prometheus-targets-internal`: Internal Prometheus targets güncelle
+- `POST /grafana/add-prometheus-target-internal`: Prometheus target ekle
+- `POST /grafana/reload-prometheus-internal`: Prometheus reload
+- `POST /grafana/update-prometheus-vmware-config`: Prometheus VMware konfigürasyonunu database'den güncelle (Admin only)
+  - **Use Case**: Config senkronizasyonu bozulduğunda manuel config güncelleme için kullanılır
+  - **Auto Update**: Normal durumda vCenter CRUD işlemlerinde otomatik güncellenir, manuel güncelleme nadiren gereklidir
+- `POST /grafana/update-vmware-exporter-config`: VMware Exporter config.yml dosyasını database'den güncelle (Admin only)
+  - **Use Case**: Config.yml senkronizasyonu bozulduğunda manuel config güncelleme için kullanılır
+  - **Auto Update**: Normal durumda vCenter CRUD işlemlerinde otomatik güncellenir, manuel güncelleme nadiren gereklidir
+
+### Announcement Routes (`/backend/app/api/v1/announcements/routes.py`)
+- `GET /announcements`: Aktif duyurular (customer)
+- `GET /announcements/all`: Tüm duyurular (admin)
+- `GET /announcements/{announcement_id}`: Duyuru detayı
+- `POST /announcements`: Yeni duyuru (admin)
+- `PUT /announcements/{announcement_id}`: Duyuru güncelle (admin)
+- `DELETE /announcements/{announcement_id}`: Duyuru sil (admin)
+- `GET /announcements/unread/count`: Okunmamış duyuru sayısı
+- `POST /announcements/{announcement_id}/mark-read`: Duyuru okundu işaretle
+- `POST /announcements/mark-all-read`: Tüm duyuruları okundu işaretle
+
+### Export Routes (`/backend/app/api/v1/export/routes.py`)
+- `POST /export/csv`: CSV export
+- `POST /export/excel`: Excel export
+- `POST /export/pdf`: PDF export
+- `POST /export/word`: Word export
+
+### Settings Routes (`/backend/app/api/v1/settings/routes.py`)
+- `POST /settings/change-root-password`: Root password değiştir
+- `GET /settings/dashboard-refresh-interval`: Dashboard refresh interval
+- `POST /settings/dashboard-refresh-interval`: Dashboard refresh interval güncelle
+- `GET /settings/vm-list-refresh-interval`: VM list refresh interval
+- `POST /settings/vm-list-refresh-interval`: VM list refresh interval güncelle
+- `GET /settings/iso-upload-max-size`: ISO upload maksimum boyut (GB)
+- `POST /settings/iso-upload-max-size`: ISO upload maksimum boyut güncelle (0.1-20 GB)
+- `GET /settings/nginx/certificates/status`: Nginx certificate durumu
+- `GET /settings/nginx/config`: Nginx config
+- `POST /settings/nginx/certificates/generate-self-signed`: Self-signed certificate oluştur
+  - **Auto Wildcard**: Automatically adds `DNS:*.parent_domain` to SAN
+  - **Subject Info**: Uses `get_csr_subject_info()` for dynamic subject details
+- `POST /settings/nginx/certificates/upload`: Certificate upload
+- `DELETE /settings/nginx/certificates`: Certificate sil
+- `POST /settings/nginx/certificates/generate-csr`: CSR oluştur
+  - **Request Fields**: `domain` (required), `ip_address` (optional), `subject_alternative_names` (optional list), `country`, `state`, `locality`, `organization` (optional)
+  - **Subject Info**: Dynamic via `get_csr_subject_info()` - Priority: User Input > AD CA Certificate > Environment Variables > Defaults
+  - **Warning**: Returns `warning` field if default values are used
+  - **Private Key**: Auto-generates if missing (`openssl genrsa -out key.pem 2048`)
+  - **SAN**: Domain automatically added, IP added if provided, additional SANs from user input
+  - **No Auto Wildcard**: Wildcard must be manually added via SAN field (e.g., `DNS:*.datatem.local`)
+  - **Multi-Domain**: Supports multiple domains via SAN field (e.g., `DNS:*.abc.local`, `DNS:*.xyz.local`)
+- `GET /settings/nginx/certificates/download-csr`: CSR download
+- **Key Management Endpoints** (`/settings/encryption-keys/*`):
+  - `GET /settings/encryption-keys`: Encryption key listesi (admin/root)
+  - `GET /settings/encryption-keys/active`: Aktif encryption key (admin/root)
+  - `POST /settings/encryption-keys`: Yeni encryption key oluştur (root only)
+  - `POST /settings/encryption-keys/rotate`: Encryption key rotate (root only)
+  - `GET /settings/encryption-keys/rotation-status`: Rotation durumu (admin/root)
+  - `PUT /settings/encryption-keys/rotation-toggle`: Otomatik rotation aç/kapat (root only)
+  - `PUT /settings/encryption-keys/rotation-interval`: Rotation interval güncelle (1-3650 gün, root only)
+- **pgcrypto Endpoints** (`/settings/pgcrypto/*`):
+  - `GET /settings/pgcrypto/status`: pgcrypto extension durumu (admin)
+  - `POST /settings/pgcrypto/install`: pgcrypto extension kur (admin)
+  - `POST /settings/pgcrypto/test-encryption`: pgcrypto encryption/decryption test (admin)
+- **Session Management Endpoints** (`/settings/active-sessions/*`):
+  - `GET /settings/active-sessions`: Aktif session listesi (admin)
+  - `POST /settings/active-sessions/{session_id}/invalidate`: Session invalidate et (admin)
+    - **Session Invalidation**: Session DB'den silinir, refresh token revoke edilir, WebSocket notification gönderilir
+    - **Token Blacklist**: Session invalidate edildiğinde, kullanıcının bir sonraki request'inde `get_current_user()` session kontrolü yapar. Aktif session yoksa token blacklist'e eklenir ve 401 döndürülür. Bu sayede kullanıcı otomatik logout olur.
+    - **WebSocket Notification**: `session_invalidated` mesajı gönderilir. Frontend'de (AdminDashboard, CustomerDashboard) bu mesaj dinlenir ve session_id eşleşirse logout yapılır.
+
+### Logs Routes (`/backend/app/api/v1/logs/routes.py`)
+- `GET /logs`: Audit log listesi (admin)
+- `GET /logs/export/{format}`: Log export (CSV, Excel, PDF, Word)
+- `GET /logs/syslog-settings`: Syslog ayarlarını getir (admin görebilir)
+- `PUT /logs/syslog-settings`: Syslog ayarlarını güncelle (sadece root editleyebilir)
+
+### MFA Routes (`/backend/app/api/v1/mfa/routes.py`)
+- `GET /mfa/setup`: MFA setup (QR code)
+- `POST /mfa/setup/verify`: MFA setup verify
+- `POST /mfa/verify`: MFA verify (login)
+- `GET /mfa/status`: MFA durumu
+- `POST /mfa/backup-codes`: Backup codes oluştur
+- `GET /mfa/users`: MFA user listesi (admin)
+- `DELETE /mfa/reset/{ad_user_id}`: MFA reset (admin)
+- `POST /mfa/validate-remember-token`: Remember token validate
+
+### SSO Routes (`/backend/app/api/v1/sso/routes.py`)
+- `GET /sso/config`: SSO config
+- `PUT /sso/config`: SSO config güncelle
+- `POST /sso/test`: SSO test
+- `POST /sso/keytab`: Keytab upload
+- `GET /sso/mfa-config`: MFA config
+- `PUT /sso/mfa-config`: MFA config güncelle
+- `GET /sso/security-config`: Security config
+
+### Backup Routes (`/backend/app/api/v1/backup/routes.py`)
+- `GET /backup/databases`: Database listesi
+- `POST /backup/export/bulk`: Bulk database export
+- `POST /backup/export/{db_name}`: Database export
+- `POST /backup/import/{db_name}`: Database import (async_mode default: True)
+  - **Async Mode**: Celery task ile arka planda çalışır, `task_id` döner
+  - **Progress Tracking**: Redis üzerinden progress takibi (`import_task:{task_id}`)
+  - **Error Handling**: Critical ve non-critical error ayrımı
+  - **Language Support**: TR/EN dil desteği (Celery task içinde)
+- `GET /backup/import/status/{task_id}`: Import task durumu (progress, message, error_count)
+- `POST /backup/import/bulk`: Bulk database import
+
+### Jobs Routes (`/backend/app/api/v1/jobs/routes.py`)
+- `GET /jobs`: Scheduled jobs listesi
+- `POST /jobs`: Yeni job oluştur
+- `PUT /jobs/{job_id}`: Job güncelle
+- `DELETE /jobs/{job_id}`: Job sil
+- `POST /jobs/{job_id}/run`: Job çalıştır
+- `POST /jobs/{job_id}/toggle`: Job aktif/pasif toggle
+
+### Problems Routes (`/backend/app/api/v1/problems/routes.py`)
+- `GET /problems`: Problem listesi
+- `POST /problems/{problem_id}/acknowledge`: Problem acknowledge
+- `POST /problems/{problem_id}/resolve`: Problem resolve
+
+### Patch Routes (`/backend/app/api/v1/patch/routes.py`)
+- `POST /patch/start`: Patch automation başlat
+- `POST /patch/reboot`: VM reboot
+
+### Docs Routes (`/backend/app/api/v1/docs/routes.py`)
+- `GET /docs/sso-setup`: SSO setup dokümantasyonu
+- `GET /docs/mfa-setup`: MFA setup dokümantasyonu
+- `GET /docs/sso-admin-setup`: SSO admin setup dokümantasyonu
+- `GET /docs/status`: Dokümantasyon durumu
+
+### VM Performance Routes (`/backend/app/api/v1/vmperformance/routes.py`)
+- `GET /vmperformance/dashboard`: VMware Grafana dashboard URL (tüm VM'ler için)
+  - **Dynamic URL**: Request headers'dan (X-Forwarded-Host veya host) hostname alınır, hem IP hem FQDN ile çalışır
+  - **Dashboard UID**: `q1yCDNbWz` (VMware vSphere Overview Dashboard)
+  - **Parameters**: Dark theme, refresh interval, dashboard variables (datacenter, host, VM, datastore)
+
+### Profile Routes (`/backend/app/api/v1/profile/routes.py`)
+- `GET /profile/me`: Mevcut kullanıcı profil bilgileri (user info, AD user details, host targets, host permissions, preferences)
+- `PUT /profile/preferences`: Kullanıcı tercihlerini güncelle (language, theme_mode, items_per_page)
+
+### Email Routes (`/backend/app/api/v1/email/routes.py`)
+- `GET /email/smtp/config`: SMTP konfigürasyonu getir (admin/root, readonly for admin)
+- `PUT /email/smtp/config`: SMTP konfigürasyonu güncelle (root only)
+- `GET /email/smtp/status`: SMTP durumu (admin/root)
+- `PUT /email/smtp/enabled`: SMTP aç/kapat (root only)
+- `POST /email/smtp/test`: SMTP bağlantı testi (root only)
+- `GET /email/notifications/preferences`: E-posta bildirim tercihleri (admin/root)
+- `PUT /email/notifications/preferences`: E-posta bildirim tercihleri güncelle (root only)
+
+### License Routes (`/backend/app/api/v1/license/routes.py`)
+- `POST /license/upload`: Upload and activate license file (root only)
+  - **Request**: `multipart/form-data` with JSON file
+  - **Validation**: Version check, signature verification, expiration check
+  - **Response**: License info or error
+  - **Whitelisted**: Works even when system is locked (allows license upload to unlock system)
+- `GET /license/status`: Get current license status (public endpoint, no auth required)
+  - **Response**: `{status, grace_period_days, expires_at, license_type, etc.}` (status: active/grace_period/locked, no expired_grace_period)
+- `GET /license/info`: Get detailed license information (admin only)
+  - **Response**: Decrypted license details
+- `POST /license/validate`: Validate license file without activating (root only, test endpoint)
+  - **Request**: JSON file
+  - **Response**: Validation result (version, signature, expiration)
+
+### Dev Tools Routes (`/backend/app/api/v1/dev_tools/routes.py`)
+- `GET /dev-tools/logs`: Servis logları (pagination, search, caching, root only)
+  - **Services**: backend, frontend, nginx, celery, postgresql, redis, docker, monitoring, audit, security
+  - **Features**: Log type filtering (all, error, warning, info, debug), time-based filtering (seconds_back), sorting, Redis caching
+- `GET /dev-tools/logs/counts`: Log sayıları (service bazlı, root only)
+- `GET /dev-tools/docker/compatibility`: Docker Engine ve SDK uyumluluk bilgisi (root only)
+
+---
+
+## Celery Tasks
+
+### Celery Configuration (`/backend/celery_app.py`)
+- **Broker**: Redis
+- **Backend**: Redis
+- **Serializer**: JSON
+- **Timezone**: UTC
+
+### Scheduled Tasks (Celery Beat)
+- **sync_vcenters**: Her 5 dakikada bir vCenter sync
+  - Task: `sync_vcenters`
+  - Schedule: 300.0 seconds (5 minutes)
+- **refresh_dashboard_caches**: Her saat başı dashboard cache refresh
+  - Task: `refresh_dashboard_caches`
+  - Schedule: 3600.0 seconds (1 hour)
+- **refresh_dashboard_data**: Her 15 dakikada bir dashboard data refresh (DB'ye yaz)
+  - Task: `refresh_dashboard_data`
+  - Schedule: 900.0 seconds (15 minutes)
+- **update_all_vm_disk_sizes**: Günde 2 kez (07:00 ve 23:59) tüm VM'lerin disk size'larını günceller
+  - Task: `update_all_vm_disk_sizes`
+  - Schedule: `crontab(hour=7, minute=0)` ve `crontab(hour=23, minute=59)`
+  - **Purpose**: VM list sayfasında disk size gösterimi için `vm_metadata["disk_total_gb"]` günceller
+  - **Logic**: Sadece `disk_total_gb` değeri 0 veya eksik olan VM'ler için `get_vm_summary(disk_only=True)` çağrılır
+  - **Concurrency**: Dynamic thread pooling (VM sayısına göre optimal thread sayısı, max 20 thread - vCenter session limit için)
+  - **Batch Processing**: Büyük VM listeleri için batch processing (1000 VM per batch)
+  - **Timeout**: Batch timeout 1.5 saat (5400 saniye), VM timeout 20 saniye
+  - **Audit Logging**: Task başlangıç, tamamlanma ve hata durumları audit log'a yazılır
+  - **Error Handling**: `NotAuthenticated` hataları için session reconnection, vCenter bazlı hata tracking
+- **rotate_encryption_key**: Her gün 02:00'de encryption key rotation kontrolü
+  - Task: `rotate_encryption_key`
+  - Schedule: `crontab(hour=2, minute=0)`
+  - **Purpose**: Otomatik encryption key rotation (IAMSettings'den interval ve enabled durumunu kontrol eder)
+  - **Logic**: `KeyManagementService.should_rotate_key()` ile rotation gerekip gerekmediğini kontrol eder, gerekirse yeni key oluşturur
+  - **Settings**: `key_rotation_enabled` (boolean), `key_rotation_interval_days` (integer, 1-3650)
+- **import_database_async**: Asynchronous database import task
+  - Task: `import_database_async`
+  - **Purpose**: Database import işlemini arka planda çalıştırır, progress tracking sağlar
+  - **Progress Tracking**: Redis üzerinden (`import_task:{task_id}`) progress, status, message, error_count takibi
+  - **Language Support**: TR/EN dil desteği (Celery task içinde mesajlar)
+
+### Task Functions
+- `sync_vcenters_task()`: vCenter senkronizasyonu
+- `refresh_dashboard_caches_task()`: Dashboard cache refresh (memory)
+- `refresh_dashboard_data_task()`: Dashboard data refresh (DB'ye yaz)
+- `update_all_vm_disk_sizes_task()`: Tüm VM'lerin disk size'larını günceller (paralel thread execution)
+- `rotate_encryption_key_task()`: Otomatik encryption key rotation
+- `import_database_async_task()`: Asynchronous database import with progress tracking
+
+---
+
+## Database Yönetimi
+
+### Session Management
+- **Pattern**: Request scope session (FastAPI dependency)
+- **Function**: `get_db()` - Database session dependency
+- **Cleanup**: Request sonunda otomatik `db.close()`
+- **Connection Pooling**: SQLAlchemy engine with pool_size=10, max_overflow=20
+
+### Transaction Management
+- **Pattern**: Service layer'da transaction yönetimi
+- **Rollback**: Exception durumunda otomatik rollback
+- **Commit**: Service method sonunda explicit commit (gerekirse)
+- **JSON Field Updates**: SQLAlchemy JSON field'larında (`vm_metadata`, `summary_data`) dict'e direkt atama yapıldığında değişiklik algılanmayabilir. `flag_modified(obj, "field_name")` kullanılmalı (örn: `flag_modified(vm, "vm_metadata")`).
+
+### Migration Strategy
+- **Tool**: Alembic
+- **Config**: `alembic.ini`
+- **Migrations**: `backend/migrations/versions/`
+- **Commands**:
+  - `alembic revision --autogenerate -m "message"`: Yeni migration oluştur
+  - `alembic upgrade head`: Migration uygula
+  - `alembic downgrade -1`: Son migration'ı geri al
+- **Best Practices**:
+  - Index/constraint işlemleri yaparken önce varlık kontrolü yapılmalı (PostgreSQL sistem tabloları: `pg_indexes`, `pg_constraint`)
+  - Her adım try-except ile sarılmalı, bir adım başarısız olsa bile diğerleri devam etmeli
+  - Transaction abort durumlarını önlemek için güvenli hata yönetimi kullanılmalı
+  - **Indentation**: Migration dosyalarında `if` statement'larından sonraki blokların doğru indent edildiğinden emin olunmalı. Python indentation hataları backend container'ının restart loop'una neden olabilir
+
+---
+
+## Error Handling
+
+### Exception Hierarchy
+- **HTTPException**: FastAPI HTTPException (status codes)
+- **Custom Exceptions**: Service layer'da custom exceptions
+- **Error Response Format**: `{"detail": "error message"}`
+
+### Validation
+- **Pydantic Models**: Request/response validation
+- **SQLAlchemy Validation**: Model level validation
+- **Custom Validators**: Pydantic custom validators
+
+### Logging
+- **Library**: structlog
+- **Log Levels**: DEBUG, INFO, WARNING, ERROR
+- **Audit Log**: Ayrı tablolarda (AdminAuditLog, CustomerAuditLog)
+- **Error Logging**: Exception details with stack trace
+
+---
+
+## Frontend Sayfaları
+
+### Admin Pages (`/frontend/src/pages/admin/`)
+
+#### 1. AdminDashboard (`AdminDashboard.tsx`)
+- **Context**: Admin panel ana layout
+- **Features**: Sidebar navigation, theme toggle, language toggle, notification history
+- **WebSocket**: WebSocket bağlantısı yönetir
+- **Routes**: `/admin/*` (nested routes)
+
+#### 2. Dashboard (`Dashboard.tsx`)
+- **Context**: Ana admin dashboard
+- **Features**: vCenter özetleri, alarmlar, top talker VM'ler, problemler, duyurular, stat cards (Total VM, vCenters Count, Powered On/Off VMs)
+- **Components**: AnnouncementDialogContent, StatCard
+- **WebSocket**: Real-time duyuru güncellemeleri
+- **API**: `/dashboard/stats`, `/problems`, `/vcenters/summaries`, `/announcements/all`
+- **Dark Mode**: Theme-aware styling (VCenterCard progress bars, BarChart colors, severity buttons)
+
+#### 3. VMList (`VMList.tsx`)
+- **Context**: VM listesi, filtreleme, sıralama, sayfalama
+- **Features**: Power operations, snapshot yönetimi, ISO mount/disconnect/upload, console erişimi
+- **WebSocket**: `vm_updated`, `vm_power_state_changed` mesajları
+- **Components**: VMConsoleDialog, ISOMountDialog, ExistingISOMountDialog, ISOUploadDialog, UploadProgressDialog, VMContextMenu
+- **Host Permissions**: Admin panel'de `hostPermissions={{ console: true, power: true, iso: true, snapshot: true }}` hardcoded olarak geçirilir (admin/root kullanıcılar için tüm yetkiler aktif)
+- **Export**: CSV, Excel, PDF, Word
+- **Notifications**: ISO disconnect başlatıldığında kullanıcıya snackbar gösterilir ve bildirim geçmişine eklenir (VM adı ile TR/EN çeviri desteği)
+
+#### 4. VCenterManagement (`VCenterManagement.tsx`)
+- **Context**: vCenter ekleme/düzenleme/silme
+- **Features**: Bağlantı testi, sertifika yönetimi, VM sync, duplicate cleanup
+- **API**: `/vcenters/*`
+
+#### 5. IAMModule (`IAMModule.tsx`)
+- **Context**: Active Directory yönetimi
+- **Tabs**: Users, Groups, AD Config, User MFA Management
+- **Features**: AD sync, rol yönetimi, host target ataması, host function permissions (console, power, iso, snapshot), sertifika yönetimi, local user yönetimi
+- **User Permissions View Dialog**: VM listesi gösterir (VM Name, vCenter, Host Targets, Console Permissions, Power Permissions, ISO Permissions, Snapshot Permissions). vCenter name fallback: `vcenter_name` veya `environment_name`. Enabled/Disabled görünümü için `common.enabled`/`common.disabled` translation key'leri kullanılır.
+- **Pagination/Authorization Fix**: `fetchUsers` dependency array'inden `page` kaldırıldı. Pagination ayrı `useEffect` ile yapılır. `allUsers` state'i sayfa değiştiğinde korunur, yetkilendirme işlemleri her zaman güncel `allUsers` state'ini kullanır. Bu sayede sayfa değiştiğinde yetkilendirme sorunları önlenir.
+- **API**: `/iam/*`
+
+#### 6. GrafanaIntegration (`GrafanaIntegration.tsx`)
+- **Context**: Grafana dashboard'larını iframe içinde gösterir
+- **Features**: Node Exporter yüklü VM'ler, VM seçimi, fullscreen mod
+- **API**: `/vms?with_node_exporter=true`, `/grafana/dashboards`
+
+#### 7. AnsibleManagement (`AnsibleManagement.tsx`)
+- **Context**: Automation HUB (Scheduled Jobs only - Ansible execution feature removed)
+- **Tabs**: Scheduled Jobs
+- **Features**: Scheduled jobs yönetimi
+- **API**: `/jobs/*`
+
+#### 8. Settings (`Settings.tsx`)
+- **Context**: Genel ayarlar
+- **Tabs**: Profile, General, Encryption Keys, Backup (Developer only)
+- **Features**: Root password, refresh intervals, sertifika yönetimi, Nginx SSL, SSO ayarları, Key Management
+- **API**: `/settings/*`
+- **Dark Mode**: Theme-aware Paper components (grey[800] background, grey[700] borders)
+- **Profile Navigation**: Save sonrası önceki sayfaya geri yönlendirme (previousPath tracking)
+
+#### 9. AuditLogs (`AuditLogs.tsx`)
+- **Context**: Admin ve customer logları
+- **Features**: Arama, filtreleme, sıralama, export, kolon genişlik ayarlama, syslog servisi açma/kapama (root editable, admin readonly)
+- **API**: `/logs/*`, `/logs/syslog-settings`
+- **Syslog Toggle**: Üst sağda checkbox (root editable, admin readonly), başlık yanında servis durumu göstergesi (Chip: Aktif/Kapalı)
+
+#### 10. VMPerformance (`VMPerformance.tsx`)
+- **Context**: VM performans grafikleri
+- **Features**: CPU, memory, network metrikleri, Plotly grafikleri
+- **API**: `/vms/monitoring/metrics/{vm_name}`
+
+#### 11. PatchAutomation (`PatchAutomation.tsx`)
+- **Context**: Patch automation workflow
+- **Features**: Snapshot → patch → reboot workflow
+- **API**: `/patch/*`
+
+#### 12. BackupSection (`BackupSection.tsx`)
+- **Context**: Database backup/restore
+- **Features**: Database listesi, export/import, bulk operations, asynchronous import with progress tracking
+- **API**: `/backup/*`
+- **Dark Mode**: Theme-aware Paper components (grey[800] background, grey[700] borders)
+- **Import Progress**: Real-time progress tracking via polling (`/backup/import/status/{task_id}`)
+- **Error Handling**: Non-critical error detection and user-friendly messages (TR/EN)
+
+#### 13. JobsManagement (`JobsManagement.tsx`)
+- **Context**: Scheduled jobs yönetimi
+- **Features**: Job listesi, oluşturma/düzenleme, çalıştırma, toggle
+- **API**: `/jobs/*`
+
+#### 14. SecuritySettings (`SecuritySettings.tsx`)
+- **Context**: Security ayarları
+- **Features**: MFA config, SSO config, security config
+- **API**: `/sso/*`, `/mfa/*`
+
+### Customer Pages (`/frontend/src/pages/customer/`)
+
+#### 1. CustomerDashboard (`CustomerDashboard.tsx`)
+- **Context**: Customer panel ana layout
+- **Features**: Sidebar navigation, WebSocket bağlantısı
+- **Routes**: `/customer/*` (nested routes)
+- **Authorization**: IAM ile yetkilendirilmiş VM'ler gösterilir
+
+#### 2. Dashboard (`Dashboard.tsx`)
+- **Context**: Customer dashboard
+- **Features**: Yetkili VM'ler, problemler, duyurular
+
+#### 3. VMList (`VMList.tsx`)
+- **Context**: Yetkili VM listesi
+- **Features**: Power operations (yetki kontrolü), console erişimi, Grafana integration, snapshot operations (yetki kontrolü)
+- **API**: `/vms` endpoint'i kullanılır (power_state filtresi yok, tüm VM'ler döner)
+- **Host Permissions**: `fetchHostPermissions` ile kullanıcının host permissions'ları çekilir (console, power, iso, snapshot). `VMContextMenu`'ye `hostPermissions` prop'u geçirilir.
+- **Power State Filtresi**: Frontend'de "Tümü göster" checkbox'ı ile client-side filtreleme yapılır
+  - Checkbox işaretli değilken: Sadece `poweredOn` VM'ler gösterilir
+  - Checkbox işaretliyken: Tüm VM'ler (poweredOn, poweredOff, suspended, unknown) gösterilir
+
+#### 4. GrafanaIntegration (`GrafanaIntegration.tsx`)
+- **Context**: Grafana dashboard'ları (yetkili VM'ler için)
+
+#### 5. VMPerformance (`VMPerformance.tsx`)
+- **Context**: VM performans grafikleri (yetkili VM'ler için)
+
+#### 6. VMMonitoring (`VMMonitoring.tsx`)
+- **Context**: VM monitoring (yetkili VM'ler için)
+- **API**: `/vms/monitoring/authorized-vms` endpoint'i kullanılır
+- **Power State Filtresi**: Frontend'den `power_state=poweredOn` parametresi gönderilir (sadece açık VM'ler gösterilir)
+- **Not**: Backend endpoint'inde default filtreleme yok, frontend'den parametre gönderilir
+
+
+### Auth Pages (`/frontend/src/pages/auth/`)
+
+#### 1. LoginPage (`/frontend/src/pages/LoginPage.tsx`)
+- **Context**: Login sayfası
+- **Features**: Username/password, SSO, MFA
+
+#### 2. MFASetup (`/frontend/src/pages/auth/MFASetup.tsx`)
+- **Context**: MFA setup (QR code)
+- **API**: `/mfa/setup`, `/mfa/setup/verify`
+
+#### 3. MFAVerify (`/frontend/src/pages/auth/MFAVerify.tsx`)
+- **Context**: MFA verify (login)
+- **API**: `/mfa/verify`
+
+---
+
+## Frontend Component'leri
+
+### Common Components (`/frontend/src/components/`)
+
+#### 1. AnnouncementDialogContent (`AnnouncementDialogContent.tsx`)
+- **Context**: Duyuru oluşturma/düzenleme dialog içeriği
+- **Pattern**: `useState` lazy initialization, `useRef` ile prop saklama, `React.memo` optimization
+- **Import**: `../contexts/LanguageContext`, `../services/api` (default import)
+
+#### 2. VMConsoleDialog (`VMConsoleDialog.tsx`)
+- **Context**: VM console erişimi (VMRC, HTML5, Text)
+- **Features**: Console ticket alma, iframe içinde console gösterimi
+
+#### 3. ISOMountDialog (`ISOMountDialog.tsx`)
+- **Context**: ISO mount dialog
+- **Features**: Datastore path seçimi
+
+#### 4. ExistingISOMountDialog (`ExistingISOMountDialog.tsx`)
+- **Context**: Mevcut ISO mount dialog
+- **Features**: vCenter'dan mevcut ISO'ları listele
+
+#### 5. ISOUploadDialog (`ISOUploadDialog.tsx`)
+- **Context**: ISO upload dialog
+- **Features**: Chunked upload, progress gösterimi
+
+#### 6. UploadProgressDialog (`UploadProgressDialog.tsx`)
+- **Context**: Upload progress dialog
+- **Features**: Upload progress tracking
+
+#### 7. LanguageToggleButton (`LanguageToggleButton.tsx`)
+- **Context**: Dil toggle butonu (TR/EN)
+
+#### 8. HelpMenu (`HelpMenu.tsx`)
+- **Context**: Yardım menüsü
+
+#### 9. TestHTML5ConsoleDialog (`TestHTML5ConsoleDialog.tsx`)
+- **Context**: HTML5 console test dialog
+
+#### 10. StatCard (`StatCard.tsx`)
+- **Context**: Dashboard stat card component (Total VM, vCenters Count, Powered On/Off VMs)
+- **Pattern**: `React.memo` with custom comparison function, `useMemo` for tooltip content
+- **Features**: Tooltip support with multi-line text, theme-aware styling
+- **Import**: `../../components/StatCard` (from pages)
+
+#### 11. ProfileTab (`ProfileTab.tsx`)
+- **Context**: Profile tab wrapper for Settings page
+- **Pattern**: Wrapper component that renders ProfileContent with `isDialog={false}`
+
+#### 12. ProfileContent (`ProfileContent.tsx`)
+- **Context**: Profile bilgileri ve preferences yönetimi
+- **Features**: User information, host targets, host permissions, language/theme preferences, items per page
+- **Props**: `isDialog` (boolean), `onSaveSuccess` (callback for dialog)
+- **Navigation**: Save sonrası önceki sayfaya geri yönlendirme (previousPath tracking via sessionStorage)
+- **Dark Mode**: Theme-aware Paper components (grey[800] background, grey[700] borders)
+
+#### 13. ProfileDialog (`ProfileDialog.tsx`)
+- **Context**: Profile dialog (root butonundan açılır)
+- **Features**: ProfileContent'i dialog içinde gösterir, save sonrası dialog'u kapatır ve önceki sayfaya yönlendirir
+- **Navigation**: Dialog açıldığında mevcut path'i sessionStorage'a kaydeder, save sonrası geri döner
+
+#### 14. KeyManagement (`KeyManagement.tsx`)
+- **Context**: Encryption key yönetimi UI
+- **Location**: Settings sayfasında "Encryption Keys" tab'ı
+- **Features**: Key listesi, active key durumu, key create/rotate, rotation settings (enable/disable, interval)
+- **Access Control**: Root/Developer full access, Admin readonly
+- **Dark Mode**: Theme-aware styling
+- **TR/EN Support**: LanguageContext ile çeviri desteği
+- **Info Dialog**: "Nasıl Çalışır?" açıklaması (her gün 02:00'de key durumu kontrol edilir)
+
+### Admin Components (`/frontend/src/components/admin/`)
+- Admin-specific components
+
+### Customer Components (`/frontend/src/components/customer/`)
+- Customer-specific components
+
+---
+
+## Frontend Servisleri
+
+### 1. API Service (`/frontend/src/services/api.ts`)
+- **Library**: Axios
+- **Base URL**: 
+  - Network access: `https://hostname:port/api/v1`
+  - Localhost: `/api/v1` (webpack proxy)
+- **Interceptors**: 
+  - Request: Token ekleme
+  - Response: 401 durumunda logout
+- **Timeout**: 120 saniye (Grafana proxy için)
+- **Export**: Named (`export const api`) ve default (`export default api`)
+
+### 2. WebSocket Service (`/frontend/src/services/websocket.ts`)
+- **Pattern**: Singleton
+- **URL**: 
+  - Network: `wss://hostname:port/ws`
+  - Localhost: `ws://localhost:8000/ws`
+- **Authentication**: Token query parameter
+- **Reconnect**: 5 deneme, 3 saniye delay
+- **Listener Pattern**: `addListener()`, `removeListener()`
+- **Message Types**: `announcement_*`, `vm_updated`, `vm_power_state_changed`
+
+### 3. Auth Service (`/frontend/src/services/auth.tsx`)
+- **Context**: Authentication context (React Context)
+- **Features**: Login, logout, token yönetimi
+- **Storage**: localStorage
+- **Hook**: `useAuth()`
+
+### 4. Backup API Service (`/frontend/src/services/backupApi.ts`)
+- **Functions**: 
+  - `exportDatabase()`, `importDatabase()`: Database export/import
+  - `getImportStatus()`: Asynchronous import task durumu (progress tracking)
+- **Interfaces**: `ImportResult`, `ImportStatusResult` (async, task_id, progress, error_count, non_critical_errors)
+
+---
+
+## Frontend Context'leri
+
+### 1. LanguageContext (`/frontend/src/contexts/LanguageContext.tsx`)
+- **Purpose**: Çoklu dil desteği (TR/EN)
+- **Storage**: localStorage
+- **Hook**: `useLanguage()`
+- **Function**: `t(namespace.key)` - Translation function
+- **Default**: Türkçe
+- **Translation Keys**: `common.enabled` ('Enabled'), `common.disabled` ('Disabled') - User Permissions View Dialog'da kullanılır
+
+### 2. ThemeContext (`/frontend/src/contexts/ThemeContext.tsx`)
+- **Purpose**: Theme yönetimi (Light/Dark/System)
+- **Storage**: localStorage
+- **Hook**: `useTheme()`
+- **Modes**: Light, Dark, System (OS tercihi)
+
+### 3. BackupImportContext (`/frontend/src/contexts/BackupImportContext.tsx`)
+- **Purpose**: Active backup import processes ve progress tracking
+- **Interfaces**: `ImportInfo` (dbName, filename, importId, startTime as timestamp), `ImportProgress` (status, progress, message, errorCount, warningsCount)
+- **Functions**: `addImport()`, `updateProgress()`, `removeImport()`
+- **Storage**: React state (Map<string, ImportInfo>, Map<string, ImportProgress>)
+
+---
+
+## Genel Kurallar ve Best Practices
+
+### State Management
+- `useState` lazy initialization kullanılır (initial value function)
+- `useRef` ile prop değerleri saklanır (re-render'da korunur)
+- `useCallback` ile callback'ler stabilize edilir
+- `React.memo` ile gereksiz re-render'lar önlenir
+- `useMemo` ile expensive hesaplamalar cache'lenir
+- **Tooltip Flickering Önleme**: Tooltip içerikleri `useRef` ile saklanır ve sadece gerçekten değiştiğinde güncellenir (JSON.stringify ile karşılaştırma). Component'ler ayrı dosyaya taşınarak parent re-render'dan etkilenmezler (AnnouncementDialogContent, StatCard pattern'i)
+
+### Event Handling
+- AccordionSummary içindeki butonlarda `e.stopPropagation()` ve `e.preventDefault()` kullanılır
+- Dialog açılışında `setTimeout` ile state güncellemesi ertelenebilir
+
+### Import Paths
+- `components/` → `../contexts/`, `../services/`
+- `pages/` → `../../contexts/`, `../../services/`
+- `api.ts`: Default import kullanılır
+
+### WebSocket
+- Dialog açıkken WebSocket mesajları ignore edilir (ref ile kontrol)
+- Listener'lar component unmount'ta temizlenir
+- Reconnect logic otomatik çalışır
+- Heartbeat: 30 saniye timeout
+
+### Error Handling
+- API hataları try-catch ile yakalanır
+- User-friendly error mesajları gösterilir
+- Console'da detaylı log'lar
+- Backend: HTTPException with status codes
+
+### Performance
+- Pagination ile büyük listeler optimize edilir
+- Plotly grafikleri `require('react-plotly.js').default` kullanılır
+- Dashboard cache: DB'de cache'leniyor, 15 dakikada bir refresh
+- **PropertyCollector Optimization**: vCenter'dan VM bilgileri çekilirken PropertyCollector API kullanılır. ISO mount durumu da PropertyCollector'dan parse edilir, ayrı API çağrısı yapılmaz. Full sync performansı: 128 VM için ~14-16s → ~7-10s (2x daha hızlı).
+- **Batch DB Operations**: VM bilgileri batch create/update ile DB'ye yazılır, tek commit ile tüm değişiklikler kaydedilir.
+
+### Security
+- JWT token localStorage'da saklanır
+- 401 durumunda otomatik logout
+- Admin-only endpoints `get_current_admin` dependency ile korunur
+- Customer endpoints IAM ile yetkilendirilir
+- Encryption: Fernet (vCenter credentials, IP addresses, emails, audit logs)
+- MFA: TOTP (pyotp)
+- SSO: Kerberos (gssapi)
+
+### Database
+- Connection pooling: pool_size=10, max_overflow=20
+- Session management: Request scope (FastAPI dependency)
+- Transaction management: Service layer'da
+- Migration: Alembic
+- **JSON Field Updates**: SQLAlchemy JSON field'larında (`vm_metadata`, `summary_data`) değişiklik yapıldığında `flag_modified()` kullanılmalı. Örnek: `from sqlalchemy.orm.attributes import flag_modified; flag_modified(vm, "vm_metadata")`
+- **vm_metadata Merge**: `vm_repository.py`'de `batch_create_or_update()` metodunda `vm_metadata` merge edilir (mevcut key'ler korunur, yeni key'ler eklenir). Bu sayede `disk_total_gb` gibi değerler full sync sırasında kaybolmaz.
+
+---
+
+## Bilinen Sorunlar ve Çözümleri
+
+### 1. TextField Input Clearing (Çözüldü)
+**Sorun:** AnnouncementDialogContent'te TextField içeriği kayboluyordu
+**Çözüm:** 
+- Component ayrı dosyaya taşındı
+- `useState` lazy initialization kullanıldı
+- `useRef` ile `initialAnnouncement` saklandı
+- `React.memo` ile optimize edildi
+
+### 2. Announcement Delete NotNullViolation (Çözüldü)
+**Sorun:** Announcement silinirken `AnnouncementRead` kayıtları NULL oluyordu
+**Çözüm:** DELETE endpoint'inde önce `AnnouncementRead` kayıtları silindi
+
+### 3. Grafana Redirect Loops (Çözüldü)
+**Sorun:** Nginx rewrite rules redirect loop'a neden oluyordu
+**Çözüm:** Rewrite rules kaldırıldı, sadece proxy_pass kullanıldı
+
+### 4. Import Path Errors (Çözüldü)
+**Sorun:** Component taşındıktan sonra import path'ler yanlıştı
+**Çözüm:** Relative path'ler düzeltildi (`../../` → `../`)
+
+### 5. WebSocket CORS (Çözüldü)
+**Sorun:** FastAPI CORS middleware WebSocket'i handle etmiyor
+**Çözüm:** WebSocketCORSMiddleware eklendi, WebSocket upgrade isteklerini yakalar
+
+### 6. Full Sync Performance (Optimize Edildi)
+**Sorun:** Full sync işlemi yavaştı, her VM için ayrı ISO mount check API çağrısı yapılıyordu (128 VM için ~8-10 saniye)
+**Çözüm:** 
+- PropertyCollector'dan gelen `config.hardware.device` listesinden ISO mount durumu parse ediliyor
+- Ayrı ISO mount check loop'u kaldırıldı
+- Single VM refresh'te de ISO bilgisi `get_vm_by_id()` metodundan geliyor
+- Performans iyileşmesi: Full sync ~14-16s → ~7-10s (2x daha hızlı)
+
+### 7. Backend Import Error - Backup Module (Çözüldü)
+**Sorun:** Server migration sonrası backend container başlatılamıyordu, `ImportError: cannot import name 'backup' from partially initialized module 'app.api.v1'` hatası alınıyordu
+**Çözüm:** 
+- `/backend/app/api/v1/__init__.py` dosyasından `backup` modülü import'u kaldırıldı (modül henüz implement edilmemiş)
+- `api_router.include_router(backup.router, ...)` satırı comment out edildi
+- Nginx config'inde `/api` location'ında `proxy_pass http://backend;` doğru şekilde ayarlandı (trailing slash olmadan)
+- **Not:** Backup modülü implement edildiğinde import ve router include geri eklenebilir
+
+### 8. VM Monitoring Power State Filtresi (Çözüldü)
+**Sorun:** VM Monitoring endpoint'inde default `power_state=POWERED_ON` filtresi vardı, bu VM List sayfasını da etkiliyordu. VM List sayfasında "Tümü göster" checkbox'ı işaretliyken poweredOff VM'ler görünmüyordu.
+**Çözüm:** 
+- VM Monitoring endpoint'inde (`/vms/monitoring/authorized-vms`) default `power_state=POWERED_ON` filtresi kaldırıldı
+- Artık `power_state` parametresi gönderilmediğinde tüm VM'ler döner (default filtreleme yok)
+- VM Monitoring frontend'den `power_state=poweredOn` parametresi gönderiliyor (sadece açık VM'ler gösterilir)
+- VM List sayfası `/vms` endpoint'ini kullanıyor ve bu endpoint'te power_state filtresi yok (tüm VM'ler döner, frontend'de client-side filtreleme yapılır)
+- **Not:** VM Monitoring ve VM List sayfaları farklı endpoint'ler kullanır, birbirlerini etkilemezler
+
+### 9. Tooltip Flickering Sorunu (Çözüldü)
+**Sorun:** Dashboard sayfasındaki stat card'ların (Total VM, vCenters Count, Powered On VMs, Powered Off VMs) tooltip'leri mouse hareket ettirildiğinde titriyordu ve kayboluyordu. Tooltip içeriği sürekli yeniden render ediliyordu.
+**Çözüm:** 
+- `StatCard` component'i ayrı bir dosyaya taşındı (`/frontend/src/components/StatCard.tsx`) - AnnouncementDialogContent pattern'i takip edildi
+- `React.memo` ile export edildi ve custom comparison function eklendi (sadece değerler değiştiğinde re-render)
+- Tooltip içeriği `useMemo` ile memoize edildi
+- Tooltip içerikleri `useRef` ile saklanıyor ve sadece gerçekten değiştiğinde güncelleniyor (JSON.stringify ile karşılaştırma)
+- `enterDelay={300}` ve `leaveDelay={200}` ayarlandı
+- **Pattern:** Component'i ayrı dosyaya taşıyarak parent component re-render olsa bile child component stabil kalıyor
+
+### 10. Dark Mode Uyumluluğu (Çözüldü)
+**Sorun:** Dashboard sayfasındaki bazı component'ler dark mode'da uyumlu değildi:
+- VCenterCard progress bar'ları `grey.800` kullanıyordu (dark mode'da görünmüyordu)
+- BarChart renkleri dark mode'da yeterince kontrastlı değildi
+- Alarm Details dialog'undaki severity butonları dark mode'da renkli gösterilmiyordu
+**Çözüm:** 
+- `useTheme` hook'u eklendi (`@mui/material/styles`'dan import)
+- VCenterCard progress bar background: `grey.800` → `grey.700` (dark) / `grey.300` (light) - theme-aware
+- BarChart renkleri dark mode için güncellendi:
+  - CPU: `#8884d8` → `#9c88ff` (dark)
+  - RAM: `#82ca9d` → `#6dd4a3` (dark)
+  - Network: `#ffc658` → `#ffd966` (dark)
+- Severity butonları dark mode'da renkli gösteriliyor (`theme.palette.error.main`, `theme.palette.warning.main`)
+
+### 11. useTheme Import Hatası (Çözüldü)
+**Sorun:** Dashboard component'inde `useTheme` kullanılıyordu ama import edilmemişti, runtime hatası veriyordu.
+**Çözüm:** 
+- `import { useTheme } from '@mui/material/styles';` eklendi
+- **Not:** Material-UI'da `useTheme` hook'u `@mui/material/styles` paketinden import edilir, `@mui/material`'dan değil
+
+### 12. Migration Transaction Abort Sorunu (Çözüldü)
+**Sorun:** Alembic migration çalıştırılırken `InFailedSqlTransaction` hatası alınıyordu. Index drop işlemi başarısız olunca transaction abort ediliyordu ve sonraki komutlar çalışmıyordu.
+**Çözüm:** 
+- Migration dosyasında her adım try-except ile sarıldı
+- Index/constraint varlığı PostgreSQL sistem tablolarından kontrol ediliyor (`pg_indexes`, `pg_constraint`)
+- Sadece var olan index'ler drop ediliyor, yok olanlar create ediliyor
+- Her adım bağımsız çalışıyor, bir adım başarısız olsa bile diğerleri devam ediyor
+- **Pattern:** Migration'larda index/constraint işlemleri yaparken önce varlık kontrolü yapılmalı
+
+### 13. vCenter Ekleme Sırasında Şifre Doğrulama ve Hata Yönetimi (Çözüldü)
+**Sorun:** 
+- vCenter ekleme işlemi sırasında yanlış şifre girildiğinde uygulama donuyordu ve kullanıcı hiçbir aksiyon alamıyordu
+- Dialog kapanmadan önce işlemler başlıyordu
+- VM sync ve summary oluşturma işlemleri vCenter ekleme sonrası otomatik yapılmıyordu
+- Hata durumunda vCenter listesi güncellenmiyordu
+**Çözüm:** 
+- **Backend**: vCenter ekleme endpoint'ine (`create_vcenter`) şifre doğrulama kontrolü eklendi. Önce `PyVmomiAdapter` ile bağlantı testi yapılıyor, başarısız olursa `HTTPException` fırlatılıyor ve vCenter eklenmiyor
+- **Backend**: Şifre doğruysa vCenter ekleniyor, ardından blocking olarak VM sync ve summary oluşturma yapılıyor
+- **Backend**: VM sync başarısız olsa bile vCenter ekleniyor, `VCenterResponse` modelinde `warning` field'ı ile kullanıcıya bilgi veriliyor
+- **Frontend**: Dialog (`setOpen(false)`) önce kapanıyor, sonra işlemler başlıyor
+- **Frontend**: Backdrop loading ekranı eklendi (full sync gibi), tüm işlemler tamamlanana kadar ekran kilitleniyor
+- **Frontend**: Hata durumunda bile `fetchVCenters()` ve `refreshConnectionStatus()` çağrılıyor, böylece kullanıcı vCenter'ı görebiliyor ve düzenleyebiliyor
+- **Frontend**: `warning` field'ı için warning snackbar gösteriliyor
+- **Pattern:** Kritik işlemlerden önce (vCenter ekleme gibi) önce doğrulama yapılmalı, hata durumunda kullanıcıya net mesaj verilmeli ve UI güncellenmeli
+
+### 14. VM Disk Size Inconsistency (Çözüldü)
+**Sorun:** 
+- VM list sayfasında disk size (GB) kolonu bazı VM'ler için 0 GB veya yanlış değer gösteriyordu
+- VM detay sayfasında disk size doğru gösteriliyordu ama VM list sayfasında yanlıştı
+- Full sync ve single VM refresh işlemleri disk size değerlerini sıfırlıyordu
+- Celery task disk size güncelliyordu ama DB'ye yazılmıyordu (SQLAlchemy JSON field değişiklik algılama sorunu)
+**Çözüm:** 
+- **Disk Size Calculation**: Disk size hesaplama mantığı `get_vm_summary()` metodunda yapılıyor. `VirtualDisk` device'larından `capacityInKB` değeri alınır (`dev.capacityInKB` veya `backing.capacityInKB`), GB'ye çevrilir.
+- **Storage Location**: Disk size bilgisi `vm.vm_metadata["disk_total_gb"]` field'ında saklanır (GB cinsinden, float).
+- **Sync Methods**: Full sync ve `_extract_vm_info()` metodlarında disk size hesaplama yapılmaz, sadece `vm_metadata` merge edilir (mevcut `disk_total_gb` korunur).
+- **Update Triggers**: Disk size güncellemesi şu durumlarda yapılır:
+  - VM detay sayfası açıldığında (`get_vm_summary_cached()`)
+  - Single VM refresh butonuna basıldığında (`refresh_single_vm_from_vcenter()`)
+  - Celery task (`update_all_vm_disk_sizes_task`) günde 2 kez çalışır (07:00 ve 23:59)
+- **vm_metadata Merge**: `vm_repository.py`'de `batch_create_or_update()` metodunda `vm_metadata` merge edilir (mevcut key'ler korunur, yeni key'ler eklenir). Bu sayede `disk_total_gb` gibi değerler full sync sırasında kaybolmaz.
+- **SQLAlchemy flag_modified**: Celery task'ta ve `refresh_single_vm_from_vcenter()` metodunda `flag_modified(vm, "vm_metadata")` kullanılarak SQLAlchemy'ye JSON field değişikliği bildirilir.
+- **Celery Task Optimization**: 
+  - `get_vm_summary(disk_only=True)` kullanılarak sadece disk bilgileri çekilir (performans için)
+  - Dynamic thread pooling (VM sayısına göre optimal thread sayısı, max 20 thread - vCenter session limit için)
+  - Batch processing (1000 VM per batch)
+  - Timeout mekanizması (batch: 1.5 saat, VM: 20 saniye)
+  - Audit logging (task başlangıç, tamamlanma, hata durumları)
+- **Pattern:** Disk size gibi lazy-calculated değerler için background task kullanılmalı, sync işlemlerinde mevcut değerler korunmalı (merge pattern), SQLAlchemy JSON field değişiklikleri için `flag_modified()` kullanılmalı.
+
+### 15. Profile Navigation After Save (Çözüldü)
+**Sorun:** Profile sayfasında (Settings tab veya dialog) save yapıldıktan sonra önceki sayfaya geri dönüş çalışmıyordu.
+**Çözüm:** 
+- ProfileContent component'inde `previousPath` state tracking eklendi
+- Settings sayfasında `useEffect` ile `previousPath` sessionStorage'a kaydediliyor
+- ProfileDialog açıldığında mevcut path sessionStorage'a kaydediliyor
+- Save sonrası `previousPath` veya sessionStorage'dan path alınarak navigate ediliyor
+- Dialog içindeyken `onSaveSuccess` callback ile dialog kapatılıp navigate ediliyor
+- **Pattern:** Settings sayfasına navigate edilirken `state: { from: location.pathname }` ile önceki path gönderilmeli, sessionStorage fallback olarak kullanılmalı
+
+### 16. Backup Import Hanging and Login Issues (Çözüldü)
+**Sorun:** 
+- Database import işlemi 5%'de takılıyordu ve login sorunlarına neden oluyordu
+- Import işlemi blocking olduğu için UI donuyordu
+- Database lock sorunları import sırasında oluşuyordu
+**Çözüm:** 
+- **Asynchronous Import**: Import işlemi Celery task ile arka planda çalıştırılıyor (default: `async_mode=True`)
+- **Progress Tracking**: Redis üzerinden progress takibi (`import_task:{task_id}`)
+- **Connection Cleanup**: Import başlamadan önce `pg_terminate_backend` ile tüm aktif bağlantılar temizleniyor
+- **Error Handling**: Critical ve non-critical error ayrımı (örn: `unrecognized configuration parameter` non-critical)
+- **Language Support**: Celery task içinde TR/EN mesaj desteği
+- **Frontend Polling**: `pollImportStatus()` ile 5 saniyede bir progress kontrolü
+- **Pattern:** Uzun süren işlemler için Celery task kullanılmalı, progress tracking Redis ile yapılmalı, connection cleanup kritik işlemlerden önce yapılmalı
+
+### 17. Key Management System (Phase 4) - Implementation
+**Özellikler:**
+- **Backend**: EncryptionKey model (30. model), KeyManagementService, EncryptionKeyRepository
+- **Frontend**: KeyManagement UI component (Settings tab)
+- **Features**: Key versioning, rotation, usage tracking, automatic rotation (Celery Beat, 02:00 daily)
+- **Access Control**: Root/Developer full access, Admin readonly
+- **Rotation Settings**: Enable/disable toggle, interval (1-3650 days)
+- **pgcrypto Support**: Database-level encryption extension support (status, install, test endpoints)
+- **Dark Mode**: Theme-aware styling
+- **TR/EN Support**: Full language support
+- **UI**: Consolidated Create/Rotate Key button, tooltips, info dialog
+
+### 18. VM Monitoring Rate Limiting ve Prometheus-vmware Config Sorunu (Çözüldü)
+**Sorun:**
+- VM Monitoring sayfası grafikleri gösteremiyordu, "Seçilen VM'ler için metrik bulunamadı" mesajı görünüyordu
+- Rate limiting VM Monitoring metrics endpoint'ini blokluyordu (17 metrik × N VM = çok fazla request)
+- Prometheus-vmware config'i eski vCenter ID (8) ile hardcoded kalmıştı, database'deki aktif vCenter (ID: 12) ile güncellenmemişti
+- VMware exporter container'ı vCenter bilgileri olmadan çalışıyordu (VSPHERE_HOST, VSPHERE_USER, VSPHERE_PASSWORD env var'ları yoktu)
+**Sebep:**
+- Hardcoded değişkenleri environment variable'lara taşıdıktan sonra Prometheus-vmware config'i otomatik güncellenmemişti
+- vCenter CRUD işlemlerinde config güncelleme mekanizması var ama background'da çalıştığı için hata durumunda sadece warning log'lanıyordu
+- Environment variable değişikliğinden sonra manuel config güncelleme gerektirebilir
+**Çözüm:**
+- **Rate Limiting**: VM Monitoring metrics endpoint'i (`/api/v1/vms/monitoring/metrics`) rate limiting'den muaf tutuldu (`SKIP_RATE_LIMIT_PATHS` whitelist'e eklendi)
+- **Prometheus-vmware Config**: Config database'deki aktif vCenter'lardan otomatik oluşturulur (`PrometheusVMwareConfigService.update_and_reload()`)
+- **VMware Exporter**: Config file mode ile çalışır. Config.yml dosyasını günceller ve exporter container'ı restart eder (`VMwareExporterService.update_exporter_config()`)
+- **Health Check**: Prometheus-vmware bağlantı kontrolü eklendi, hata durumunda açıklayıcı hata mesajı döner
+- **Auto Update**: vCenter CRUD işlemlerinde (`create`, `update`, `delete`) Prometheus-vmware config'i otomatik güncellenir (background'da, `asyncio.create_task`)
+- **Manual Update**: Environment variable değişikliklerinden sonra veya config senkronizasyonu bozulduğunda manuel config güncelleme gerekebilir (`/api/v1/grafana/update-prometheus-vmware-config` endpoint'i)
+**Kalıcı Çözüm:**
+- vCenter CRUD işlemlerinde otomatik config güncelleme mekanizması çalışır durumda (mevcut kod yeterli)
+- Environment variable değişikliklerinden sonra manuel config güncelleme gerekebilir (nadir durum)
+- **Pattern:** Prometheus-vmware config ve VMware exporter config'i hardcoded değildir, database'deki aktif vCenter'lardan otomatik oluşturulur
+
+### 19. Prometheus Config Path ve vCenter CRUD Config Güncelleme İyileştirmeleri (Çözüldü)
+**Sorun:**
+- Prometheus config path `/tmp/prometheus-vmware-config.yml` olarak kullanılıyordu, `/tmp` geçici dosyalar için kullanılır, kalıcı config dosyaları için uygun değil
+- vCenter silme/ekleme işlemlerinde config güncellemeleri başarısız olduğunda fark edilmiyordu (sadece warning log'lanıyordu)
+- Background task'larda exception'lar yakalanmıyordu, config güncellemeleri sessizce başarısız oluyordu
+- Mount sorunları: Backend container'ında config dosyası güncelleniyordu ama host'taki dosya güncellenmiyordu
+**Sebep:**
+- `/tmp` path'i geçici dosyalar için tasarlanmış, sistem temizliğinde silinebilir
+- Background task'larda exception handling yoktu, hata durumları log'lanmıyordu
+- Backend container'ında mount edilmemiş path'e yazılıyordu
+**Çözüm:**
+- **Path Değişikliği**: Prometheus config path `/datacop/docker/prometheus-vmware/prometheus-vmware.yml` olarak değiştirildi (kalıcı dizin)
+- **Mount Eklendi**: Backend container'a `./prometheus-vmware:/datacop/docker/prometheus-vmware:rw` mount eklendi
+- **Exception Handling**: Background task'larda exception handling eklendi, tüm exception'lar error seviyesinde log'lanıyor
+- **DB Session**: Background task'larda yeni DB session oluşturuluyor (thread-safe)
+- **Success/Failure Logging**: Config güncelleme başarı/başarısızlık durumları detaylı log'lanıyor
+- **Config Synchronization**: vCenter silindiğinde config'ten otomatik silinir (sadece aktif vCenter'lar config'te kalır)
+- **Docker Compose Integration**: VMware Exporter container docker-compose ile yönetiliyor, container restart edilir (silinip yeniden oluşturulmaz)
+**Kalıcı Çözüm:**
+- Config dosyaları kalıcı dizinde (`/datacop/docker/prometheus-vmware/`)
+- vCenter CRUD işlemlerinde config güncellemeleri güvenilir şekilde çalışıyor
+- Hata durumları error seviyesinde log'lanıyor, sorun tespiti kolaylaştı
+- **Pattern:** Kalıcı config dosyaları için `/tmp` kullanılmamalı, mount edilmiş kalıcı dizinler kullanılmalı
+
+### 20. Migration Indentation Hataları (Çözüldü)
+**Sorun:**
+- Backend container'ı `restarting` durumunda kalıyordu
+- Alembic migration dosyalarında `IndentationError` hatası alınıyordu
+- Migration dosyalarında `if` statement'larından sonraki bloklar yanlış indent edilmişti
+**Sebep:**
+- Migration dosyaları manuel düzenlenirken indentation hataları oluşmuştu
+- Python indentation-sensitive olduğu için bu hatalar backend'in başlamasını engelliyordu
+**Çözüm:**
+- Tüm migration dosyaları kontrol edildi ve indentation hataları düzeltildi
+- Özellikle `if` statement'larından sonraki `op.create_table()`, `op.add_column()`, `op.create_index()` gibi Alembic komutlarının doğru indent edildiği kontrol edildi
+- **Pattern:** Migration dosyaları düzenlenirken indentation'a dikkat edilmeli, `if` blokları içindeki Alembic komutları doğru seviyede indent edilmelidir
+
+### 21. Root User Yetki Sorunu (Çözüldü)
+**Sorun:**
+- Root user login olabiliyordu ama admin endpoint'lerine erişemiyordu (403 Forbidden)
+- Root user customer panel'ine yönlendiriliyordu, admin panel'ine değil
+- Root user'ın veritabanındaki bilgileri doğruydu (role=ADMIN, user_type=ROOT) ama yetkilendirme çalışmıyordu
+**Sebep:**
+- `get_current_admin()` fonksiyonunda sadece `current_user.role != UserRole.ADMIN` kontrolü yapılıyordu, root user için özel kontrol yoktu
+- Login response'unda role kontrolü `data.role === 'admin'` şeklinde yapılıyordu, backend'den "ADMIN" (büyük harf) geliyordu, kontrol başarısız oluyordu
+**Çözüm:**
+- **Backend** (`/backend/app/core/dependencies.py`):
+  - `get_current_admin()` fonksiyonuna root user için özel kontrol eklendi: `if current_user.username == "root" or current_user.user_type == UserType.ROOT: return current_user`
+  - Root user her zaman admin yetkisine sahiptir, role kontrolü yapılmaz
+- **Frontend** (`/frontend/src/pages/LoginPage.tsx` ve `/frontend/src/services/auth.tsx`):
+  - Login response'unda role kontrolü case-insensitive yapıldı: `data.role?.toLowerCase() === 'admin'`
+  - Root user için özel kontrol eklendi: `data.username?.toLowerCase() === 'root'` - Root user her zaman admin panel'ine yönlendirilir
+- **Pattern:** Root user her zaman özel muamele görmelidir. `get_current_admin()` ve login redirect logic'inde root user için özel kontrol yapılmalıdır. Role kontrolü case-insensitive olmalıdır (ADMIN vs admin).
+
+### 22. Local User Management ve Role Display Sorunları (Çözüldü)
+**Sorun:**
+- Local user'lar için role listbox'ında değer görünmüyordu (backend'den büyük harf geliyordu, frontend lowercase bekliyordu)
+- Local user delete işlemi foreign key constraint hatası veriyordu (`customer_audit_logs_user_id_fkey`)
+- AD user için "göz butonu" (view permissions) `'SyntheticUser' object has no attribute 'user_type'` hatası veriyordu
+- SecuritySettings'te active sessions'da UserRole "Unknown" görünüyordu
+**Sebep:**
+- Backend'den role değerleri büyük harf ("ADMIN", "CUSTOMER", "NONE") geliyordu, frontend lowercase bekliyordu
+- Audit log tablolarında (`customer_audit_logs`, `admin_audit_logs`, `audit_logs`) foreign key constraint'lerinde `ondelete="CASCADE"` yoktu
+- `SyntheticUser` sınıfında `user_type` attribute'u eksikti
+- SessionService'te local user role'ü büyük harf döndürüyordu, frontend lowercase bekliyordu
+**Çözüm:**
+- **Backend**:
+  - `CustomerAuditLog`, `AdminAuditLog`, `AuditLog` modellerinde foreign key'lere `ondelete="CASCADE"` eklendi
+  - Migration oluşturuldu ve uygulandı (`2f4b2e1df3a8_add_cascade_delete_to_audit_logs_user_id.py`)
+  - `SyntheticUser` sınıfına `user_type = UserType.AD` attribute'u eklendi (`/backend/app/api/v1/iam/routes.py`)
+  - `SessionService.get_all_active_sessions()` metodunda local user role'ü lowercase'e çevrildi (`user.role.value.lower()`)
+- **Frontend** (`/frontend/src/pages/admin/IAMModule.tsx`):
+  - `fetchUsers` fonksiyonunda local user role'ü lowercase'e çevrildi: `user_role: (u.role || 'none').toLowerCase()`
+  - `getRoleLabel` ve `getRoleColor` fonksiyonları hem büyük hem küçük harf değerleri destekliyor
+  - Listbox value: `(user.user_role || 'none').toLowerCase()` kullanılıyor
+  - Chip component ve `isCustomer` kontrolünde role karşılaştırmaları lowercase'e çevrildi
+- **Frontend** (`/frontend/src/pages/admin/SecuritySettings.tsx`):
+  - Active sessions'da role gösterimi lowercase'e çevrildi ve "none" role desteği eklendi
+- **Pattern:** Backend'den gelen enum değerleri (büyük harf) frontend'de lowercase'e çevrilmeli. Role karşılaştırmaları case-insensitive yapılmalı. Foreign key constraint'lerde cascade delete kullanılmalı (audit log'lar gibi ilişkili veriler için).
+
+### 23. MFA Routes Indentation Hataları (Çözüldü)
+**Sorun:**
+- Backend container'ı başlatılamıyordu, `SyntaxError: expected 'except' or 'finally' block` hatası alınıyordu
+- `backend/app/api/v1/mfa/routes.py` dosyasında 486. satırda indentation hatası vardı
+- `reset_user_mfa` fonksiyonunda `try:` bloğu içindeki kodlar yanlış indent edilmişti
+- `if ad_user_id:` ve `elif user_id:` bloklarında indentation hataları vardı
+**Sebep:**
+- Local user desteği eklendikten sonra MFA routes'da yapılan değişiklikler sırasında indentation hataları oluşmuştu
+- `try:` bloğu içindeki kodlar `try:` ile aynı seviyede indent edilmişti
+- `if/elif` bloklarındaki kodlar yanlış indent edilmişti
+**Çözüm:**
+- `backend/app/api/v1/mfa/routes.py` dosyasındaki tüm indentation hataları düzeltildi
+- `try:` bloğu içindeki kodlar doğru şekilde indent edildi (12 space)
+- `if ad_user_id:` ve `elif user_id:` bloklarındaki kodlar doğru şekilde indent edildi (8 space)
+- `revoke_user_tokens` çağrısı için local user'lar için de doğru şekilde eklendi
+- **Pattern:** Python dosyalarında `try/except/finally` blokları ve `if/elif/else` blokları düzenlenirken indentation'a dikkat edilmeli. Her blok içindeki kodlar bir seviye daha indent edilmelidir (4 space).
+
+### 24. Nginx DNS Cache Sorunu (502 Bad Gateway) (Çözüldü)
+**Sorun:**
+- Login yapılamıyordu, frontend'den backend'e istekler 502 Bad Gateway hatası veriyordu
+- Nginx loglarında `connect() failed (111: Connection refused) while connecting to upstream` hatası görülüyordu
+- Nginx, backend container'ının eski IP adresini (`172.19.0.11`) kullanmaya çalışıyordu
+**Sebep:**
+- Backend container restart edildikten sonra IP adresi değişmişti (`172.19.0.5`)
+- Nginx, backend container'ının eski IP adresini DNS cache'inde tutuyordu
+- Docker Compose service name (`fastapi-backend`) kullanılsa bile, Nginx upstream resolver cache'i eski IP'yi kullanıyordu
+**Çözüm:**
+- Nginx container'ı tamamen restart edildi (`docker compose stop nginx && docker compose up -d nginx`)
+- Bu, Nginx'in DNS cache'ini temizledi ve backend'in yeni IP adresini çözümledi
+- **Pattern:** Nginx upstream resolver cache sorunları yaşandığında, Nginx container'ını tamamen restart etmek gerekir. `nginx -s reload` yeterli olmayabilir. Docker Compose service name kullanılsa bile, Nginx'in resolver cache'i eski IP'leri tutabilir.
+
+### 25. Single VM Refresh Tags Sorunu (Çözüldü)
+**Sorun:**
+- Single VM refresh butonu (sağ click veya üç nokta menü refresh) kullanıldığında VM tags bilgisi güncellenmiyordu
+- Full Sync ve Vm Sync butonları tags'i güncelliyordu ama single VM refresh'te tags boş geliyordu
+**Sebep:**
+- `_extract_vm_info` metodunda tags bilgisi çekilmiyordu, boş array dönüyordu
+- `_get_vm_tags_from_vapi` metodu çağrılmıyordu
+**Çözüm:**
+- `_extract_vm_info` metodunda `_get_vm_tags_from_vapi` metodu çağrılarak tags bilgisi çekildi
+- Single VM refresh'te artık tags bilgisi doğru şekilde güncelleniyor
+- **Pattern:** Single VM refresh işlemlerinde de tüm VM bilgileri (tags dahil) çekilmeli, sadece full sync'te değil.
+
+### 26. IAMModule Pagination ve Yetkilendirme Sorunu (Çözüldü)
+**Sorun:**
+- IAMModule'de sayfa değiştiğinde yetkilendirme işlemleri (host target, host permissions) çalışmıyordu
+- `fetchUsers` fonksiyonu `page` değiştiğinde yeniden çalışıyordu ve `allUsers` state'i asenkron güncelleniyordu
+- Sayfa değiştiğinde hemen yetkilendirme yapılırsa eski `allUsers` state'i kullanılıyordu
+- Rate limiting hatası alınıyordu (429 Too Many Requests) - `fetchUsers` sürekli çağrılıyordu
+**Sebep:**
+- `fetchUsers` dependency array'inde `page` vardı, bu da sayfa değiştiğinde fonksiyonun yeniden çalışmasına neden oluyordu
+- `useEffect` dependency array'inde `fetchUsers`, `fetchGroups`, `fetchMFAUsers` vardı, bu da sonsuz döngüye neden oluyordu (useCallback dependency'leri değiştiğinde fonksiyonlar yeniden oluşturuluyordu)
+- `fetchUsers` içinde `page` kullanılıyordu, bu da gereksiz API çağrılarına neden oluyordu
+**Çözüm:**
+- `fetchUsers` dependency array'inden `page` kaldırıldı (pagination zaten client-side yapılıyor)
+- `useEffect` ikiye ayrıldı:
+  - **Data fetching**: `searchTerm`, `config`, `sortBy`, `sortOrder` değiştiğinde `fetchUsers` çağrılır
+  - **Pagination**: `page` veya `allUsers` değiştiğinde sadece pagination yapılır, veri çekilmez
+- `fetchUsers`, `fetchGroups`, `fetchMFAUsers` dependency array'inden kaldırıldı (sonsuz döngü önlendi)
+- `fetchUsers` içinde `page` kullanımı kaldırıldı (pagination tamamen ayrı `useEffect`'e taşındı)
+- **Pattern:** Client-side pagination yapılan durumlarda, `fetchUsers` gibi data fetching fonksiyonlarının dependency array'inde `page` olmamalı. Pagination ayrı bir `useEffect` ile yapılmalı. `useCallback` ile sarılmış fonksiyonlar `useEffect` dependency array'ine eklenmemeli (sonsuz döngü riski).
+
+---
+
+## Test ve Debugging
+
+### Console Logging
+- WebSocket: `[WebSocket]` prefix ile log'lar
+- Component: `[ComponentName]` prefix ile log'lar
+- API: `console.error` ile hata log'ları
+- Backend: structlog ile structured logging
+- **Syslog**: Audit loglar Unix socket (`/dev/log`) üzerinden rsyslog'a gönderilir, `/var/log/$app_name/audit.log` dosyasına yazılır
+
+### Development Tools
+- React DevTools
+- Browser Network tab
+- WebSocket inspector
+- Redux DevTools (eğer kullanılıyorsa)
+
+### Testing
+- Backend: Pytest (test database)
+- Frontend: Jest + React Testing Library, Playwright (E2E)
+
+---
+
+## Deployment
+
+### Docker Compose
+- **Backend**: Port 8000
+- **Frontend**: Port 3000 (dev), Nginx (production)
+- **PostgreSQL (Auth)**: Port 5432
+- **PostgreSQL (Grafana)**: Port 5433
+- **PostgreSQL (Grafana VMware)**: Port 5434
+- **Redis**: Port 6379
+- **Grafana VMware**: Nginx subpath (`/grafana-vmware`, port mapping yok, sadece Nginx üzerinden erişim)
+- **Prometheus**: Port 9090
+- **Prometheus VMware**: Port 9091
+- **Nginx**: Port 80, 443
+- **Syslog Socket**: `/run/systemd/journal/dev-log:/dev/log:ro` (backend container'da Unix socket mount)
+
+### Environment Variables
+- **Backend**: `.env` dosyası (config.py'da tanımlı)
+- **Frontend**: `REACT_APP_API_URL` (development)
+
+### Installation and Setup
+- **Installation Script**: `scripts/install.sh` - Kurulum script'i (TR/EN dil desteği)
+  - Kullanıcıdan APP_BASE_DIR, APP_NAME, APP_DOMAIN, ROOT_PASSWORD bilgilerini alır
+  - Otomatik şifre ve key generation yapar
+  - `.env` dosyası oluşturur
+  - Dizin yapısını ve dosya izinlerini ayarlar
+  - Syslog/rsyslog konfigürasyonu yapar
+  - **Nginx Startup**: İlk kurulumda Nginx başlatılmaz (sertifikalar yok), kullanıcıya HTTP erişim ve sertifika yükleme adımları gösterilir
+- **Setup Documentation**: `SETUP.md` - Yeni sunucu kurulum kılavuzu
+  - Ön gereksinimler
+  - Adım adım kurulum talimatları
+  - HTTP → Certificate Upload → Nginx Start → HTTPS workflow'u
+  - Sorun giderme bölümü
+  - Güvenlik notları
+- **Deployment Package**: Production deployment için `.tar.gz` paketi hazırlanabilir
+  - Volume'ler ve build artifact'lar hariç tutulmalı
+  - `.gitignore` kurallarına uyulmalı
+  - `SETUP.md` ve `DEPLOYMENT_PACKAGE_INFO.txt` dahil edilmeli
+
+### Nginx Configuration
+- SSL termination
+- Grafana subpath routing (`/grafana-vmware`)
+- WebSocket proxy
+- Static file serving
+- **Initial Setup**: İlk kurulumda Nginx otomatik başlatılmaz (SSL sertifikaları yok). Container'lar `docker compose up -d --build --scale nginx=0` ile başlatılır
+- **Certificate Upload**: Sertifikalar UI'dan yüklendikten sonra (`Settings → General → Nginx SSL Certificates`) Nginx başlatılır: `docker compose up -d nginx`
+- **Access Flow**: HTTP (port 3000/8000) → Certificate Upload → Nginx Start → HTTPS (port 443)
+
+---
+
+## Notlar
+
+- Tüm çeviriler `LanguageContext` içinde tanımlı
+- Material-UI component'leri kullanılıyor
+- Responsive design için `useMediaQuery` kullanılabilir
+- Plotly grafikleri `require` ile yüklenir
+- WebSocket bağlantısı singleton pattern ile yönetilir
+- IAM yetkilendirmesi her VM işleminde kontrol edilir
+- Encryption: Fernet (vCenter credentials, IP addresses, emails, audit logs)
+- MFA: TOTP (pyotp) with QR code
+- SSO: Kerberos (gssapi) with keytab
+- Database: 3 PostgreSQL instance (app, grafana, grafana-vmware)
+- Celery: Redis broker, scheduled tasks (5 min, 15 min, 1 hour)
+- vCenter: pyVmomi adapter pattern
+- Ansible: ansible-core + ansible-runner
+- **Dark Mode**: `useTheme` hook'u `@mui/material/styles`'dan import edilir. Theme-aware component'ler için `theme.palette.mode` kontrolü yapılır. Paper component'lerinde dark mode pattern: `bgcolor: theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.background.paper`, `border: 1px solid ${theme.palette.mode === 'dark' ? theme.palette.grey[700] : theme.palette.grey[300]}`
+- **Component Isolation**: Flickering önlemek için component'ler ayrı dosyaya taşınır ve `React.memo` ile export edilir (AnnouncementDialogContent, StatCard pattern'i)
+- **Syslog Integration**: 
+  - Audit loglar Unix socket (`/dev/log`) üzerinden rsyslog'a gönderilir
+  - Program name: `APP_NAME`'den path-friendly hale getirilir (örn: `datacop-enterprise-platform`)
+  - rsyslog konfigürasyonu: `/etc/rsyslog.d/50-datacop.conf` (legacy format: `$template DatacopAuditLog,"/var/log/%programname%/audit.log"`)
+  - Log dosyası: `/var/log/$app_name/audit.log` (dinamik path, rsyslog tarafından oluşturulur)
+  - IAMSettings ile açma/kapama: `syslog_enabled` key'i (root only edit, admin readonly)
+  - Docker: `/run/systemd/journal/dev-log:/dev/log:ro` volume mount (symlink olduğu için gerçek socket mount edilir)
+  - UDP kullanılmaz, sadece Unix socket kullanılır (güvenlik ve performans için)
+  - rsyslog mevcut konfigürasyonu ile merkezi log sunucusuna gönderim yapılır
+- **Key Management System (KMS)**:
+  - Encryption key versioning ve rotation sistemi
+  - Key'ler master key ile şifrelenmiş olarak saklanır (Fernet)
+  - Otomatik rotation: Celery Beat ile her gün 02:00'de kontrol edilir
+  - Rotation interval: 1-3650 gün (IAMSettings: `key_rotation_interval_days`)
+  - Rotation enable/disable: IAMSettings (`key_rotation_enabled`)
+  - Key usage tracking: `usage_count`, `last_used_at` fields
+  - Deprecated key'ler eski verileri çözmek için saklanır
+- **Database-Level Encryption (pgcrypto)**:
+  - PostgreSQL `pgcrypto` extension desteği
+  - Column-level encryption: `pgp_sym_encrypt()`, `pgp_sym_decrypt()`
+  - SQLAlchemy 2.0 compatibility: Raw SQL queries `sqlalchemy.text()` ile sarılmalı
+  - Extension installation: API endpoint ile kurulum (`/settings/pgcrypto/install`)
+  - Test endpoint: Encryption/decryption test (`/settings/pgcrypto/test-encryption`)
+- **Backup Import Improvements**:
+  - Asynchronous import: Celery task ile arka planda çalışır (default: `async_mode=True`)
+  - Progress tracking: Redis üzerinden (`import_task:{task_id}`)
+  - Connection cleanup: Import öncesi `pg_terminate_backend` ile aktif bağlantılar temizlenir
+  - Error categorization: Critical vs non-critical errors
+  - Language support: TR/EN mesaj desteği (Celery task içinde)
+  - Frontend polling: 5 saniyede bir progress kontrolü
+- **Profile Navigation**:
+  - Settings sayfasına navigate edilirken `state: { from: location.pathname }` ile önceki path gönderilmeli
+  - ProfileDialog açıldığında mevcut path sessionStorage'a kaydedilir
+  - Save sonrası `previousPath` veya sessionStorage'dan path alınarak navigate edilir
+  - Dialog içindeyken `onSaveSuccess` callback ile dialog kapatılıp navigate edilir
+- **SSL Certificate Management (CSR/SAN)**:
+  - **CSR Subject Info**: `get_csr_subject_info()` function prioritizes: User Input > AD CA Certificate > Environment Variables > Defaults
+  - **SAN Handling**: Domain auto-added, IP auto-added if provided, additional SANs from user input (supports wildcards, multi-domain)
+  - **Wildcard**: No auto wildcard in CSR (user adds via SAN field), self-signed has auto wildcard
+  - **Private Key**: Auto-generated if missing during CSR creation (`openssl genrsa -out key.pem 2048`)
+  - **Warning**: Default values trigger warning in API response, UI shows alert
+  - **Multi-Domain**: Supports N domains via SAN field (e.g., `DNS:*.datatem.local`, `DNS:*.abc.local`)
+  - **Documentation**: See `docs/internal-ssl-certificate.md` for detailed usage examples
+- **Snapshot Permissions Feature**:
+  - **Backend**: `snapshot_permission` field'ı `ad_user_host_permissions`, `ad_group_host_permissions`, `user_host_permissions` tablolarına eklendi (migration: `deafaf6cfb30_add_snapshot_permission_to_host_`)
+  - **Backend Models**: `VMPermissionInfo` modeline `snapshot_permission: bool` field'ı eklendi
+  - **Backend Endpoints**: `/iam/users/{user_id}/vm-permissions` ve `/iam/local-users/{user_id}/vm-permissions` endpoint'leri `snapshot_permission` döndürür. vCenter name fallback: `vcenter_name` veya `environment_name`
+  - **Backend VM Operations**: `/vms/snapshot` endpoint'inde `snapshot_permission` kontrolü yapılır (admin/root kullanıcılar için atlanır)
+  - **Frontend IAMModule**: "Authorize Host Function" dialog'una Snapshot Permissions eklendi (console, power, iso ile aynı pattern)
+  - **Frontend User Permissions View**: Dialog'da Snapshot Permissions kolonu gösterilir (VM Name, vCenter, Host Targets, Console, Power, ISO, Snapshot)
+  - **Frontend VMContextMenu**: Snapshot butonu `hostPermissions.snapshot` kontrolü ile enable/disable edilir
+  - **Frontend Admin Panel**: Admin/root kullanıcılar için `hostPermissions={{ console: true, power: true, iso: true, snapshot: true }}` hardcoded
+  - **Translation**: `iam.snapshotPermissions` ve `iam.snapshotPermissionsDescription` translation key'leri eklendi (TR/EN)
+  - **Translation**: `common.enabled` ('Enabled') ve `common.disabled` ('Disabled') translation key'leri eklendi (TR/EN)
+- **License System (Phase X)**:
+  - **Model**: License model (32. model) - `licenses` table with encrypted license data
+  - **Grace Period**: 30 days from first installation (tracked in `iam_settings` table). **No grace period after license expiration** - system locks immediately when license expires
+  - **License File Format**: JSON with RSA-SHA256 signature verification
+  - **License Types**: trial, standard, enterprise (sadece isimlendirme, özellik farkı yok)
+  - **Subscription Periods**: monthly (1-12 ay), yearly (1-5 yıl)
+  - **No Feature Limits**: Feature limits, hardware binding, özellik açma/kapama yok - sadece expiration kontrolü
+  - **Backend Components**:
+    - `License` model (`/backend/app/models/license.py`) - `grace_period_days` field exists but not used after expiration (only for initial grace period)
+    - `LicenseRepository` (`/backend/app/repositories/license_repository.py`)
+    - `LicenseService` (`/backend/app/services/license_service.py`) - RSA signature verification, version compatibility, migration-safe installation date tracking
+      - **check_license_status()**: Returns `locked` immediately when license expires (no expired_grace_period status)
+      - **is_license_valid()**: Returns `True` only for `active` or `grace_period` status (no expired_grace_period)
+    - `LicenseMiddleware` (`/backend/app/middleware/license_middleware.py`) - Her request'te license status kontrolü
+      - **Whitelist Bug Fix**: `/` path excluded from `startswith` check to prevent all paths from being whitelisted
+      - **Locked Status**: Blocks all requests (except whitelisted paths) when license is locked
+      - **Whitelisted Paths**: `/health`, `/`, `/api/v1/auth/login`, `/api/v1/auth/sso/login`, `/api/v1/auth/sso/status`, `/api/v1/license/upload`, `/api/v1/license/status`, `/api/v1/license/validate`
+    - License routes (`/backend/app/api/v1/license/routes.py`) - POST /license/upload, GET /license/status, GET /license/info, POST /license/validate
+  - **Frontend Components**:
+    - `LicenseTab` (`/frontend/src/pages/admin/LicenseTab.tsx`) - Settings sayfasında License tab
+    - `LicenseUploadDialog` (`/frontend/src/components/admin/LicenseUploadDialog.tsx`) - License dosyası upload dialog (auto-opens file picker on dialog open)
+    - `LicenseStatusCard` (`/frontend/src/components/admin/LicenseStatusCard.tsx`) - License durumu gösterimi, countdown, warning banners (no expired_grace_period status)
+  - **Installation Date Tracking**: Migration-safe - `iam_settings` table'da `installation_date` key'i ile saklanır, startup'ta `ensure_installation_date()` çağrılır
+  - **Grace Period End Persistence**: `iam_settings` table'da `grace_period_end` key'i ile saklanır (her seferinde hesaplama yerine) - only for initial grace period
+  - **License Version Compatibility**: `SUPPORTED_LICENSE_VERSIONS = ["1.0"]` - Gelecekte "2.0" eklenebilir, version-specific validation
+  - **RSA Signature Verification**: Public key `LICENSE_PUBLIC_KEY` environment variable'ından alınır (base64 encoded PEM)
+  - **License Data Encryption**: License JSON ve customer name Fernet ile encrypt edilir, DB'de encrypted saklanır
+  - **Migration Safety**: Installation date migration'da set edilmez, startup'ta `ensure_installation_date()` ile set edilir (migration sonrası güvenli)
+  - **Warning System**: Grace period ve license expiration için 7, 3, 1 gün kala warning banners
+  - **Environment Variable**: `LICENSE_PUBLIC_KEY` - Base64 encoded RSA public key (PEM format) for signature verification (set in docker-compose.yml and .env)
+  - **Date Format**: License generation script uses `format_iso_with_z()` to create ISO 8601 dates with Z suffix (no duplicate timezone). Backend `parse_iso_date()` handles both Z and +00:00 formats and removes duplicate timezones
+  - **License Upload**: System locked durumunda bile `/api/v1/license/upload` endpoint'i çalışır (whitelist'te). Root user ile login yapıp lisans yüklenebilir
+  - **Migration Safety Features**:
+    - Installation date set on first startup (not in migration)
+    - Migration sonrası `ensure_installation_date()` çağrılır
+    - Eğer installation_date yoksa, mevcut tarih set edilir (migration sonrası ilk çalıştırma)
+    - Grace period end hesaplanır ve saklanır (her seferinde hesaplama yerine) - only for initial grace period
+    - Migration sonrası installation_date'den yeniden hesaplanabilir
+    - License data için deprecated key'lerle decrypt desteği (encryption key rotation için)
+  - **Version Compatibility**:
+    - License version kontrolü (`validate_license_version()`)
+    - Version-specific validation (`validate_license_v1()`, `validate_license_v2()` - gelecekte)
+    - Unsupported version hataları kullanıcıya gösterilir
+  - **License Generation Script**: `scripts/generate_license.py` - Interactive and command-line modes, supports password-protected private keys, generates ISO 8601 dates with Z suffix
+- **MFA Management Tab Duplicate Prevention**:
+  - **Problem**: MFA Management tab'ında Role ve UserType kolonlarında sıralama yapınca ve search yapınca duplicate oluşuyordu
+  - **Root Cause**: Backend'de default sort ve search filtering vardı, frontend'de de client-side sorting/filtering yapılıyordu. İki sorting/filtering birbirine karışıyordu
+  - **Solution**: 
+    - Backend'deki sorting ve search filtering kaldırıldı (`/api/v1/mfa/users` endpoint)
+    - Backend sadece raw data döndürüyor (AD ve local user'lar birleştirilmiş)
+    - Frontend'de client-side filtering ve sorting yapılıyor
+    - Duplicate removal eklendi: Map kullanarak `ad_${ad_user_id}` veya `local_${user_id}` formatında unique key oluşturuluyor
+    - Default sort eklendi: Sort belirtilmediğinde username'e göre sıralama
+  - **Pattern**: AD ve local user'ları birleştiren endpoint'lerde backend sorting/filtering yapılmamalı, tüm işlemler client-side yapılmalı. Duplicate removal için Map kullanılmalı
+  - **Files**: `backend/app/api/v1/mfa/routes.py`, `frontend/src/pages/admin/IAMModule.tsx`
+- **MFA Setup Success Message Timing**:
+  - **Problem**: MFA Setup tamamlandıktan sonra success mesajı görünmeden hemen login sayfasına yönlendiriliyordu
+  - **Root Cause**: `handleComplete` fonksiyonunda `setTimeout` ile yönlendirme yapılıyordu ama state update'ler tamamlanmadan önce yönlendirme gerçekleşiyordu
+  - **Solution**: 
+    - `handleComplete` fonksiyonu sadece `setShowSuccessMessage(true)` yapıyor
+    - `useEffect` ile `showSuccessMessage` state'i true olduğunda timer başlatılıyor
+    - Timer 5 saniye sonra token'ı siliyor ve yönlendirme yapıyor
+    - `autoHideDuration={null}` ile Snackbar'ın otomatik kapanması engelleniyor
+    - `useEffect` içinde `showSuccessMessage` kontrolü ile token kontrolü yapılmıyor (success mesajı gösterilirken)
+  - **Pattern**: State update'lerden sonra yönlendirme yapılacaksa, `useEffect` kullanarak state değişikliğini dinlemeli ve timer'ı orada başlatmalıyız
+  - **Files**: `frontend/src/pages/auth/MFASetup.tsx`
+- **SSL Certificate Management (CSR/SAN)**:
+  - **CSR Subject Info**: `get_csr_subject_info()` function prioritizes: User Input > AD CA Certificate > Environment Variables > Defaults
+  - **SAN Handling**: Domain auto-added, IP auto-added if provided, additional SANs from user input (supports wildcards, multi-domain)
+  - **Wildcard**: No auto wildcard in CSR (user adds via SAN field), self-signed has auto wildcard
+  - **Private Key**: Auto-generated if missing during CSR creation (`openssl genrsa -out key.pem 2048`)
+  - **Warning**: Default values trigger warning in API response, UI shows alert
+  - **Multi-Domain**: Supports N domains via SAN field (e.g., `DNS:*.datatem.local`, `DNS:*.abc.local`)
+  - **Documentation**: See `docs/internal-ssl-certificate.md` for detailed usage examples
