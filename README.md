@@ -31,9 +31,8 @@ Container-native, modüler monolit yapıda (microservice-ready), VMware/vCenter 
 - **MFA/SSO**: Multi-factor authentication (TOTP) ve Single Sign-On (Kerberos)
 - **License Management**: RSA imzalı lisans sistemi
 - **Key Management**: Encryption key versioning ve rotation
-- **Vulnerability Scanning**: OWASP ZAP, Nuclei, Trivy entegrasyonu
 - **Backup/Restore**: Database backup ve restore sistemi
-- **DevTools**: Log viewing, vulnerability scan management
+- **DevTools**: Log görüntüleme (root/developer)
 
 ## 🛠 Teknoloji Stack
 

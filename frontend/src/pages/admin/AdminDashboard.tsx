@@ -49,14 +49,17 @@ import { useBackupImport } from '../../contexts/BackupImportContext';
 import { useSnapshotProgress } from '../../contexts/SnapshotProgressContext';
 import { websocketService } from '../../services/websocket';
 import api from '../../services/api';
+import Dashboard from './Dashboard';
 import VCenterManagement from './VCenterManagement';
 import VMList from './VMList';
 import VMPerformance from './VMPerformance';
+import VMMonitoring from './VMMonitoring';
 import AuditLogs from './AuditLogs';
 import IAMModule from './IAMModule';
 import Settings from './Settings';
 import SecuritySettings from './SecuritySettings';
 import ProfileDialog from '../../components/ProfileDialog';
+import HelpMenu from '../../components/HelpMenu';
 
 // Logo dosyası public/assets klasöründe olmalı
 const logoImage = '/assets/datatem-logo.png';
@@ -472,6 +475,7 @@ const AdminDashboard: React.FC = () => {
     { text: t('menu.vcenterManagement'), icon: <VCenterIcon />, path: '/admin/vcenters' },
     { text: t('menu.vmList'), icon: <VMIcon />, path: '/admin/vms' },
     { text: t('menu.vmPerformance'), icon: <PerformanceIcon />, path: '/admin/vm-performance' },
+    { text: t('menu.vmMonitoring'), icon: <PerformanceIcon />, path: '/admin/vm-monitoring' },
     { text: t('menu.iamModule'), icon: <IAMIcon />, path: '/admin/iam' },
     { text: t('menu.security'), icon: <SecuritySettingsIcon />, path: '/admin/security' },
     { text: t('menu.auditLogs'), icon: <LogsIcon />, path: '/admin/logs' },
@@ -541,6 +545,7 @@ const AdminDashboard: React.FC = () => {
                 </Badge>
               </IconButton>
             )}
+            <HelpMenu collapsed={true} isCustomer={false} />
             <IconButton
               color="inherit"
               onClick={() => {
@@ -1015,15 +1020,16 @@ const AdminDashboard: React.FC = () => {
       >
         <Toolbar />
         <Routes>
-          <Route path="/" element={<Navigate to="/admin/vcenters" replace />} />
+          <Route path="/" element={<Dashboard />} />
           <Route path="/vcenters" element={<VCenterManagement />} />
           <Route path="/vms" element={<VMList />} />
           <Route path="/vm-performance" element={<VMPerformance />} />
+          <Route path="/vm-monitoring" element={<VMMonitoring />} />
           <Route path="/logs" element={<AuditLogs />} />
           <Route path="/iam" element={<IAMModule />} />
           <Route path="/security" element={<SecuritySettings />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="*" element={<Navigate to="/admin/vcenters" replace />} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
       </Box>
       

@@ -5,15 +5,10 @@ WORKDIR /app
 # Build arguments for offline support
 ARG OFFLINE_BUILD=false
 ARG PIP_CACHE_DIR=.pip-cache
-ARG OFFLINE_DEPS_DIR=binaries
 
 # System dependencies
-# Added libffi-dev and python3-dev for ansible-core compilation on RHEL 9.4
-# Added libkrb5-dev for gssapi (SSO support) - includes krb5-config command
-# Added WeasyPrint dependencies (cairo, pango, gdk-pixbuf)
-# Added curl and wget for downloading binaries (Nuclei, Trivy)
-# If offline: Use apt-get update with local cache (works offline, no internet needed)
-# If online: Update and install packages
+# libffi-dev / python3-dev: ansible-core; libkrb5-dev: gssapi (SSO)
+# cairo/pango/gdk-pixbuf: WeasyPrint
 RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
         echo "Offline mode: Using apt-get update with local cache..." && \
         apt-get update && \
@@ -29,9 +24,6 @@ RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
             libpangoft2-1.0-0 \
             libgdk-pixbuf-2.0-0 \
             shared-mime-info \
-            curl \
-            wget \
-            unzip \
             || echo "Warning: Some packages may not be available offline"; \
     else \
         echo "Online mode: Updating package lists and installing dependencies..." && \
@@ -47,55 +39,7 @@ RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
             libpangoft2-1.0-0 \
             libgdk-pixbuf-2.0-0 \
             shared-mime-info \
-            curl \
-            wget \
-            unzip \
             && rm -rf /var/lib/apt/lists/*; \
-    fi
-
-# Copy binaries directory to build context (if exists)
-# Note: Build context is already backend/, so we copy from binaries/ (not backend/binaries/)
-# The offline_install.sh script ensures backend/binaries exists before building
-COPY binaries /tmp/binaries-build
-
-# Install Trivy and Nuclei
-# If offline: Copy from binaries directory in build context
-# If online: Download from internet
-RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
-        echo "Offline mode: Copying Trivy and Nuclei from binaries..." && \
-        if [ -f "/tmp/binaries-build/trivy.tar.gz" ]; then \
-            tar -xzf /tmp/binaries-build/trivy.tar.gz -C /tmp && \
-            mv /tmp/trivy /usr/local/bin/trivy && \
-            chmod +x /usr/local/bin/trivy && \
-            trivy --version || echo "Warning: Trivy binary not found or invalid"; \
-        else \
-            echo "Warning: Trivy binary not found in offline package"; \
-        fi && \
-        if [ -f "/tmp/binaries-build/nuclei.zip" ]; then \
-            unzip -o -q /tmp/binaries-build/nuclei.zip -d /tmp/nuclei_extract && \
-            mv /tmp/nuclei_extract/nuclei /usr/local/bin/nuclei && \
-            chmod +x /usr/local/bin/nuclei && \
-            /usr/local/bin/nuclei -version || echo "Warning: Nuclei binary not found or invalid"; \
-        else \
-            echo "Warning: Nuclei binary not found in offline package"; \
-        fi && \
-        rm -rf /tmp/binaries-build; \
-    else \
-        echo "Online mode: Downloading Trivy and Nuclei from internet..." && \
-        TRIVY_VERSION=$(curl -sSfL https://api.github.com/repos/aquasecurity/trivy/releases/latest | grep tag_name | sed -E 's/.*"v([^"]+)".*/\1/') && \
-        wget -qO /tmp/trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" && \
-        tar -xzf /tmp/trivy.tar.gz -C /tmp && \
-        mv /tmp/trivy /usr/local/bin/trivy && \
-        chmod +x /usr/local/bin/trivy && \
-        rm -f /tmp/trivy.tar.gz && \
-        trivy --version && \
-        NUCLEI_VERSION="3.6.2" && \
-        wget -q --no-check-certificate -O /tmp/nuclei.zip "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" && \
-        unzip -q /tmp/nuclei.zip -d /tmp/nuclei_extract && \
-        mv /tmp/nuclei_extract/nuclei /usr/local/bin/nuclei && \
-        chmod +x /usr/local/bin/nuclei && \
-        rm -rf /tmp/nuclei.zip /tmp/nuclei_extract && \
-        /usr/local/bin/nuclei -version; \
     fi
 
 # Copy pip cache directory to build context (if exists)

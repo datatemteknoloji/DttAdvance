@@ -12,7 +12,7 @@
 #
 # Output:
 #   deployment_packages/DttAdvance-v2.0.0-offline-full.tar.gz (6-12GB)
-#   Contains: code + scripts + docker-images + python-packages + npm-packages + binaries
+#   Contains: code + scripts + docker-images + python-packages + npm-packages (+ empty binaries/)
 #
 
 set -euo pipefail
@@ -241,7 +241,6 @@ export_docker_images() {
         "prom/prometheus:latest"
         "nginx:alpine"
         "pryorda/vmware_exporter:latest"
-        "ghcr.io/zaproxy/zaproxy:stable"
     )
     
     # Critical images - mutlaka olması gerekenler (offline kurulum için zorunlu)
@@ -641,51 +640,13 @@ download_npm_packages() {
     success "npm packages downloaded (${size})"
 }
 
-# Download binaries (Trivy, Nuclei)
-download_binaries() {
-    log "Downloading binaries..."
-    
+# Legacy: keep empty binaries/ for package layout compatibility (Trivy/Nuclei removed)
+prepare_binaries_dir() {
+    log "Preparing binaries directory (no scanner binaries)..."
     local binaries_dir="${OFFLINE_DEPS_DIR}/binaries"
-    
-    # Download Trivy
-    log "  → Downloading Trivy..."
-    local trivy_version
-    if command -v curl &> /dev/null; then
-        trivy_version=$(timeout_cmd curl -sSfL https://api.github.com/repos/aquasecurity/trivy/releases/latest | grep tag_name | sed -E 's/.*"v([^"]+)".*/\1/' || echo "latest")
-    else
-        trivy_version="latest"
-    fi
-    
-    if [ "$trivy_version" != "latest" ]; then
-        local trivy_url="https://github.com/aquasecurity/trivy/releases/download/v${trivy_version}/trivy_${trivy_version}_Linux-64bit.tar.gz"
-        if command -v wget &> /dev/null; then
-            timeout_cmd wget -q -O "${binaries_dir}/trivy.tar.gz" "${trivy_url}" || warning "Failed to download Trivy"
-        elif command -v curl &> /dev/null; then
-            timeout_cmd curl -L -o "${binaries_dir}/trivy.tar.gz" "${trivy_url}" || warning "Failed to download Trivy"
-        fi
-    else
-        warning "Could not determine Trivy version, skipping"
-    fi
-    
-    # Download Nuclei
-    log "  → Downloading Nuclei..."
-    local nuclei_version="3.6.2"
-    local nuclei_url="https://github.com/projectdiscovery/nuclei/releases/download/v${nuclei_version}/nuclei_${nuclei_version}_linux_amd64.zip"
-    
-    if command -v wget &> /dev/null; then
-        timeout_cmd wget -q --no-check-certificate -O "${binaries_dir}/nuclei.zip" "${nuclei_url}" || warning "Failed to download Nuclei"
-    elif command -v curl &> /dev/null; then
-        timeout_cmd curl -L -k -o "${binaries_dir}/nuclei.zip" "${nuclei_url}" || warning "Failed to download Nuclei"
-    fi
-    
-    # Create binaries info file
-    cat > "${binaries_dir}/binaries-info.txt" << EOF
-# Binaries Information
-Trivy Version: ${trivy_version}
-Nuclei Version: ${nuclei_version}
-EOF
-    
-    success "Binaries downloaded"
+    mkdir -p "${binaries_dir}"
+    echo "# Offline package layout placeholder (Trivy/Nuclei not used)." > "${binaries_dir}/binaries-info.txt"
+    success "Binaries directory ready"
 }
 
 # Create package archive
@@ -774,7 +735,7 @@ See \`python-packages/download.log\` for detailed error messages.
 
 This package contains **everything** needed for offline installation of DttAdvance Enterprise Platform:
 - **Code**: Backend, frontend, docker configs, scripts
-- **Dependencies**: Docker images, Python packages, npm packages, binaries
+- **Dependencies**: Docker images, Python packages, npm packages
 
 ## Package Contents
 
@@ -790,7 +751,7 @@ This package contains **everything** needed for offline installation of DttAdvan
 - \`docker-images/\`: Docker images (exported as tar archive)
 - \`python-packages/\`: Python packages (pip download)
 - \`npm-packages/\`: npm packages (node_modules)
-- \`binaries/\`: Binary files (Trivy, Nuclei)
+- \`binaries/\`: Placeholder (optional; legacy layout)
 ${failed_packages_info}
 ## Quick Start (Single Step Installation)
 
@@ -810,7 +771,7 @@ That's it! The script will:
 - Create .env file (via install.sh)
 - Load Docker images
 - Prepare Python and npm packages
-- Copy binaries
+- Prepare binaries dir
 - Build Docker images (offline)
 - Start containers
 
@@ -865,8 +826,8 @@ main() {
     # Download npm packages
     download_npm_packages
     
-    # Download binaries
-    download_binaries
+    # Binaries directory (legacy layout; no Trivy/Nuclei)
+    prepare_binaries_dir
     
     # Create README
     create_readme
@@ -878,7 +839,7 @@ main() {
     echo ""
     success "Complete offline package created successfully!"
     log "Package location: ${OUTPUT_DIR}/${PACKAGE_NAME}-offline-full.tar.gz"
-    log "Package contains: Code + Scripts + Docker Images + Python Packages + npm Packages + Binaries"
+    log "Package contains: Code + Scripts + Docker Images + Python Packages + npm Packages"
     echo ""
     
     # Check for failed packages and warn

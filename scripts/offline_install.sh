@@ -13,7 +13,7 @@
 #   - Runs install.sh (creates .env, directories, etc.)
 #   - Loads Docker images
 #   - Prepares Python and npm packages
-#   - Copies binaries
+#   - Binaries step (legacy placeholder; no scanner binaries)
 #   - Builds Docker images (offline)
 #   - Starts containers
 #
@@ -84,7 +84,7 @@ check_prerequisites() {
         info "  - docker-images/"
         info "  - python-packages/"
         info "  - npm-packages/"
-        info "  - binaries/"
+        info "  - binaries/ (optional placeholder)"
     fi
     
     # Check required dependency directories
@@ -149,7 +149,6 @@ load_docker_images() {
         "prom/prometheus:latest"
         "nginx:alpine"
         "pryorda/vmware_exporter:latest"
-        "ghcr.io/zaproxy/zaproxy:stable"
     )
     
     local missing_images=()
@@ -250,78 +249,26 @@ prepare_npm_packages() {
     success "npm packages prepared"
 }
 
-# Copy binaries
+# Legacy: offline package may include empty binaries/ (Trivy/Nuclei removed)
 copy_binaries() {
-    log "Copying binaries..."
-    
-    local binaries_dir="${OFFLINE_DEPS_DIR}/binaries"
-    local target_bin_dir="${PROJECT_ROOT}/backend/bin"
-    
-    mkdir -p "${target_bin_dir}"
-    
-    # Copy Trivy
-    if [ -f "${binaries_dir}/trivy.tar.gz" ]; then
-        log "  → Extracting Trivy..."
-        tar -xzf "${binaries_dir}/trivy.tar.gz" -C "${target_bin_dir}/" 2>/dev/null || warning "Failed to extract Trivy"
-        if [ -f "${target_bin_dir}/trivy" ]; then
-            chmod +x "${target_bin_dir}/trivy"
-        fi
-    fi
-    
-    # Copy Nuclei
-    if [ -f "${binaries_dir}/nuclei.zip" ]; then
-        log "  → Extracting Nuclei..."
-        if command -v unzip &> /dev/null; then
-            unzip -o -q "${binaries_dir}/nuclei.zip" -d "${target_bin_dir}/" 2>/dev/null || warning "Failed to extract Nuclei"
-            if [ -f "${target_bin_dir}/nuclei" ]; then
-                chmod +x "${target_bin_dir}/nuclei"
-            fi
-        else
-            warning "unzip not found, skipping Nuclei extraction"
-        fi
-    fi
-    
-    success "Binaries copied"
+    log "Binaries step skipped (no Trivy/Nuclei in backend image)."
+    success "Binaries step done"
 }
 
 # Build Docker images with offline dependencies
 build_docker_images() {
     log "Building Docker images (offline mode)..."
     
-    # Prepare binaries directory in backend/ for Docker build context
-    # Always create the directory (even if empty) to avoid Docker COPY errors
+    # Optional: copy placeholder files from offline package (legacy binaries/ dir)
     local binaries_dir="${OFFLINE_DEPS_DIR}/binaries"
     mkdir -p "${PROJECT_ROOT}/backend/binaries"
     if [ -d "${binaries_dir}" ] && [ "$(ls -A "${binaries_dir}" 2>/dev/null)" ]; then
-        log "  → Copying binaries to backend/ for Docker build context..."
-        if cp -r "${binaries_dir}"/* "${PROJECT_ROOT}/backend/binaries/" 2>/dev/null; then
-            # Verify that at least one file was copied (not just .gitkeep)
-            if [ "$(find "${PROJECT_ROOT}/backend/binaries" -type f ! -name '.gitkeep' 2>/dev/null | wc -l)" -eq 0 ]; then
-                warning "Binaries copy may have failed, creating placeholder..."
-                touch "${PROJECT_ROOT}/backend/binaries/.gitkeep"
-            fi
-        else
-            warning "Failed to copy binaries, creating placeholder..."
-            touch "${PROJECT_ROOT}/backend/binaries/.gitkeep"
-        fi
-    else
-        log "  → Binaries directory not found or empty, creating empty directory for Docker build..."
-        # Create a placeholder file to ensure directory is not empty (Docker COPY requires non-empty directory)
-        touch "${PROJECT_ROOT}/backend/binaries/.gitkeep"
+        cp -r "${binaries_dir}"/* "${PROJECT_ROOT}/backend/binaries/" 2>/dev/null || true
     fi
-    
-    # Set build args for offline build
-    # Cache directories are now in build context (backend/.pip-cache, frontend/.npm-cache)
-    # Binaries are in build context (backend/binaries)
-    local pip_cache_dir="${PROJECT_ROOT}/backend/.pip-cache"
-    local npm_cache_dir="${PROJECT_ROOT}/frontend/.npm-cache"
-    local binaries_build_dir="${PROJECT_ROOT}/backend/binaries"
     
     log "  → Building backend image (offline mode)..."
     docker compose build \
         --build-arg OFFLINE_BUILD=true \
-        --build-arg PIP_CACHE_DIR="${pip_cache_dir}" \
-        --build-arg OFFLINE_DEPS_DIR="${binaries_build_dir}" \
         fastapi-backend || error "Failed to build backend image"
     
     log "  → Building frontend image (offline mode)..."

@@ -2544,7 +2544,6 @@ sudo ./scripts/install.sh
             <li>Encryption key (Fernet key)</li>
             <li>Grafana admin şifresi</li>
             <li>Redis şifresi</li>
-            <li>OWASP ZAP API key</li>
         </ul>
     </li>
     <li><strong>Dizin Yapısı Oluşturma:</strong>
@@ -3914,7 +3913,6 @@ sudo ./scripts/install.sh
             <li>Encryption key (Fernet key)</li>
             <li>Grafana admin password</li>
             <li>Redis password</li>
-            <li>OWASP ZAP API key</li>
         </ul>
     </li>
     <li><strong>Directory Structure Creation:</strong>

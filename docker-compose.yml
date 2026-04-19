@@ -173,9 +173,11 @@ services:
       REACT_APP_IP: ${APP_IP:-}
       REACT_APP_DOMAIN: ${APP_DOMAIN:-}
       REACT_APP_APP_NAME: ${APP_NAME:-dttAdvance platform}
-    volumes:
-      - ${APP_BASE_DIR:-/datacop}/frontend:/app
-      - /app/node_modules
+    # Bind mount kaldırıldı: host'ta eksik/yanlış frontend dizini imajdaki /app'i ezer ve
+    # package.json bulunamaz (ENOENT). Production imajı kendi /app içeriğiyle çalışır.
+    # Yerel geliştirme için: docker-compose.override.yml ile
+    #   volumes: [ "${APP_BASE_DIR:-/datacop}/frontend:/app", "/app/node_modules" ]
+    # ekleyin.
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     depends_on:

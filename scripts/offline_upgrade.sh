@@ -197,18 +197,6 @@ prepare_offline_dependencies() {
         cp -r "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" "${npm_cache_dir}/" 2>/dev/null || true
     fi
     
-    # Copy binaries
-    local target_bin_dir="${PROJECT_ROOT}/backend/bin"
-    mkdir -p "${target_bin_dir}"
-    if [ -f "${OFFLINE_DEPS_DIR}/binaries/trivy.tar.gz" ]; then
-        tar -xzf "${OFFLINE_DEPS_DIR}/binaries/trivy.tar.gz" -C "${target_bin_dir}/" 2>/dev/null || true
-        [ -f "${target_bin_dir}/trivy" ] && chmod +x "${target_bin_dir}/trivy"
-    fi
-    if [ -f "${OFFLINE_DEPS_DIR}/binaries/nuclei.zip" ] && command -v unzip &> /dev/null; then
-        unzip -q "${OFFLINE_DEPS_DIR}/binaries/nuclei.zip" -d "${target_bin_dir}/" 2>/dev/null || true
-        [ -f "${target_bin_dir}/nuclei" ] && chmod +x "${target_bin_dir}/nuclei"
-    fi
-    
     success "Offline dependencies prepared"
 }
 
@@ -218,15 +206,12 @@ build_docker_images() {
     
     if [ "$DRY_RUN" = false ]; then
         export OFFLINE_BUILD=true
-        export PIP_CACHE_DIR="${PROJECT_ROOT}/.pip-cache"
         export NPM_CACHE_DIR="${PROJECT_ROOT}/.npm-cache"
         export OFFLINE_DEPS_DIR="${OFFLINE_DEPS_DIR}"
         
         log "  → Building backend image..."
         docker compose build \
             --build-arg OFFLINE_BUILD=true \
-            --build-arg PIP_CACHE_DIR="${PIP_CACHE_DIR}" \
-            --build-arg OFFLINE_DEPS_DIR="${OFFLINE_DEPS_DIR}" \
             fastapi-backend || error "Failed to build backend image"
         
         log "  → Building frontend image..."

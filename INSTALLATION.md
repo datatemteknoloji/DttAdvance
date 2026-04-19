@@ -196,6 +196,43 @@ cd /datacop/backend
 pip install -r requirements.txt
 ```
 
+### 4.2. Offline kurulumda eksik Python wheel’leri (`psycopg2-binary`, `weasyprint`, vb.)
+
+Bu paketler **backend** bağımlılığıdır; React (`npm`) ile karıştırmayın. Offline `create_offline_dependencies.sh` bazı ortamlarda bu paketleri PyPI’dan indiremeyebilir; `backend/.pip-cache/failed-packages.txt` içinde listelenir.
+
+**Seçenek A — İnternetli makinede toplu indirme (önerilen):**
+
+```bash
+cd /datacop
+./scripts/fetch_backend_wheels_online.sh
+# veya sadece sık eksilen ikili:
+./scripts/fetch_backend_wheels_online.sh --only-missing
+```
+
+Docker yüklüyse script `python:3.11-slim` ile indirir (imajdaki Python sürümüyle uyumlu wheel’ler). Ardından offline paket hazırlarken `backend/.pip-cache` içeriğini `deployment_packages/.../python-packages/` altına da kopyalayın veya `offline_install.sh` akışını kullanın.
+
+**Seçenek B — Çalışan production `fastapi-backend` konteynerinden dışa aktarma:**
+
+Konteyner ayakta ve paket kurulu olmalı:
+
+```bash
+cd /datacop
+./scripts/export_package_from_production.sh psycopg2-binary 2.9.9
+./scripts/export_package_from_production.sh weasyprint 67.0
+```
+
+Çıktı varsayılan olarak `deployment_packages/DttAdvance-latest-offline-full/python-packages/` altına yazılır; `offline_install.sh` bunları `backend/.pip-cache` içine kopyalar.
+
+**Seçenek C — Manuel `pip download` (Python 3.11):**
+
+```bash
+cd /datacop/backend
+mkdir -p .pip-cache
+python3.11 -m pip download "psycopg2-binary==2.9.9" "weasyprint==67.0" -d .pip-cache
+```
+
+`weasyprint` için bağımlılıkların da inmesi gerekir; yukarıdaki komut varsayılan olarak bağımlılıkları indirir.
+
 ## 5. Frontend Bağımlılıkları
 
 ### 5.1. package.json Kontrolü

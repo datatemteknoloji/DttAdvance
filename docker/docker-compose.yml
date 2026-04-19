@@ -124,9 +124,7 @@ services:
     container_name: react-frontend
     environment:
       REACT_APP_API_URL: http://localhost:8000/api/v1
-    volumes:
-      - ../frontend:/app
-      - /app/node_modules
+    # Host bind mount kaldırıldı — imajdaki /app kullanılır (package.json ENOENT önlenir).
     ports:
       - "3000:3000"
     depends_on:

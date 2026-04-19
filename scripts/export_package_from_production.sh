@@ -119,12 +119,29 @@ export_package() {
             error "Failed to copy package files from container"
         }
     }
+
+    # pip --find-links expects wheels in the directory root; docker cp may leave a nested folder
+    local pkg_root="${OFFLINE_DEPS_DIR}/python-packages"
+    if [ -d "${pkg_root}" ]; then
+        find "${pkg_root}" -mindepth 2 -type f \( -name '*.whl' -o -name '*.tar.gz' \) 2>/dev/null | while read -r f; do
+            local base
+            base=$(basename "$f")
+            if [ ! -e "${pkg_root}/${base}" ]; then
+                mv "$f" "${pkg_root}/" 2>/dev/null || true
+            fi
+        done
+        find "${pkg_root}" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+    fi
     
     # Cleanup temp directory in container
     docker compose exec -T "${CONTAINER_NAME}" rm -rf "${temp_dir}" 2>/dev/null || true
     
     # List exported files
-    local exported_files=$(find "${OFFLINE_DEPS_DIR}/python-packages" -name "${PACKAGE_NAME}*" -type f 2>/dev/null | head -5)
+    local pat_underscore="${PACKAGE_NAME//-/_}"
+    local exported_files
+    exported_files=$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name '*.whl' -o -name '*.tar.gz' \) 2>/dev/null | while read -r f; do
+        case "$(basename "$f")" in *"${pat_underscore}"*|*"${PACKAGE_NAME}"*) echo "$f";; esac
+    done | head -5)
     if [ -n "$exported_files" ]; then
         success "Package exported successfully"
         info "Exported files:"

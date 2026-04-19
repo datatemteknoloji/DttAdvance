@@ -150,7 +150,6 @@ Uygulama Docker container'ları kullanır. Container'lar otomatik olarak şu yaz
 | **nginx** | Nginx Alpine | Alpine |
 | **vmware-exporter** | VMware Exporter | Latest |
 | **node-exporter** | Node Exporter | Latest |
-| **owasp-zap** | OWASP ZAP | Stable |
 
 ### 3.2. Dış Bağımlılıklar
 
@@ -292,7 +291,6 @@ Aşağıdaki dosyalar yeni sunucuya taşınmamalıdır:
 | **9272** | VMware Exporter | prometheus-vmware Container | vmware-exporter Container | Tek Yönlü (Outbound) | Metrik toplama (prometheus-vmware → vmware-exporter) |
 | **9100** | Node Exporter | prometheus Container | node-exporter Container | Tek Yönlü (Outbound) | VM metrikleri (prometheus → node-exporter) |
 | **8080** | Ansible Worker | fastapi-backend Container | ansible-worker Container | Çift Yönlü | Ansible execution API (backend → ansible-worker) |
-| **8090** | OWASP ZAP | Internal Network | owasp-zap Container | Çift Yönlü | Security scanner (opsiyonel, internal network) |
 
 ### 5.2. Port Kategorileri
 
@@ -312,7 +310,6 @@ Aşağıdaki dosyalar yeni sunucuya taşınmamalıdır:
 - **9272** - VMware Exporter (prometheus-vmware → vmware-exporter)
 - **9100** - Node Exporter (prometheus → node-exporter)
 - **8080** - Ansible Worker (backend → ansible-worker)
-- **8090** - OWASP ZAP (opsiyonel, internal network)
 
 ### 5.3. Container'lar Arası İletişim
 
@@ -336,7 +333,7 @@ Production'da firewall kuralları:
 | **80** | External Network | nginx Container | Allow | HTTP → HTTPS redirect |
 | **443** | External Network | nginx Container | Allow | HTTPS trafiği |
 | **8000** | Internal Network | fastapi-backend Container | Allow | Backend API (opsiyonel) |
-| **3000, 3001, 5432-5434, 6379, 9090-9091, 8080, 8090** | Internal Network Only | Container'lar | Allow | Internal servisler (dışarıdan erişilemez) |
+| **3000, 3001, 5432-5434, 6379, 9090-9091, 8080** | Internal Network Only | Container'lar | Allow | Internal servisler (dışarıdan erişilemez) |
 | **Diğer tüm portlar** | Any | Any | Deny | Varsayılan deny |
 
 **Not:** Internal network'teki servislerin dışarıdan erişilemediğinden emin olun.
