@@ -46,8 +46,8 @@ def _flatten_row_panels_recursive(panels: list) -> list:
 
 def apply_hierarchical_vm_variables(dashboard: dict) -> None:
     """
-    'All' kaldırılır; varsayılan seçim yok. Kullanıcı önce dc, sonra host, sonra vm seçer.
-    Host/vm sorguları üst değişkene bağlıdır (tarayıcı yükü azalır).
+    'All' kaldırılır; varsayılan seçim yok. Sıra: vcenter → dc → host → vm → ds.
+    Alt değişken sorguları üst seçimlere bağlıdır (gereksiz geniş sorgu azalır).
     """
     templating = dashboard.get("templating") or {}
     lst = templating.get("list") or []
@@ -56,20 +56,29 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
     empty_single = {"selected": False, "text": "", "value": ""}
     empty_multi = {"selected": False, "text": "", "value": []}
 
+    if "vcenter" in by_name:
+        v = by_name["vcenter"]
+        v["includeAll"] = False
+        v.pop("allValue", None)
+        v["current"] = dict(empty_multi)
+        v["query"] = "label_values(vmware_host_connection_state, vcenter_name)"
+        v["definition"] = v["query"]
+
     if "dc" in by_name:
         v = by_name["dc"]
         v["includeAll"] = False
         v.pop("allValue", None)
         v["current"] = dict(empty_single)
-        v["query"] = "label_values(vmware_host_connection_state, dc_name)"
-        v["definition"] = v["query"]
+        q = 'label_values(vmware_host_connection_state{vcenter_name=~"$vcenter"}, dc_name)'
+        v["query"] = q
+        v["definition"] = q
 
     if "host" in by_name:
         v = by_name["host"]
         v["includeAll"] = False
         v.pop("allValue", None)
         v["current"] = dict(empty_multi)
-        q = 'label_values(vmware_host_connection_state{dc_name="$dc"}, host_name)'
+        q = 'label_values(vmware_host_connection_state{vcenter_name=~"$vcenter", dc_name=~"$dc"}, host_name)'
         v["query"] = q
         v["definition"] = q
 
@@ -78,7 +87,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         v["includeAll"] = False
         v.pop("allValue", None)
         v["current"] = dict(empty_multi)
-        q = 'label_values(vmware_vm_power_state{dc_name="$dc", host_name=~"$host"}, vm_name)'
+        q = 'label_values(vmware_vm_power_state{vcenter_name=~"$vcenter", dc_name=~"$dc", host_name=~"$host"}, vm_name)'
         v["query"] = q
         v["definition"] = q
 
@@ -87,7 +96,9 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         v["includeAll"] = False
         v.pop("allValue", None)
         v["current"] = dict(empty_multi)
-        # Sorguyu koru (dc etiketi tüm ortamlarda olmayabilir)
+        q = 'label_values(vmware_datastore_capacity_size{vcenter_name=~"$vcenter"}, ds_name)'
+        v["query"] = q
+        v["definition"] = q
 
 
 def wait_for_grafana_vmware(max_retries=30, delay=2):

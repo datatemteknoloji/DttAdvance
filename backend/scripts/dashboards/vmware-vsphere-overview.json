@@ -81,7 +81,7 @@
       "id": 10050,
       "panels": [],
       "title": "Selected VMs",
-      "description": "Requires VM variable. Scoped by dc/host/vm; no topk — single-VM or multi-select.",
+      "description": "Pick vCenter → datacenter → host → VM. Data appears when vm is selected; empty filters avoid broad queries.",
       "type": "row"
     },
     {
@@ -143,7 +143,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "(100 * vmware_vm_cpu_usagemhz_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"} / clamp_min(vmware_vm_max_cpu_usage{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}, 1))",
+          "expr": "(100 * vmware_vm_cpu_usagemhz_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"} / clamp_min(vmware_vm_max_cpu_usage{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}, 1))",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -212,7 +212,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "(100 * vmware_vm_mem_consumed_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"} / clamp_min(vmware_vm_memory_max{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}, 1))",
+          "expr": "(100 * vmware_vm_mem_consumed_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"} / clamp_min(vmware_vm_memory_max{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}, 1))",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -281,7 +281,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "vmware_vm_cpu_ready_summation{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}",
+          "expr": "vmware_vm_cpu_ready_summation{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -350,7 +350,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "vmware_vm_disk_maxTotalLatency_latest{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}",
+          "expr": "vmware_vm_disk_maxTotalLatency_latest{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -419,7 +419,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "avg_over_time(vmware_vm_net_received_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "expr": "avg_over_time(vmware_vm_net_received_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -488,7 +488,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "avg_over_time(vmware_vm_net_transmitted_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "expr": "avg_over_time(vmware_vm_net_transmitted_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -557,7 +557,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "avg_over_time(vmware_vm_disk_read_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "expr": "avg_over_time(vmware_vm_disk_read_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -626,7 +626,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "avg_over_time(vmware_vm_disk_write_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "expr": "avg_over_time(vmware_vm_disk_write_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
           "legendFormat": "{{vm_name}}",
           "range": true,
           "refId": "A"
@@ -1689,7 +1689,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "(vmware_host_cpu_usage{host_name=~\"$host\"} / vmware_host_cpu_max) * 100",
+          "expr": "(vmware_host_cpu_usage{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"} / vmware_host_cpu_max{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}) * 100",
           "legendFormat": "{{ host_name }}",
           "range": true,
           "refId": "A"
@@ -1740,7 +1740,7 @@
       "pluginVersion": "6.4.4",
       "targets": [
         {
-          "expr": "((vmware_datastore_capacity_size{ds_name=~\"$ds\"} - vmware_datastore_freespace_size) / vmware_datastore_capacity_size) * 100",
+          "expr": "((vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"} - vmware_datastore_freespace_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"}) / vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"}) * 100",
           "instant": false,
           "legendFormat": "{{ dc_name }}/{{ ds_name }}",
           "refId": "A"
@@ -1819,7 +1819,7 @@
         {
           "datasource": "${DS_PROMETHEUS}",
           "editorMode": "code",
-          "expr": "(vmware_host_memory_usage{host_name=~\"$host\"} / vmware_host_memory_max) * 100",
+          "expr": "(vmware_host_memory_usage{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"} / vmware_host_memory_max{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}) * 100",
           "legendFormat": "{{ host_name }}",
           "range": true,
           "refId": "A"
@@ -1870,7 +1870,7 @@
       "pluginVersion": "6.4.4",
       "targets": [
         {
-          "expr": "(vmware_datastore_provisoned_size{ds_name=~\"$ds\"} / vmware_datastore_capacity_size) * 100",
+          "expr": "(vmware_datastore_provisoned_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"} / vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"}) * 100",
           "legendFormat": "{{ dc_name }}/{{ ds_name }}",
           "refId": "A"
         }
@@ -1955,7 +1955,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_cpu_demand_average{dc_name=~\"$dc\", host_name=~\"$host\"}) * 1000000",
+              "expr": "topk(10, vmware_vm_cpu_demand_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}) * 1000000",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2024,7 +2024,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_mem_consumed_average{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_mem_consumed_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2101,7 +2101,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_disk_maxTotalLatency_latest{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_disk_maxTotalLatency_latest{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2170,7 +2170,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_mem_swapped_average{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_mem_swapped_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2258,7 +2258,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_cpu_usage_average{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_cpu_usage_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2327,7 +2327,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_mem_consumed_average{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_mem_consumed_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2400,7 +2400,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, (vmware_vm_cpu_usagemhz_average{dc_name=~\"$dc\", host_name=~\"$host\"} / clamp_min(vmware_vm_max_cpu_usage{dc_name=~\"$dc\", host_name=~\"$host\"}, 1)) * 100)",
+              "expr": "topk(10, (vmware_vm_cpu_usagemhz_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"} / clamp_min(vmware_vm_max_cpu_usage{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}, 1)) * 100)",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2473,7 +2473,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, (vmware_vm_mem_consumed_average{dc_name=~\"$dc\", host_name=~\"$host\"} / clamp_min(vmware_vm_memory_max{dc_name=~\"$dc\", host_name=~\"$host\"}, 1)) * 100)",
+              "expr": "topk(10, (vmware_vm_mem_consumed_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"} / clamp_min(vmware_vm_memory_max{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}, 1)) * 100)",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2541,7 +2541,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_cpu_ready_summation{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_cpu_ready_summation{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2618,7 +2618,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_disk_maxTotalLatency_latest{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_disk_maxTotalLatency_latest{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2686,7 +2686,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, avg_over_time(vmware_vm_net_received_average{dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
+              "expr": "topk(10, avg_over_time(vmware_vm_net_received_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2754,7 +2754,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, avg_over_time(vmware_vm_net_transmitted_average{dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
+              "expr": "topk(10, avg_over_time(vmware_vm_net_transmitted_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2823,7 +2823,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, avg_over_time(vmware_vm_disk_read_average{dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
+              "expr": "topk(10, avg_over_time(vmware_vm_disk_read_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2892,7 +2892,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, avg_over_time(vmware_vm_disk_write_average{dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
+              "expr": "topk(10, avg_over_time(vmware_vm_disk_write_average{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}[5m]))",
               "legendFormat": "{{vm_name}}",
               "range": true,
               "refId": "A"
@@ -2961,7 +2961,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "((vmware_datastore_capacity_size{ds_name=~\"$ds\"} - vmware_datastore_freespace_size{ds_name=~\"$ds\"}) / vmware_datastore_capacity_size{ds_name=~\"$ds\"}) * 100",
+              "expr": "((vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"} - vmware_datastore_freespace_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"}) / vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\", ds_name=~\"$ds\"}) * 100",
               "legendFormat": "{{ds_name}}",
               "range": true,
               "refId": "A"
@@ -2997,7 +2997,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_cpu_ready_summation{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_cpu_ready_summation{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "format": "table",
               "instant": true,
               "refId": "A"
@@ -3042,7 +3042,7 @@
             {
               "datasource": "${DS_PROMETHEUS}",
               "editorMode": "code",
-              "expr": "topk(10, vmware_vm_disk_maxTotalLatency_latest{dc_name=~\"$dc\", host_name=~\"$host\"})",
+              "expr": "topk(10, vmware_vm_disk_maxTotalLatency_latest{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"})",
               "format": "table",
               "instant": true,
               "refId": "A"
@@ -3073,74 +3073,87 @@
   "templating": {
     "list": [
       {
-        "allValue": ".*",
         "current": {},
         "datasource": "${DS_PROMETHEUS}",
-        "definition": "label_values(vmware_host_connection_state, dc_name)",
+        "definition": "label_values(vmware_host_connection_state, vcenter_name)",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
+        "label": "vCenter",
+        "multi": true,
+        "name": "vcenter",
+        "options": [],
+        "query": "label_values(vmware_host_connection_state, vcenter_name)",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": true,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": "${DS_PROMETHEUS}",
+        "definition": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\"}, dc_name)",
+        "hide": 0,
+        "includeAll": false,
         "label": "datacenter",
         "multi": false,
         "name": "dc",
         "options": [],
-        "query": "label_values(vmware_host_connection_state, dc_name)",
+        "query": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\"}, dc_name)",
         "refresh": 1,
         "regex": "",
-        "skipUrlSync": false,
+        "skipUrlSync": true,
         "sort": 1,
         "type": "query"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": "${DS_PROMETHEUS}",
-        "definition": "label_values(vmware_host_connection_state, host_name)",
+        "definition": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\"}, host_name)",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "label": "host",
         "multi": true,
         "name": "host",
         "options": [],
-        "query": "label_values(vmware_host_connection_state, host_name)",
+        "query": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\"}, host_name)",
         "refresh": 1,
         "regex": "",
-        "skipUrlSync": false,
+        "skipUrlSync": true,
         "sort": 1,
         "type": "query"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": "${DS_PROMETHEUS}",
-        "definition": "label_values(vmware_vm_power_state, vm_name)",
+        "definition": "label_values(vmware_vm_power_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}, vm_name)",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "label": "vm",
         "multi": true,
         "name": "vm",
         "options": [],
-        "query": "label_values(vmware_vm_power_state, vm_name)",
+        "query": "label_values(vmware_vm_power_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}, vm_name)",
         "refresh": 2,
         "regex": "",
-        "skipUrlSync": false,
+        "skipUrlSync": true,
         "sort": 1,
         "type": "query"
       },
       {
-        "allValue": ".*",
         "current": {},
         "datasource": "${DS_PROMETHEUS}",
-        "definition": "label_values(vmware_datastore_capacity_size, ds_name)",
+        "definition": "label_values(vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\"}, ds_name)",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "label": "datastore",
         "multi": true,
         "name": "ds",
         "options": [],
-        "query": "label_values(vmware_datastore_capacity_size, ds_name)",
+        "query": "label_values(vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\"}, ds_name)",
         "refresh": 1,
         "regex": "",
-        "skipUrlSync": false,
+        "skipUrlSync": true,
         "sort": 1,
         "type": "query"
       }
@@ -3167,6 +3180,6 @@
   "timezone": "browser",
   "title": "VMware stats",
   "uid": "q1yCDNbWz",
-  "version": 53,
-  "description": "VMware vSphere / pryorda vmware_exporter. Large-environment safe: Top-N VM series, scoped by dc/host; do not rely on vm_name=~$vm for broad queries. Network/disk use avg_over_time on gauges (exporter has no *_total counters for VM disk IOPS). Selected VMs row: per-vm metrics when vm variable is set."
+  "version": 54,
+  "description": "VMware vSphere / vmware_exporter. Variables: vCenter → datacenter → host → vm (empty defaults; hierarchical). Top-N VM rows scoped by vcenter/dc/host; Selected VMs uses vm multi-select. Network/disk gauges use avg_over_time. Requires vcenter_name from Prometheus scrape labels."
 }

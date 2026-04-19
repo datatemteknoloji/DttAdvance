@@ -83,6 +83,7 @@ async def get_vmware_dashboard(
             "from=now-1h",
             "to=now",
             "timezone=browser",
+            "var-vcenter=",
             "var-dc=",
             "var-host=",
             "var-vm=",
