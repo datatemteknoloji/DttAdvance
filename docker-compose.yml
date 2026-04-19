@@ -325,6 +325,8 @@ services:
       GF_AUTH_ANONYMOUS_ORG_NAME: "Main Org."
       # Iframe için güvenlik ayarları
       GF_SECURITY_ALLOW_EMBEDDING: "true"
+      # Text panel HTML (bölüm başlıkları vb.) — sanitize kapalı; dahili kullanım için
+      GF_PANELS_DISABLE_SANITIZE_HTML: "true"
       # Proxy authentication için
       GF_AUTH_PROXY_ENABLED: "false"
       # Session ayarları

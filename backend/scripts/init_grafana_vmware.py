@@ -64,6 +64,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         v["current"] = dict(empty_multi)
         v["query"] = "label_values(vmware_host_connection_state, vcenter_name)"
         v["definition"] = v["query"]
+        v["refresh"] = 0  # Never — otomatik yenileme yok; yüklemede ilk seçeneğe zıplama riski azalır
 
     if "dc" in by_name:
         v = by_name["dc"]
@@ -73,6 +74,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         q = 'label_values(vmware_host_connection_state{vcenter_name=~"$vcenter"}, dc_name)'
         v["query"] = q
         v["definition"] = q
+        v["refresh"] = 0
 
     if "host" in by_name:
         v = by_name["host"]
@@ -82,6 +84,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         q = 'label_values(vmware_host_connection_state{vcenter_name=~"$vcenter", dc_name=~"$dc"}, host_name)'
         v["query"] = q
         v["definition"] = q
+        v["refresh"] = 0
 
     if "vm" in by_name:
         v = by_name["vm"]
@@ -91,6 +94,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         q = 'label_values(vmware_vm_power_state{vcenter_name=~"$vcenter", dc_name=~"$dc", host_name=~"$host"}, vm_name)'
         v["query"] = q
         v["definition"] = q
+        v["refresh"] = 0
 
     if "ds" in by_name:
         v = by_name["ds"]
@@ -100,6 +104,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         q = 'label_values(vmware_datastore_capacity_size{vcenter_name=~"$vcenter"}, ds_name)'
         v["query"] = q
         v["definition"] = q
+        v["refresh"] = 0
 
 
 def wait_for_grafana_vmware(max_retries=30, delay=2):

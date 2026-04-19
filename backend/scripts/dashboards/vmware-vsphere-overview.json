@@ -70,34 +70,17 @@
   "links": [],
   "panels": [
     {
-      "type": "text",
-      "id": 100601,
-      "title": "",
-      "gridPos": {
-        "h": 3,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "options": {
-        "mode": "html",
-        "content": "<div style=\"color:#E24D42;font-size:20px;font-weight:700;line-height:1.25;margin:2px 0 4px 0;border-bottom:1px solid rgba(226,77,66,0.35);padding-bottom:4px\">Selected VMs</div>"
-      },
-      "transparent": true,
-      "pluginVersion": "10.0.0"
-    },
-    {
       "collapsed": false,
       "datasource": "${DS_PROMETHEUS}",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 3
+        "y": 0
       },
       "id": 10050,
       "panels": [],
-      "title": "",
+      "title": "Selected VMs",
       "description": "Pick vCenter → datacenter → host → VM. Data appears when vm is selected; empty filters avoid broad queries.",
       "type": "row"
     },
@@ -136,7 +119,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 4
+        "y": 1
       },
       "id": 10051,
       "maxDataPoints": 1000,
@@ -205,7 +188,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 4
+        "y": 1
       },
       "id": 10052,
       "maxDataPoints": 1000,
@@ -274,7 +257,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 12
+        "y": 9
       },
       "id": 10053,
       "maxDataPoints": 1000,
@@ -343,7 +326,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 12
+        "y": 9
       },
       "id": 10054,
       "maxDataPoints": 1000,
@@ -412,7 +395,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 20
+        "y": 17
       },
       "id": 10055,
       "maxDataPoints": 1000,
@@ -481,7 +464,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 20
+        "y": 17
       },
       "id": 10056,
       "maxDataPoints": 1000,
@@ -550,7 +533,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 28
+        "y": 25
       },
       "id": 10057,
       "maxDataPoints": 1000,
@@ -619,7 +602,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 28
+        "y": 25
       },
       "id": 10058,
       "maxDataPoints": 1000,
@@ -654,34 +637,17 @@
       "type": "timeseries"
     },
     {
-      "type": "text",
-      "id": 100602,
-      "title": "",
-      "gridPos": {
-        "h": 3,
-        "w": 24,
-        "x": 0,
-        "y": 36
-      },
-      "options": {
-        "mode": "html",
-        "content": "<div style=\"color:#E24D42;font-size:20px;font-weight:700;line-height:1.25;margin:2px 0 4px 0;border-bottom:1px solid rgba(226,77,66,0.35);padding-bottom:4px\">High level stats</div>"
-      },
-      "transparent": true,
-      "pluginVersion": "10.0.0"
-    },
-    {
       "collapsed": false,
       "datasource": "${DS_PROMETHEUS}",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 33
       },
       "id": 24,
       "panels": [],
-      "title": "",
+      "title": "High level stats",
       "type": "row"
     },
     {
@@ -707,7 +673,7 @@
         "h": 3,
         "w": 2,
         "x": 0,
-        "y": 40
+        "y": 34
       },
       "id": 8,
       "interval": null,
@@ -797,7 +763,7 @@
         "h": 3,
         "w": 2,
         "x": 2,
-        "y": 40
+        "y": 34
       },
       "id": 14,
       "interval": null,
@@ -884,7 +850,7 @@
         "h": 3,
         "w": 2,
         "x": 4,
-        "y": 40
+        "y": 34
       },
       "id": 12,
       "interval": null,
@@ -970,7 +936,7 @@
         "h": 3,
         "w": 2,
         "x": 7,
-        "y": 40
+        "y": 34
       },
       "id": 32,
       "interval": null,
@@ -1056,7 +1022,7 @@
         "h": 3,
         "w": 2,
         "x": 10,
-        "y": 40
+        "y": 34
       },
       "id": 26,
       "interval": null,
@@ -1131,7 +1097,7 @@
         "h": 6,
         "w": 6,
         "x": 18,
-        "y": 40
+        "y": 34
       },
       "hideTimeOverride": true,
       "id": 20,
@@ -1239,7 +1205,7 @@
         "h": 3,
         "w": 2,
         "x": 0,
-        "y": 43
+        "y": 37
       },
       "id": 10,
       "interval": null,
@@ -1324,7 +1290,7 @@
         "h": 3,
         "w": 2,
         "x": 2,
-        "y": 43
+        "y": 37
       },
       "id": 22,
       "interval": null,
@@ -1409,7 +1375,7 @@
         "h": 3,
         "w": 2,
         "x": 4,
-        "y": 43
+        "y": 37
       },
       "id": 16,
       "interval": null,
@@ -1494,7 +1460,7 @@
         "h": 3,
         "w": 2,
         "x": 7,
-        "y": 43
+        "y": 37
       },
       "id": 34,
       "interval": null,
@@ -1580,7 +1546,7 @@
         "h": 3,
         "w": 2,
         "x": 10,
-        "y": 43
+        "y": 37
       },
       "id": 30,
       "interval": null,
@@ -1650,7 +1616,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 46
+        "y": 40
       },
       "id": 6,
       "panels": [],
@@ -1699,7 +1665,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 47
+        "y": 41
       },
       "id": 28,
       "maxDataPoints": 1000,
@@ -1740,7 +1706,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 47
+        "y": 41
       },
       "id": 4,
       "options": {
@@ -1828,7 +1794,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 55
+        "y": 49
       },
       "id": 2,
       "links": [],
@@ -1870,7 +1836,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 55
+        "y": 49
       },
       "id": 18,
       "options": {
@@ -1916,30 +1882,13 @@
       "type": "bargauge"
     },
     {
-      "type": "text",
-      "id": 100603,
-      "title": "",
-      "gridPos": {
-        "h": 3,
-        "w": 24,
-        "x": 0,
-        "y": 63
-      },
-      "options": {
-        "mode": "html",
-        "content": "<div style=\"color:#E24D42;font-size:20px;font-weight:700;line-height:1.25;margin:2px 0 4px 0;border-bottom:1px solid rgba(226,77,66,0.35);padding-bottom:4px\">VM stats</div>"
-      },
-      "transparent": true,
-      "pluginVersion": "10.0.0"
-    },
-    {
       "collapsed": false,
       "datasource": "${DS_PROMETHEUS}",
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 66
+        "y": 57
       },
       "id": 38,
       "panels": [
@@ -1982,7 +1931,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 28
+            "y": 25
           },
           "id": 36,
           "maxDataPoints": 1000,
@@ -2051,7 +2000,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 28
+            "y": 25
           },
           "id": 47,
           "maxDataPoints": 1000,
@@ -2128,7 +2077,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 39
+            "y": 33
           },
           "id": 46,
           "maxDataPoints": 1000,
@@ -2197,7 +2146,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 39
+            "y": 33
           },
           "id": 44,
           "maxDataPoints": 1000,
@@ -2232,25 +2181,8 @@
           "type": "timeseries"
         }
       ],
-      "title": "",
+      "title": "VM stats",
       "type": "row"
-    },
-    {
-      "type": "text",
-      "id": 100604,
-      "title": "",
-      "gridPos": {
-        "h": 3,
-        "w": 24,
-        "x": 0,
-        "y": 84
-      },
-      "options": {
-        "mode": "html",
-        "content": "<div style=\"color:#E24D42;font-size:20px;font-weight:700;line-height:1.25;margin:2px 0 4px 0;border-bottom:1px solid rgba(226,77,66,0.35);padding-bottom:4px\">Production — Top-N & triage</div>"
-      },
-      "transparent": true,
-      "pluginVersion": "10.0.0"
     },
     {
       "collapsed": false,
@@ -2259,7 +2191,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 87
+        "y": 75
       },
       "id": 9000,
       "panels": [
@@ -2302,7 +2234,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 49
+            "y": 43
           },
           "id": 9001,
           "maxDataPoints": 1000,
@@ -2371,7 +2303,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 49
+            "y": 43
           },
           "id": 9002,
           "maxDataPoints": 1000,
@@ -2444,7 +2376,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 57
+            "y": 51
           },
           "id": 9003,
           "maxDataPoints": 1000,
@@ -2517,7 +2449,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 57
+            "y": 51
           },
           "id": 9004,
           "maxDataPoints": 1000,
@@ -2585,7 +2517,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 68
+            "y": 59
           },
           "id": 9005,
           "maxDataPoints": 1000,
@@ -2662,7 +2594,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 68
+            "y": 59
           },
           "id": 9006,
           "maxDataPoints": 1000,
@@ -2730,7 +2662,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 76
+            "y": 67
           },
           "id": 9007,
           "maxDataPoints": 1000,
@@ -2798,7 +2730,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 76
+            "y": 67
           },
           "id": 9008,
           "maxDataPoints": 1000,
@@ -2867,7 +2799,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 87
+            "y": 75
           },
           "id": 9009,
           "maxDataPoints": 1000,
@@ -2936,7 +2868,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 87
+            "y": 75
           },
           "id": 9010,
           "maxDataPoints": 1000,
@@ -3005,7 +2937,7 @@
             "h": 6,
             "w": 12,
             "x": 0,
-            "y": 95
+            "y": 83
           },
           "id": 9011,
           "maxDataPoints": 1000,
@@ -3053,7 +2985,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 95
+            "y": 83
           },
           "id": 9012,
           "maxDataPoints": 1000,
@@ -3098,7 +3030,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 102
+            "y": 90
           },
           "id": 9013,
           "maxDataPoints": 1000,
@@ -3130,7 +3062,7 @@
           "type": "table"
         }
       ],
-      "title": "",
+      "title": "Production — Top-N & triage",
       "type": "row"
     }
   ],
@@ -3155,7 +3087,7 @@
         "name": "vcenter",
         "options": [],
         "query": "label_values(vmware_host_connection_state, vcenter_name)",
-        "refresh": 1,
+        "refresh": 0,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3176,7 +3108,7 @@
         "name": "dc",
         "options": [],
         "query": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\"}, dc_name)",
-        "refresh": 1,
+        "refresh": 0,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3197,7 +3129,7 @@
         "name": "host",
         "options": [],
         "query": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\"}, host_name)",
-        "refresh": 1,
+        "refresh": 0,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3218,7 +3150,7 @@
         "name": "vm",
         "options": [],
         "query": "label_values(vmware_vm_power_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}, vm_name)",
-        "refresh": 2,
+        "refresh": 0,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3239,7 +3171,7 @@
         "name": "ds",
         "options": [],
         "query": "label_values(vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\"}, ds_name)",
-        "refresh": 1,
+        "refresh": 0,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3268,6 +3200,6 @@
   "timezone": "browser",
   "title": "VMware stats",
   "uid": "q1yCDNbWz",
-  "version": 55,
+  "version": 56,
   "description": "VMware vSphere / vmware_exporter. Variables: vCenter → datacenter → host → vm (empty defaults; hierarchical). Top-N VM rows scoped by vcenter/dc/host; Selected VMs uses vm multi-select. Network/disk gauges use avg_over_time. Requires vcenter_name from Prometheus scrape labels."
 }
