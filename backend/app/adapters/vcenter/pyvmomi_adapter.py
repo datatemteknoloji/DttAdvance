@@ -523,10 +523,15 @@ class PyVmomiAdapter(VCenterAdapter):
             connected_hosts = 0
             disconnected_hosts = 0
             maintenance_hosts = 0
+            host_powered_on = 0
+            host_powered_off = 0
+            host_standby = 0
+            host_inventory_items: List[Dict[str, Any]] = []
 
             for host in hosts:
                 try:
                     hs = host.summary
+                    rt = getattr(host, "runtime", None)
                     # CPU
                     cpu_mhz = hs.hardware.cpuMhz or 0
                     cpu_cores = hs.hardware.numCpuCores or 0
@@ -545,6 +550,28 @@ class PyVmomiAdapter(VCenterAdapter):
                             connected_hosts += 1
                     else:
                         disconnected_hosts += 1
+
+                    # ESXi host power state (vim.HostSystem.PowerState)
+                    if rt is not None and getattr(rt, "powerState", None) is not None:
+                        try:
+                            pws = rt.powerState
+                            if pws == vim.HostSystem.PowerState.poweredOn:
+                                host_powered_on += 1
+                            elif pws == vim.HostSystem.PowerState.poweredOff:
+                                host_powered_off += 1
+                            elif pws == vim.HostSystem.PowerState.standBy:
+                                host_standby += 1
+                        except Exception:
+                            pass
+
+                    if len(host_inventory_items) < 150:
+                        pname = getattr(host, "name", None) or "unknown"
+                        pw_s = ""
+                        if rt is not None and getattr(rt, "powerState", None) is not None:
+                            pw_s = str(rt.powerState)
+                        host_inventory_items.append(
+                            {"name": pname, "power_state": pw_s}
+                        )
                 except Exception:
                     continue
 
@@ -607,6 +634,10 @@ class PyVmomiAdapter(VCenterAdapter):
                     "connected": connected_hosts,
                     "disconnected": disconnected_hosts,
                     "maintenance": maintenance_hosts,
+                    "powered_on": host_powered_on,
+                    "powered_off": host_powered_off,
+                    "standby": host_standby,
+                    "items": host_inventory_items,
                 },
             }
         except Exception as e:

@@ -79,8 +79,8 @@ const VMMonitoring: React.FC = () => {
     datastores: [],
   });
   const [selectedDatastores, setSelectedDatastores] = useState<string[]>([]);
-  /** ESXi host (Prometheus host_name); empty = no host filter */
-  const [selectedHost, setSelectedHost] = useState<string>('');
+  /** ESXi hosts (Prometheus host_name); empty = no host filter */
+  const [selectedHosts, setSelectedHosts] = useState<string[]>([]);
   const [timeRange, setTimeRange] = useState<string>('1h');
   const [refreshInterval, setRefreshInterval] = useState<string>('300000');
   const [metrics, setMetrics] = useState<Record<string, MultiVMMetricData>>({});
@@ -166,8 +166,12 @@ const VMMonitoring: React.FC = () => {
 
   useEffect(() => {
     loadVCenters();
-    loadFilters();
   }, []);
+
+  useEffect(() => {
+    if (vcenters.length === 0) return;
+    loadFilters();
+  }, [vcenters, selectedVcenters]);
 
   useEffect(() => {
     if (vcenters.length > 0 && selectedVcenters.length === 0) {
@@ -177,7 +181,7 @@ const VMMonitoring: React.FC = () => {
 
   const fetchVmPage = useCallback(
     async (search: string) => {
-      if (!selectedHost.trim()) {
+      if (selectedHosts.length === 0) {
         setVmOptions([]);
         setVmTotal(0);
         return;
@@ -187,7 +191,7 @@ const VMMonitoring: React.FC = () => {
           page: 1,
           page_size: 50,
           power_state: 'poweredOn',
-          host: selectedHost.trim(),
+          hosts: selectedHosts.join(','),
         };
         if (selectedVcenters.length > 0 && selectedVcenters.length < vcenters.length) {
           params.vcenter_ids = selectedVcenters.join(',');
@@ -202,7 +206,7 @@ const VMMonitoring: React.FC = () => {
         console.error('VM arama yüklenemedi:', error);
       }
     },
-    [selectedVcenters, vcenters.length, selectedHost]
+    [selectedVcenters, vcenters.length, selectedHosts]
   );
 
   useEffect(() => {
@@ -214,14 +218,22 @@ const VMMonitoring: React.FC = () => {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [vmSearchInput, selectedVcenters, vcenters.length, selectedHost, fetchVmPage]);
+  }, [vmSearchInput, selectedVcenters, vcenters.length, selectedHosts, fetchVmPage]);
+
+  useEffect(() => {
+    setSelectedHosts([]);
+    setSelectedVms([]);
+    setVmOptions([]);
+    setVmTotal(0);
+    setVmSearchInput('');
+  }, [selectedVcenters]);
 
   useEffect(() => {
     setSelectedVms([]);
     setVmOptions([]);
     setVmTotal(0);
     setVmSearchInput('');
-  }, [selectedHost]);
+  }, [selectedHosts]);
 
   useEffect(() => {
     if (selectedVms.length === 0) {
@@ -240,7 +252,15 @@ const VMMonitoring: React.FC = () => {
 
   const loadFilters = async () => {
     try {
-      const response = await api.get('/vms/monitoring/filters');
+      const params: Record<string, string> = {};
+      if (vcenters.length > 0) {
+        const ids =
+          selectedVcenters.length > 0 && selectedVcenters.length < vcenters.length
+            ? selectedVcenters
+            : vcenters.map((vc) => vc.id);
+        params.vcenter_ids = ids.join(',');
+      }
+      const response = await api.get('/vms/monitoring/filters', { params });
       setFilters(response.data);
     } catch (error: any) {
       console.error('Filter listesi yüklenemedi:', error);
@@ -478,34 +498,34 @@ const VMMonitoring: React.FC = () => {
           </Grid>
 
           <Grid item xs={12} md={3}>
-            <TextField
-              select
-              fullWidth
-              label={t('vmMonitoring.host')}
-              value={selectedHost}
-              onChange={(e) => setSelectedHost(e.target.value)}
-              SelectProps={{
-                displayEmpty: true,
-                renderValue: (v) =>
-                  v ? String(v) : t('vmMonitoring.hostNone'),
-              }}
-              InputLabelProps={{ shrink: true }}
-            >
-              <MenuItem value="">
-                <em>{t('vmMonitoring.hostNone')}</em>
-              </MenuItem>
-              {filters.hosts.map((h) => (
-                <MenuItem key={h} value={h}>
-                  {h}
-                </MenuItem>
-              ))}
-            </TextField>
+            <FormControl fullWidth>
+              <InputLabel>{t('vmMonitoring.hosts')}</InputLabel>
+              <Select
+                multiple
+                value={selectedHosts}
+                onChange={(e: SelectChangeEvent<string[]>) => {
+                  const v = e.target.value;
+                  setSelectedHosts(typeof v === 'string' ? [] : v);
+                }}
+                label={t('vmMonitoring.hosts')}
+                renderValue={(selected) =>
+                  selected.length === 0 ? t('vmMonitoring.hostNone') : (selected as string[]).join(', ')
+                }
+              >
+                {filters.hosts.map((h) => (
+                  <MenuItem key={h} value={h}>
+                    <Checkbox checked={selectedHosts.indexOf(h) > -1} />
+                    <ListItemText primary={h} />
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
           </Grid>
 
           <Grid item xs={12} md={3}>
             <Autocomplete
               multiple
-              disabled={!selectedHost.trim()}
+              disabled={selectedHosts.length === 0}
               options={vmOptions}
               value={selectedVms}
               onChange={(_e, newValue) => setSelectedVms(newValue)}
@@ -516,7 +536,7 @@ const VMMonitoring: React.FC = () => {
                 if (reason === 'input') setVmSearchInput(v);
               }}
               onOpen={() => {
-                if (selectedHost.trim()) fetchVmPage(vmSearchInput);
+                if (selectedHosts.length > 0) fetchVmPage(vmSearchInput);
               }}
               filterOptions={(x) => x}
               renderInput={(params) => (
@@ -524,9 +544,9 @@ const VMMonitoring: React.FC = () => {
                   {...params}
                   label={t('vmMonitoring.selectVm')}
                   placeholder={
-                    selectedHost.trim() && vmTotal > 50 ? `${vmTotal} VM — arayın` : undefined
+                    selectedHosts.length > 0 && vmTotal > 50 ? `${vmTotal} VM — arayın` : undefined
                   }
-                  helperText={!selectedHost.trim() ? t('vmMonitoring.selectHostFirst') : undefined}
+                  helperText={selectedHosts.length === 0 ? t('vmMonitoring.selectHostFirst') : undefined}
                 />
               )}
               renderOption={(props, option) => (
@@ -626,7 +646,7 @@ const VMMonitoring: React.FC = () => {
 
       {selectedVms.length === 0 && (
         <Alert severity="info">
-          {!selectedHost.trim()
+          {selectedHosts.length === 0
             ? t('vmMonitoring.selectHostFirst')
             : `${t('vmMonitoring.selectVm')}${
                 vmTotal ? ` — (${vmTotal} ${t('vmMonitoring.poweredOnVmHint')})` : ''

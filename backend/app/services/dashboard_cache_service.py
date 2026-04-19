@@ -143,6 +143,12 @@ class DashboardCacheService:
                     db_summary.hosts_connected = hosts.get("connected", 0)
                     db_summary.hosts_disconnected = hosts.get("disconnected", 0)
                     db_summary.hosts_maintenance = hosts.get("maintenance", 0)
+                    db_summary.hosts_inventory = {
+                        "powered_on": hosts.get("powered_on"),
+                        "powered_off": hosts.get("powered_off"),
+                        "standby": hosts.get("standby"),
+                        "items": hosts.get("items"),
+                    }
                 else:
                     # Create new
                     cpu = summary_data.get("cpu", {})
@@ -170,6 +176,12 @@ class DashboardCacheService:
                         hosts_connected=hosts.get("connected", 0),
                         hosts_disconnected=hosts.get("disconnected", 0),
                         hosts_maintenance=hosts.get("maintenance", 0),
+                        hosts_inventory={
+                            "powered_on": hosts.get("powered_on"),
+                            "powered_off": hosts.get("powered_off"),
+                            "standby": hosts.get("standby"),
+                            "items": hosts.get("items"),
+                        },
                     )
                     self.db.add(db_summary)
                 
@@ -202,6 +214,21 @@ class DashboardCacheService:
         
         for db_summary in db_summaries:
             vcenter = db_summary.vcenter
+            inv = db_summary.hosts_inventory or {}
+            host_block = {
+                "total": db_summary.hosts_total,
+                "connected": db_summary.hosts_connected,
+                "disconnected": db_summary.hosts_disconnected,
+                "maintenance": db_summary.hosts_maintenance,
+            }
+            if inv.get("powered_on") is not None:
+                host_block["powered_on"] = inv.get("powered_on")
+            if inv.get("powered_off") is not None:
+                host_block["powered_off"] = inv.get("powered_off")
+            if inv.get("standby") is not None:
+                host_block["standby"] = inv.get("standby")
+            if inv.get("items"):
+                host_block["items"] = inv.get("items")
             summaries.append({
                 "id": vcenter.id,
                 "environment_name": vcenter.environment_name,
@@ -228,12 +255,7 @@ class DashboardCacheService:
                         "powered_off": db_summary.vms_powered_off,
                         "suspended": db_summary.vms_suspended,
                     },
-                    "hosts": {
-                        "total": db_summary.hosts_total,
-                        "connected": db_summary.hosts_connected,
-                        "disconnected": db_summary.hosts_disconnected,
-                        "maintenance": db_summary.hosts_maintenance,
-                    },
+                    "hosts": host_block,
                 }
             })
         

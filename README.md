@@ -264,7 +264,7 @@ Detaylı bilgi için: `docs/OFFLINE_INSTALLATION.md`
 - Docker images (~5-8GB)
 - Python packages (~500MB-1GB)
 - npm packages (~200-500MB)
-- Binaries (Trivy, Nuclei) (~50-100MB)
+- Optional legacy `binaries/` placeholder (offline layout; vulnerability scanners removed)
 
 **Toplam boyut:** ~6-12GB (compressed)
 

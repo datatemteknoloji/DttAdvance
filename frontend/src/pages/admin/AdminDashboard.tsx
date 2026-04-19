@@ -38,6 +38,7 @@ import {
   DeleteOutline as DeleteIcon,
   CloudUpload as UploadIcon,
   Cancel as CancelIcon,
+  Build as BuildIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../../services/auth';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -58,14 +59,31 @@ import AuditLogs from './AuditLogs';
 import IAMModule from './IAMModule';
 import Settings from './Settings';
 import SecuritySettings from './SecuritySettings';
+import DevTools from './DevTools';
+import LicenseRequired from './LicenseRequired';
 import ProfileDialog from '../../components/ProfileDialog';
 import HelpMenu from '../../components/HelpMenu';
+import { requiresLicenseRecovery } from '../../utils/licenseRecovery';
 
 // Logo dosyası public/assets klasöründe olmalı
 const logoImage = '/assets/datatem-logo.png';
 
 const drawerWidth = 240;
 const collapsedDrawerWidth = 64;
+
+const AdminLicenseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useAuth();
+  const location = useLocation();
+  if (!user) return <>{children}</>;
+  const rec = requiresLicenseRecovery((user as { license_status?: string }).license_status);
+  if (rec && !location.pathname.includes('/license-required')) {
+    return <Navigate to="/admin/license-required" replace />;
+  }
+  if (!rec && location.pathname.includes('/license-required')) {
+    return <Navigate to="/admin" replace />;
+  }
+  return <>{children}</>;
+};
 
 const AdminDashboard: React.FC = () => {
   const { logout, user, isAuthenticated, token } = useAuth();
@@ -470,16 +488,22 @@ const AdminDashboard: React.FC = () => {
     setLastViewedCount(0);
   };
 
-  const menuItems = [
-    { text: t('menu.dashboard'), icon: <DashboardIcon />, path: '/admin' },
-    { text: t('menu.vcenterManagement'), icon: <VCenterIcon />, path: '/admin/vcenters' },
-    { text: t('menu.vmList'), icon: <VMIcon />, path: '/admin/vms' },
-    { text: t('menu.vmPerformance'), icon: <PerformanceIcon />, path: '/admin/vm-performance' },
-    { text: t('menu.vmMonitoring'), icon: <PerformanceIcon />, path: '/admin/vm-monitoring' },
-    { text: t('menu.iamModule'), icon: <IAMIcon />, path: '/admin/iam' },
-    { text: t('menu.security'), icon: <SecuritySettingsIcon />, path: '/admin/security' },
-    { text: t('menu.auditLogs'), icon: <LogsIcon />, path: '/admin/logs' },
-  ];
+  const menuItems = React.useMemo(() => {
+    const base: { text: string; icon: React.ReactNode; path: string }[] = [
+      { text: t('menu.dashboard'), icon: <DashboardIcon />, path: '/admin' },
+      { text: t('menu.vcenterManagement'), icon: <VCenterIcon />, path: '/admin/vcenters' },
+      { text: t('menu.vmList'), icon: <VMIcon />, path: '/admin/vms' },
+      { text: t('menu.vmPerformance'), icon: <PerformanceIcon />, path: '/admin/vm-performance' },
+      { text: t('menu.vmMonitoring'), icon: <PerformanceIcon />, path: '/admin/vm-monitoring' },
+      { text: t('menu.iamModule'), icon: <IAMIcon />, path: '/admin/iam' },
+      { text: t('menu.security'), icon: <SecuritySettingsIcon />, path: '/admin/security' },
+      { text: t('menu.auditLogs'), icon: <LogsIcon />, path: '/admin/logs' },
+    ];
+    if (isDeveloper(user)) {
+      base.push({ text: t('menu.devTools'), icon: <BuildIcon />, path: '/admin/dev-tools' });
+    }
+    return base;
+  }, [t, user]);
 
   const toggleSidebar = () => {
     setSidebarCollapsed(!sidebarCollapsed);
@@ -1019,18 +1043,22 @@ const AdminDashboard: React.FC = () => {
         }}
       >
         <Toolbar />
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/vcenters" element={<VCenterManagement />} />
-          <Route path="/vms" element={<VMList />} />
-          <Route path="/vm-performance" element={<VMPerformance />} />
-          <Route path="/vm-monitoring" element={<VMMonitoring />} />
-          <Route path="/logs" element={<AuditLogs />} />
-          <Route path="/iam" element={<IAMModule />} />
-          <Route path="/security" element={<SecuritySettings />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="*" element={<Navigate to="/admin" replace />} />
-        </Routes>
+        <AdminLicenseGate>
+          <Routes>
+            <Route path="/license-required" element={<LicenseRequired />} />
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/vcenters" element={<VCenterManagement />} />
+            <Route path="/vms" element={<VMList />} />
+            <Route path="/vm-performance" element={<VMPerformance />} />
+            <Route path="/vm-monitoring" element={<VMMonitoring />} />
+            <Route path="/logs" element={<AuditLogs />} />
+            <Route path="/iam" element={<IAMModule />} />
+            <Route path="/security" element={<SecuritySettings />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/dev-tools" element={<DevTools />} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Routes>
+        </AdminLicenseGate>
       </Box>
       
       <ProfileDialog 

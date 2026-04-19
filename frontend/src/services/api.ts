@@ -122,10 +122,26 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    
+    const requestUrl = originalRequest.url || error.config?.url || '';
+
+    // License: 503 + license_status — recovery sayfasına (login / lisans uçları hariç)
+    if (error.response?.status === 503 && error.response?.data?.license_status) {
+      const exempt =
+        requestUrl.includes('/auth/me') ||
+        requestUrl.includes('/auth/logout') ||
+        requestUrl.includes('/auth/refresh') ||
+        requestUrl.includes('/license/');
+      if (typeof window !== 'undefined' && localStorage.getItem('token') && !exempt) {
+        const p = window.location.pathname;
+        if (p.startsWith('/admin') && !p.includes('/license-required')) {
+          window.location.replace('/admin/license-required');
+        }
+      }
+      return Promise.reject(error);
+    }
+
     // 401 hatası ve daha önce retry edilmemişse
     if (error.response?.status === 401 && !originalRequest._retry) {
-      const requestUrl = originalRequest.url || error.config?.url || '';
       console.warn('[API] 401 Unauthorized error:', {
         url: requestUrl,
         method: originalRequest.method,

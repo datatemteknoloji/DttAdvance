@@ -5,7 +5,7 @@ License upload, status, and validation endpoints
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.dependencies import get_current_admin, get_current_root_user
+from app.core.dependencies import get_current_admin
 from app.services.license_service import LicenseService
 from app.core.logging import get_logger
 from app.core.audit import AuditService
@@ -21,11 +21,10 @@ router = APIRouter(prefix="/license", tags=["license"])
 async def upload_license(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_root_user)
+    current_user = Depends(get_current_admin),
 ):
     """
-    Upload and activate license file
-    Root only
+    Upload and activate license file (admin or root).
     """
     try:
         # Check file extension
@@ -153,11 +152,10 @@ async def get_license_info(
 async def validate_license_file(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_root_user)
+    current_user = Depends(get_current_admin),
 ):
     """
-    Validate license file without activating
-    Root only
+    Validate license file without activating (admin or root).
     """
     try:
         # Check file extension

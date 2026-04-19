@@ -15,6 +15,7 @@ from app.services.kerberos_service import KerberosService
 from app.services.mfa_service import MFAService
 from app.services.rate_limiting_service import RateLimitingService
 from app.services.session_service import SessionService
+from app.services.license_service import LicenseService
 from app.repositories.ad_repository import ADUserRepository
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.core.audit import AuditService
@@ -41,6 +42,7 @@ class LoginResponse(BaseModel):
     requires_mfa: bool = False
     requires_mfa_setup: bool = False
     mfa_token: Optional[str] = None  # Partial token for MFA verification
+    license_status: Optional[str] = None
 
 
 class SSOLoginResponse(BaseModel):
@@ -70,9 +72,20 @@ class UserResponse(BaseModel):
     email: Optional[str] = None  # Optional because local users may not have email
     role: str
     session_id: Optional[str] = None
+    license_status: Optional[str] = None
     
     class Config:
         from_attributes = True
+
+
+def _license_status_for_api(db: Session) -> Optional[str]:
+    try:
+        st = LicenseService.check_license_status(db)
+        if isinstance(st, dict):
+            return st.get("status")
+    except Exception:
+        pass
+    return None
 
 
 class MFALoginRequest(BaseModel):
@@ -812,7 +825,8 @@ async def login(
                 access_token=token,
                 role=role,
                 refresh_token=refresh_token_value,
-                node_exporter_check=node_exporter_check
+                node_exporter_check=node_exporter_check,
+                license_status=_license_status_for_api(db),
             )
             
             # Use JSONResponse to set cookies
@@ -1054,7 +1068,8 @@ async def login_with_mfa(
     response = LoginResponse(
         access_token=access_token,
         role=final_role_str,
-        refresh_token=refresh_token_value
+        refresh_token=refresh_token_value,
+        license_status=_license_status_for_api(db),
     )
     
     # Create remember token if requested
@@ -1359,7 +1374,8 @@ async def refresh_token(
     return LoginResponse(
         access_token=new_access_token,
         role=user.role.value,
-        refresh_token=refresh_token_value  # Return in response for frontend storage (if needed)
+        refresh_token=refresh_token_value,  # Return in response for frontend storage (if needed)
+        license_status=_license_status_for_api(db),
     )
 
 
@@ -1429,6 +1445,7 @@ async def get_current_user_info(
         email=current_user.get_email or None,  # Handle None case for local users
         role=current_user.role.value,
         session_id=session_id,
+        license_status=_license_status_for_api(db),
     )
     logger.info(f"GET /me response for {current_user.username}: session_id={session_id[:16] + '...' if session_id else 'None'}")
     return response_data

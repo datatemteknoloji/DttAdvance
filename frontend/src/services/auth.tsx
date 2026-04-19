@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import api from './api';
+import { requiresLicenseRecovery } from '../utils/licenseRecovery';
 
 // Determine API base URL dynamically (same logic as api.ts)
 const getApiBaseUrl = (): string => {
@@ -26,6 +27,7 @@ interface User {
   email: string;
   role: string;
   session_id?: string;
+  license_status?: string;
 }
 
 interface AuthContextType {
@@ -289,7 +291,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       timeout: 30000, // 30 saniye timeout
     });
 
-    const { access_token, role } = response.data;
+    const { access_token, role, license_status } = response.data;
     
     // CRITICAL: Set loginInProgress flag BEFORE setting token to prevent checkToken from deleting it
     sessionStorage.setItem('loginInProgress', 'true');
@@ -311,7 +313,11 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
     // Root user always goes to admin panel, regardless of role
     // Role check is case-insensitive (ADMIN vs admin)
     if (role?.toLowerCase() === 'admin' || username.toLowerCase() === 'root') {
-      navigate('/admin');
+      if (requiresLicenseRecovery(license_status)) {
+        navigate('/admin/license-required', { replace: true });
+      } else {
+        navigate('/admin');
+      }
     } else {
       navigate('/customer');
     }

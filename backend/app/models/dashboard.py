@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, Float, String, DateTime, ForeignKey, Index
+from sqlalchemy import Column, Integer, Float, String, DateTime, ForeignKey, Index, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.core.database import Base
@@ -37,6 +37,8 @@ class VCenterSummary(Base):
     hosts_connected = Column(Integer, default=0)
     hosts_disconnected = Column(Integer, default=0)
     hosts_maintenance = Column(Integer, default=0)
+    # ESXi host power breakdown + per-host names (from live vCenter summary)
+    hosts_inventory = Column(JSON, nullable=True)
     
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), index=True)
     

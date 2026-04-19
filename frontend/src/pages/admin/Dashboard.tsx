@@ -71,7 +71,16 @@ interface VCenterSummary {
     memory?: { total_gb: number; used_gb: number; free_gb: number };
     storage?: { total_tb: number; used_tb: number; free_tb: number };
     vms?: { total: number; powered_on: number; powered_off: number; suspended: number };
-    hosts?: { total: number; connected: number; disconnected: number; maintenance: number };
+    hosts?: {
+      total: number;
+      connected: number;
+      disconnected: number;
+      maintenance: number;
+      powered_on?: number;
+      powered_off?: number;
+      standby?: number;
+      items?: Array<{ name: string; power_state?: string }>;
+    };
   };
 }
 
@@ -509,16 +518,39 @@ const Dashboard: React.FC = () => {
 
   const totalEsxiHostsTooltip = useMemo(() => {
     if (!vcSummaries.length) return undefined;
-    const lines: string[] = [t('dashboard.tooltipHostsByVcenter') + ':', ''];
+    let sumOn = 0;
+    let sumOff = 0;
+    vcSummaries.forEach((vc) => {
+      const h = vc.summary.hosts;
+      if (!h) return;
+      sumOn += h.powered_on ?? 0;
+      sumOff += h.powered_off ?? 0;
+    });
+    const lines: string[] = [
+      `${t('dashboard.hostsPoweredOn')}: ${sumOn} — ${t('dashboard.hostsPoweredOff')}: ${sumOff}`,
+      '',
+      t('dashboard.tooltipHostsByVcenter') + ':',
+      '',
+    ];
     vcSummaries.forEach((vc) => {
       const h = vc.summary.hosts;
       if (!h) return;
       const label = vc.environment_name || vc.hostname;
       lines.push(
         `${label} (${vc.hostname})`,
-        `  ${t('dashboard.totalLabel')}: ${h.total ?? 0} — ${t('dashboard.connected')}: ${h.connected ?? 0}, ${t('dashboard.disconnected')}: ${h.disconnected ?? 0}, ${t('dashboard.maintenance')}: ${h.maintenance ?? 0}`,
-        ''
+        `  ${t('dashboard.totalLabel')}: ${h.total ?? 0} — ${t('dashboard.hostsPoweredOn')}: ${h.powered_on ?? '-'}, ${t('dashboard.hostsPoweredOff')}: ${h.powered_off ?? '-'}`,
+        `  ${t('dashboard.connected')}: ${h.connected ?? 0}, ${t('dashboard.disconnected')}: ${h.disconnected ?? 0}, ${t('dashboard.maintenance')}: ${h.maintenance ?? 0}`,
       );
+      const items = h.items;
+      if (items && items.length) {
+        items.slice(0, 28).forEach((it) => {
+          lines.push(`    • ${it.name} (${it.power_state || '?'})`);
+        });
+        if (items.length > 28) {
+          lines.push(`    … +${items.length - 28}`);
+        }
+      }
+      lines.push('');
     });
     return lines.join('\n').trimEnd();
   }, [vcSummaries, t]);

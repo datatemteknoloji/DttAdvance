@@ -27,6 +27,20 @@ logger = get_logger(__name__)
 FILTER_LABEL_CAP = 500
 
 
+def _host_names_from_vm_inventory(vms: list, vcenter_id_list: Optional[List[int]]) -> List[str]:
+    """summary_data.host_name üzerinden ESXi adları (seçili vCenter'lara göre)."""
+    names: set = set()
+    for vm in vms:
+        if vcenter_id_list is not None and vm.vcenter and vm.vcenter.id not in vcenter_id_list:
+            continue
+        sd = getattr(vm, "summary_data", None)
+        if isinstance(sd, dict):
+            hn = sd.get("host_name")
+            if hn:
+                names.add(str(hn).strip())
+    return sorted(names)[:FILTER_LABEL_CAP]
+
+
 def _escape_promql_label_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -86,7 +100,8 @@ async def get_authorized_vcenters_for_monitoring(
 async def get_authorized_vms_for_monitoring(
     vcenter_ids: Optional[str] = Query(None, description="Filter by vCenter IDs (comma-separated)"),
     power_state: Optional[str] = Query(None, description="Filter by power state"),
-    host: Optional[str] = Query(None, description="ESXi host name (Prometheus host_name); narrows VMs to this host"),
+    host: Optional[str] = Query(None, description="Single ESXi host name (Prometheus host_name)"),
+    hosts: Optional[str] = Query(None, description="Comma-separated ESXi host names (union of VMs on these hosts)"),
     page: int = Query(1, ge=1, description="Page number (1-based)"),
     page_size: int = Query(50, ge=1, le=200, description="Page size"),
     q: Optional[str] = Query(None, description="VM name search (case-insensitive contains)"),
@@ -95,8 +110,13 @@ async def get_authorized_vms_for_monitoring(
 ):
     """Admin: sayfalı VM listesi + toplam sayı."""
     try:
+        host_tokens: List[str] = []
+        if hosts and hosts.strip():
+            host_tokens = [x.strip() for x in hosts.split(",") if x.strip()]
+        elif host and host.strip():
+            host_tokens = [host.strip()]
         # ESXi host seçilmeden VM listelenmez (admin VM Monitoring akışı).
-        if not (host and host.strip()):
+        if not host_tokens:
             return {"total": 0, "page": page, "page_size": page_size, "vms": []}
 
         from app.models.vm import PowerState
@@ -121,18 +141,20 @@ async def get_authorized_vms_for_monitoring(
 
         vm_list = [vm for vm in authorized_vms if vm.name]
 
-        if host and host.strip():
-            prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
+        prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
+        allowed: set = set()
+        for hn in host_tokens:
             try:
-                prom_vm_names = await fetch_vm_names_for_esxi_host(prometheus_url, host.strip())
+                prom_vm_names = await fetch_vm_names_for_esxi_host(prometheus_url, hn)
+                for n in prom_vm_names:
+                    if n:
+                        allowed.add(n.lower())
             except Exception as e:
-                logger.warning("Host filter Prometheus error: %s", e)
-                prom_vm_names = []
-            allowed = {n.lower() for n in prom_vm_names if n}
-            if allowed:
-                vm_list = [vm for vm in vm_list if vm.name and vm.name.lower() in allowed]
-            else:
-                vm_list = []
+                logger.warning("Host filter Prometheus error (%s): %s", hn, e)
+        if allowed:
+            vm_list = [vm for vm in vm_list if vm.name and vm.name.lower() in allowed]
+        else:
+            vm_list = []
 
         if q and q.strip():
             ql = q.strip().lower()
@@ -167,10 +189,21 @@ async def get_authorized_vms_for_monitoring(
 
 @router.get("/monitoring/filters")
 async def get_monitoring_filters(
+    vcenter_ids: Optional[str] = Query(
+        None, description="Comma-separated vCenter IDs — host listesi VM inventory'den süzülür"
+    ),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin),
 ):
-    """Datacenter, Host, Datastore listeleri (Prometheus); büyük ortamlarda boyut sınırlı."""
+    """Datacenter, Host, Datastore listeleri. vcenter_ids verilirse host'lar bu vCenter'lardaki VM'lerden türetilir."""
     prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
+    vcenter_id_list: Optional[List[int]] = None
+    if vcenter_ids and vcenter_ids.strip():
+        try:
+            vcenter_id_list = [int(x.strip()) for x in vcenter_ids.split(",") if x.strip()]
+        except ValueError:
+            vcenter_id_list = None
+
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             datacenters: List[str] = []
@@ -202,6 +235,17 @@ async def get_monitoring_filters(
             def cap_sorted(lst: List[str]) -> List[str]:
                 s = sorted(set(lst))
                 return s[:FILTER_LABEL_CAP]
+
+            if vcenter_id_list:
+                vm_service = VMService(db)
+                authorized_vms = vm_service.get_all_vms(user=current_user)
+                scoped_hosts = _host_names_from_vm_inventory(authorized_vms, vcenter_id_list)
+                prom_hosts = cap_sorted(hosts)
+                if scoped_hosts:
+                    allowed = set(scoped_hosts)
+                    hosts = [h for h in prom_hosts if h in allowed]
+                else:
+                    hosts = prom_hosts
 
             return {
                 "datacenters": cap_sorted(datacenters),
