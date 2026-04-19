@@ -78,6 +78,573 @@
         "x": 0,
         "y": 0
       },
+      "id": 10050,
+      "panels": [],
+      "title": "Selected VMs",
+      "description": "Requires VM variable. Scoped by dc/host/vm; no topk — single-VM or multi-select.",
+      "type": "row"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "id": 10051,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "(100 * vmware_vm_cpu_usagemhz_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"} / clamp_min(vmware_vm_max_cpu_usage{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}, 1))",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "CPU % of provisioned (selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "id": 10052,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "(100 * vmware_vm_mem_consumed_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"} / clamp_min(vmware_vm_memory_max{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}, 1))",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Memory % of provisioned (selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "id": 10053,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "vmware_vm_cpu_ready_summation{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "CPU ready (summation, selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "id": 10054,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "vmware_vm_disk_maxTotalLatency_latest{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Disk max latency (latest, selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "Bps",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "id": 10055,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "avg_over_time(vmware_vm_net_received_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Network received (5m avg, selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "Bps",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "id": 10056,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "avg_over_time(vmware_vm_net_transmitted_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Network transmitted (5m avg, selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "Bps",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 25
+      },
+      "id": 10057,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "avg_over_time(vmware_vm_disk_read_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Disk read (5m avg, selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "Bps",
+          "min": "0"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 25
+      },
+      "id": 10058,
+      "maxDataPoints": 1000,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "10.0.0",
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "editorMode": "code",
+          "expr": "avg_over_time(vmware_vm_disk_write_average{dc_name=~\"$dc\", host_name=~\"$host\", vm_name=~\"$vm\"}[5m])",
+          "legendFormat": "{{vm_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Disk write (5m avg, selected VMs)",
+      "transparent": true,
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "datasource": "${DS_PROMETHEUS}",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      },
       "id": 24,
       "panels": [],
       "title": "High level stats",
@@ -106,7 +673,7 @@
         "h": 3,
         "w": 2,
         "x": 0,
-        "y": 1
+        "y": 34
       },
       "id": 8,
       "interval": null,
@@ -196,7 +763,7 @@
         "h": 3,
         "w": 2,
         "x": 2,
-        "y": 1
+        "y": 34
       },
       "id": 14,
       "interval": null,
@@ -283,7 +850,7 @@
         "h": 3,
         "w": 2,
         "x": 4,
-        "y": 1
+        "y": 34
       },
       "id": 12,
       "interval": null,
@@ -369,7 +936,7 @@
         "h": 3,
         "w": 2,
         "x": 7,
-        "y": 1
+        "y": 34
       },
       "id": 32,
       "interval": null,
@@ -455,7 +1022,7 @@
         "h": 3,
         "w": 2,
         "x": 10,
-        "y": 1
+        "y": 34
       },
       "id": 26,
       "interval": null,
@@ -530,7 +1097,7 @@
         "h": 6,
         "w": 6,
         "x": 18,
-        "y": 1
+        "y": 34
       },
       "hideTimeOverride": true,
       "id": 20,
@@ -638,7 +1205,7 @@
         "h": 3,
         "w": 2,
         "x": 0,
-        "y": 4
+        "y": 37
       },
       "id": 10,
       "interval": null,
@@ -723,7 +1290,7 @@
         "h": 3,
         "w": 2,
         "x": 2,
-        "y": 4
+        "y": 37
       },
       "id": 22,
       "interval": null,
@@ -808,7 +1375,7 @@
         "h": 3,
         "w": 2,
         "x": 4,
-        "y": 4
+        "y": 37
       },
       "id": 16,
       "interval": null,
@@ -893,7 +1460,7 @@
         "h": 3,
         "w": 2,
         "x": 7,
-        "y": 4
+        "y": 37
       },
       "id": 34,
       "interval": null,
@@ -979,7 +1546,7 @@
         "h": 3,
         "w": 2,
         "x": 10,
-        "y": 4
+        "y": 37
       },
       "id": 30,
       "interval": null,
@@ -1049,7 +1616,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 40
       },
       "id": 6,
       "panels": [],
@@ -1098,7 +1665,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 41
       },
       "id": 28,
       "maxDataPoints": 1000,
@@ -1139,7 +1706,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 41
       },
       "id": 4,
       "options": {
@@ -1227,7 +1794,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 49
       },
       "id": 2,
       "links": [],
@@ -1269,7 +1836,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 49
       },
       "id": 18,
       "options": {
@@ -1321,7 +1888,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 57
       },
       "id": 38,
       "panels": [
@@ -1624,7 +2191,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 75
       },
       "id": 9000,
       "panels": [
@@ -2600,6 +3167,6 @@
   "timezone": "browser",
   "title": "VMware stats",
   "uid": "q1yCDNbWz",
-  "version": 52,
-  "description": "VMware vSphere / pryorda vmware_exporter. Large-environment safe: Top-N VM series, scoped by dc/host; do not rely on vm_name=~$vm for broad queries. Network/disk use avg_over_time on gauges (exporter has no *_total counters for VM disk IOPS)."
+  "version": 53,
+  "description": "VMware vSphere / pryorda vmware_exporter. Large-environment safe: Top-N VM series, scoped by dc/host; do not rely on vm_name=~$vm for broad queries. Network/disk use avg_over_time on gauges (exporter has no *_total counters for VM disk IOPS). Selected VMs row: per-vm metrics when vm variable is set."
 }
