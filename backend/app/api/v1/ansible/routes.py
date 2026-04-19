@@ -516,10 +516,6 @@ async def install_node_exporter(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Node Exporter özelliği kaldırıldı. Bu endpoint artık desteklenmiyor.",
     )
-        become_password=request.become_password,
-    )
-    
-    return {"execution_id": execution.id, "status": result.get("status")}
 
 
 @router.websocket("/logs/{execution_id}")
