@@ -46,8 +46,10 @@ def _flatten_row_panels_recursive(panels: list) -> list:
 
 def apply_hierarchical_vm_variables(dashboard: dict) -> None:
     """
-    'All' kaldırılır; varsayılan seçim yok. Sıra: vcenter → dc → host → vm → ds.
-    Alt değişken sorguları üst seçimlere bağlıdır (gereksiz geniş sorgu azalır).
+    Sıra: vcenter → dc → host → vm → ds. Üst seçimlere bağlı label_values.
+
+    vm: includeAll + allValue=^$ — varsayılan All; PromQL vm_name=~"^$" hiç VM eşleştirmez.
+    Geri al: dashboards/vmware-vsphere-overview.json.before-regex-all-value-vm
     """
     templating = dashboard.get("templating") or {}
     lst = templating.get("list") or []
@@ -88,9 +90,17 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
 
     if "vm" in by_name:
         v = by_name["vm"]
-        v["includeAll"] = False
-        v.pop("allValue", None)
-        v["current"] = dict(empty_multi)
+        v["includeAll"] = True
+        v["allValue"] = "^$"
+        v["current"] = {
+            "selected": True,
+            "text": "All",
+            "value": ["$__all"],
+        }
+        if "description" not in v:
+            v["description"] = (
+                "All = hiç VM eşleşmez (Prometheus regex ^$). VM seçince filtrelenir."
+            )
         q = 'label_values(vmware_vm_power_state{vcenter_name=~"$vcenter", dc_name=~"$dc", host_name=~"$host"}, vm_name)'
         v["query"] = q
         v["definition"] = q

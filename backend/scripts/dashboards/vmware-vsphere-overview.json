@@ -3136,15 +3136,19 @@
         "type": "query"
       },
       {
+        "allValue": "^$",
         "current": {
-          "selected": false,
-          "text": "",
-          "value": []
+          "selected": true,
+          "text": "All",
+          "value": [
+            "$__all"
+          ]
         },
         "datasource": "${DS_PROMETHEUS}",
         "definition": "label_values(vmware_vm_power_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\", host_name=~\"$host\"}, vm_name)",
+        "description": "All = hiç VM eşleşmez (Prometheus regex ^$). VM seçince filtrelenir.",
         "hide": 0,
-        "includeAll": false,
+        "includeAll": true,
         "label": "vm",
         "multi": true,
         "name": "vm",
@@ -3200,6 +3204,6 @@
   "timezone": "browser",
   "title": "VMware stats",
   "uid": "q1yCDNbWz",
-  "version": 56,
-  "description": "VMware vSphere / vmware_exporter. Variables: vCenter → datacenter → host → vm (empty defaults; hierarchical). Top-N VM rows scoped by vcenter/dc/host; Selected VMs uses vm multi-select. Network/disk gauges use avg_over_time. Requires vcenter_name from Prometheus scrape labels."
+  "version": 57,
+  "description": "VMware vSphere / vmware_exporter. vm variable: Include All + allValue ^$ (default no VM match). Other vars: empty defaults; hierarchical. Top-N scoped by vcenter/dc/host. Requires vcenter_name from Prometheus scrape labels."
 }
