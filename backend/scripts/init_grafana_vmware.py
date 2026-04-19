@@ -53,6 +53,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
     lst = templating.get("list") or []
     by_name = {x.get("name"): x for x in lst if isinstance(x, dict)}
 
+    # Grafana boş {} current'ı bazen ilk seçenekle doldurur; açık boş değer kullan.
     empty_single = {"selected": False, "text": "", "value": ""}
     empty_multi = {"selected": False, "text": "", "value": []}
 

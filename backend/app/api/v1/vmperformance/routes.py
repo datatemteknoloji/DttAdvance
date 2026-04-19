@@ -76,18 +76,14 @@ async def get_vmware_dashboard(
         dashboard_uid = "q1yCDNbWz"
         dashboard_slug = "vmware-stats"  # Correct slug from Grafana API
         
-        # Base URL parameters — template vars boş; dashboard JSON'da includeAll:false ile "All" kalkar (JSON yeniden import gerekir)
+        # Değişkenleri URL'e ekleme: var-*= boş string Grafana'da bazen ilk seçeneği seçtirir.
+        # Dashboard JSON'daki boş current + skipUrlSync ile yükleme tercih edilir.
         base_params = [
             "orgId=1",
             "theme=dark",
             "from=now-1h",
             "to=now",
             "timezone=browser",
-            "var-vcenter=",
-            "var-dc=",
-            "var-host=",
-            "var-vm=",
-            "var-ds=",
         ]
         all_params = base_params
         
