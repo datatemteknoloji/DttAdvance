@@ -8,7 +8,6 @@ import os
 import json
 from pathlib import Path
 import docker
-from functools import lru_cache
 import redis
 from app.core.database import get_db
 from app.core.dependencies import get_current_root_user
@@ -168,21 +167,25 @@ def set_cached_logs(service: str, log_type: str, lines: int, page: int, logs_dat
         logger.warning(f"Failed to cache logs: {e}")
 
 
-@lru_cache(maxsize=1)
 def get_docker_client():
-    """Get Docker client singleton (cached for performance)"""
+    """Get Docker client singleton. Do not use lru_cache: a failed first connect
+    must be allowed to retry after the socket is ready (otherwise logs stay broken forever)."""
     global _docker_client
-    if _docker_client is None:
+    if _docker_client is not None:
         try:
-            _docker_client = docker.from_env()
-            # Test connection
             _docker_client.ping()
-            logger.debug("Docker client initialized successfully")
-        except Exception as e:
-            logger.error(f"Failed to initialize Docker client: {e}")
-            _docker_client = None  # Set to None to avoid repeated attempts
-            return None
-    return _docker_client
+            return _docker_client
+        except Exception:
+            _docker_client = None
+    try:
+        _docker_client = docker.from_env()
+        _docker_client.ping()
+        logger.debug("Docker client initialized successfully")
+        return _docker_client
+    except Exception as e:
+        logger.error(f"Failed to initialize Docker client: {e}")
+        _docker_client = None
+        return None
 
 
 def check_docker_compatibility() -> Optional[dict]:
@@ -269,6 +272,7 @@ def read_docker_logs(container_name: str, lines: int = 1000, log_type: str = "al
             "react-frontend",
             "nginx",
             "celery-worker",
+            "celery-beat",
             "postgres-auth-db",
             "redis",
             "prometheus-vmware",
@@ -494,11 +498,8 @@ async def get_logs(
     from app.core.config import settings
     log_dir = settings.resolved_log_dir
     
-    # Cache kontrolü
-    cached_result = get_cached_logs(service, log_type, lines, page, search, seconds_back, order_by, order)
-    if cached_result:
-        logger.debug(f"Cache hit for logs: {service}:{log_type}:{page}")
-        return LogResponse(**cached_result)
+    # Redis önbelleği kapatıldı: Docker socket ilk denemede başarısız olunca veya
+    # geçici hata mesajları cache'lenip "log yok" gibi kalıyordu.
     
     # Service ve log type mapping
     service_config = {
@@ -516,6 +517,10 @@ async def get_logs(
         },
         "celery": {
             "container": "celery-worker",
+            "file": None,
+        },
+        "celery-beat": {
+            "container": "celery-beat",
             "file": None,
         },
         "postgresql": {
@@ -637,9 +642,6 @@ async def get_logs(
         "total_pages": total_pages
     }
     
-    # Cache'e yaz
-    set_cached_logs(service, log_type, lines, page, response_data, search, seconds_back, order_by, order)
-    
     return LogResponse(**response_data)
 
 
@@ -655,12 +657,15 @@ async def get_log_counts(
     from app.core.config import settings
     log_dir = settings.resolved_log_dir
     
+    # Log counts için Redis önbelleği kullanılmıyor (dev-tools ile tutarlı, güncel sayım)
+    
     # Önce tüm logları oku
     service_config = {
         "backend": {"container": "fastapi-backend", "file": None},
         "frontend": {"container": "react-frontend", "file": None},
         "nginx": {"container": "nginx", "file": None},
         "celery": {"container": "celery-worker", "file": None},
+        "celery-beat": {"container": "celery-beat", "file": None},
         "postgresql": {"container": "postgres-auth-db", "file": None},
         "redis": {"container": "redis", "file": None},
         "docker": {"container": None, "file": "/var/log/docker.log"},

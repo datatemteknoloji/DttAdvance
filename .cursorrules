@@ -66,6 +66,21 @@
     - **Manual Update**: Config senkronizasyonu bozulduğunda manuel config güncelleme gerekebilir (`/api/v1/grafana/update-prometheus-vmware-config` ve `/api/v1/grafana/update-vmware-exporter-config` endpoint'leri)
     - **Note**: Prometheus-vmware config ve VMware exporter config.yml database'deki aktif vCenter'lardan otomatik oluşturulur, hardcoded değildir. Çoklu vCenter desteği tam olarak çalışır
 
+### Grafana VM Performance (`grafana-vmware`, dashboard UID `q1yCDNbWz`) — yaşanan sorunlar ve kalıcı çözüm
+
+**Ne oluyordu?**
+- **Iframe yanlış port:** Uygulama `Host: sunucu:3000` ile açıldığında backend iframe URL’ini `https://sunucu:3000/grafana-vmware/...` yapıyordu; Grafana ise Nginx üzerinde **443**’te. Iframe boş/yanlış yükleniyordu. **Çözüm:** `backend/app/api/v1/vmperformance/routes.py` içinde `_public_origin_for_grafana_iframe()` — bilinen frontend portlarını (`:3000`, `:8080`, …) host’tan kırpar; `x-forwarded-proto` kullanır. Frontend’de (`VMPerformance.tsx`) eski URL’lerde kalan `:3000` için ek güvenlik temizliği.
+- **Satırda “(0 panels)”:** Dashboard JSON’da `type: "row"` içinde iç içe `panels[]` (özellikle “VM stats”, “Production”) Grafana 9/10’da satır başlığında **0 panel** gösteriyordu. **Çözüm:** `backend/scripts/init_grafana_vmware.py` içinde import öncesi `flatten_nested_row_panels()` — iç paneller kök `panels` dizinine taşınır; satır başlığı boş `panels: []` kalır.
+- **Eski dashboard DB’de kalıyordu:** `init_grafana_vmware` “dashboard zaten var” deyip güncel `vmware-vsphere-overview.json`’ı atlıyordu. **Çözüm:** Yerel JSON varsa her zaman Grafana API’ye `overwrite: true` ile POST (bundled JSON ile senkron).
+- **“All” ve ağır sorgular:** Varsayılan “All” tarayıcı/Prometheus yükü yaratıyordu. **Çözüm:** Aynı init script’te `apply_hierarchical_vm_variables()` — `includeAll: false`, başlangıçta boş seçim; host sorgusu `dc`’ye, vm sorgusu `dc`+`host`’a bağlı (hiyerarşik seçim).
+
+**Yeniden `docker compose build` / yeni kurulum — tekrarlar mı?**
+- **Kod repoda durduğu sürece** bu mantık her backend ayağa kalkışında `init_grafana_vmware.py` (compose `command` içinde arka planda) ile tekrar uygulanır; **imaj rebuild** tek başına Grafana DB’yi sıfırlamaz (`grafana_vmware_data` volume kalır). Eski dashboard sadece **init çalışmazsa** veya script/repo **eski sürüme dönerse** geri gelebilir.
+- Manuel müdahale: `docker exec fastapi-backend python /app/scripts/init_grafana_vmware.py` (dashboard + datasource senkronu).
+- **Asla silme:** `api_router.include_router(dev_tools.router)` (`backend/app/api/v1/__init__.py`) — DevTools log API’leri `/api/v1/dev-tools/...` için zorunlu; eksik olursa 404 “Resource not found”.
+
+**İlgili dosyalar:** `init_grafana_vmware.py`, `vmware-vsphere-overview.json` (kaynak), `vmperformance/routes.py`, `frontend/.../VMPerformance.tsx`, `docker/nginx/nginx.conf` (`/grafana-vmware/`, `/api/v1/dev-tools` timeout).
+
 ### Import Path Kuralları
 - `components/` dizininden: `../contexts/` ve `../services/` kullanılır (tek seviye yukarı)
 - `pages/` dizininden: `../../contexts/` ve `../../services/` kullanılır (iki seviye yukarı)

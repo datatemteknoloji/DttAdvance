@@ -19,6 +19,77 @@ VMWARE_DASHBOARD_SLUG = "vmware-stats"
 # Local dashboard JSON for offline installation (bundled in backend/scripts/dashboards/)
 DASHBOARD_LOCAL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboards", "vmware-vsphere-overview.json")
 
+
+def flatten_nested_row_panels(dashboard: dict) -> None:
+    """
+    Grafana 9/10 satır başlıklarında iç içe row.panels dizisini '(0 panels)' olarak gösteriyor.
+    İç panelleri kök panels dizisine taşır (satır satır, düz liste).
+    """
+    if not dashboard.get("panels"):
+        return
+    dashboard["panels"] = _flatten_row_panels_recursive(dashboard["panels"])
+
+
+def _flatten_row_panels_recursive(panels: list) -> list:
+    out: list = []
+    for p in panels:
+        if p.get("type") == "row" and p.get("panels"):
+            inner = p["panels"]
+            row_hdr = {k: v for k, v in p.items() if k != "panels"}
+            row_hdr["panels"] = []
+            out.append(row_hdr)
+            out.extend(_flatten_row_panels_recursive(inner))
+        else:
+            out.append(p)
+    return out
+
+
+def apply_hierarchical_vm_variables(dashboard: dict) -> None:
+    """
+    'All' kaldırılır; varsayılan seçim yok. Kullanıcı önce dc, sonra host, sonra vm seçer.
+    Host/vm sorguları üst değişkene bağlıdır (tarayıcı yükü azalır).
+    """
+    templating = dashboard.get("templating") or {}
+    lst = templating.get("list") or []
+    by_name = {x.get("name"): x for x in lst if isinstance(x, dict)}
+
+    empty_single = {"selected": False, "text": "", "value": ""}
+    empty_multi = {"selected": False, "text": "", "value": []}
+
+    if "dc" in by_name:
+        v = by_name["dc"]
+        v["includeAll"] = False
+        v.pop("allValue", None)
+        v["current"] = dict(empty_single)
+        v["query"] = "label_values(vmware_host_connection_state, dc_name)"
+        v["definition"] = v["query"]
+
+    if "host" in by_name:
+        v = by_name["host"]
+        v["includeAll"] = False
+        v.pop("allValue", None)
+        v["current"] = dict(empty_multi)
+        q = 'label_values(vmware_host_connection_state{dc_name="$dc"}, host_name)'
+        v["query"] = q
+        v["definition"] = q
+
+    if "vm" in by_name:
+        v = by_name["vm"]
+        v["includeAll"] = False
+        v.pop("allValue", None)
+        v["current"] = dict(empty_multi)
+        q = 'label_values(vmware_vm_power_state{dc_name="$dc", host_name=~"$host"}, vm_name)'
+        v["query"] = q
+        v["definition"] = q
+
+    if "ds" in by_name:
+        v = by_name["ds"]
+        v["includeAll"] = False
+        v.pop("allValue", None)
+        v["current"] = dict(empty_multi)
+        # Sorguyu koru (dc etiketi tüm ortamlarda olmayabilir)
+
+
 def wait_for_grafana_vmware(max_retries=30, delay=2):
     """Wait for Grafana-VMware to be ready"""
     print("Waiting for Grafana-VMware to be ready...")
@@ -119,19 +190,6 @@ def import_vmware_dashboard(auth):
     """Import VMware vSphere Overview dashboard from local file (offline) or Grafana.com"""
     print(f"Importing VMware vSphere Overview dashboard (ID: {VMWARE_DASHBOARD_ID})...")
     
-    # Check if dashboard already exists
-    try:
-        response = httpx.get(
-            f"{GRAFANA_VMWARE_URL}/api/dashboards/uid/{VMWARE_DASHBOARD_UID}",
-            auth=auth,
-            timeout=10
-        )
-        if response.status_code == 200:
-            print(f"  ✓ Dashboard with UID '{VMWARE_DASHBOARD_UID}' already exists")
-            return True
-    except Exception:
-        pass
-    
     dashboard_json = None
     # Prefer local file for offline installation
     if os.path.isfile(DASHBOARD_LOCAL_PATH):
@@ -139,6 +197,7 @@ def import_vmware_dashboard(auth):
             print(f"  Loading dashboard from local file: {DASHBOARD_LOCAL_PATH}")
             with open(DASHBOARD_LOCAL_PATH, encoding="utf-8") as f:
                 dashboard_json = json.load(f)
+            print("  → Bundled JSON found: will POST to Grafana with overwrite=True (syncs VM stats / Production rows)")
         except Exception as e:
             print(f"  ⚠ Failed to load local dashboard: {e}, falling back to Grafana.com")
     
@@ -169,6 +228,10 @@ def import_vmware_dashboard(auth):
         dashboard_json["dashboard"]["slug"] = VMWARE_DASHBOARD_SLUG
         dashboard_json["dashboard"]["id"] = None
         dashboard_json["overwrite"] = True
+
+        # Grafana 10 uyumu: iç içe row panellerini düzleştir; değişkenleri hiyerarşik yap
+        flatten_nested_row_panels(dashboard_json["dashboard"])
+        apply_hierarchical_vm_variables(dashboard_json["dashboard"])
         
         # Update datasource references
         if "inputs" not in dashboard_json:

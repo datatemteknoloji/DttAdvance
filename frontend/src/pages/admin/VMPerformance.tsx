@@ -60,7 +60,19 @@ const VMPerformance: React.FC = () => {
         setDashboardUrl('');
       } else {
         // Force iframe reload by adding timestamp to URL
-        const iframeUrl = response.data.iframe_url;
+        let iframeUrl = response.data.iframe_url as string;
+        // Eski backend / veya proxy: Host 'ip:3000' iken Grafana yanlışlıkla :3000'e yazılmış olabilir.
+        // Grafana Nginx üzerinde 443'te; dev portunu URL'den at.
+        try {
+          const parsed = new URL(iframeUrl);
+          const badPorts = ['3000', '8080', '5173', '4200'];
+          if (badPorts.includes(parsed.port)) {
+            parsed.port = '';
+            iframeUrl = parsed.toString();
+          }
+        } catch {
+          /* ignore */
+        }
         const separator = iframeUrl.includes('?') ? '&' : '?';
         const timestampedUrl = `${iframeUrl}${separator}_t=${Date.now()}`;
         

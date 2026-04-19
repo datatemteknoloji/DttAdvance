@@ -137,7 +137,7 @@ services:
       - ${APP_BASE_DIR:-/datacop}/docker/prometheus-vmware/vmware-exporter-config.yml:${APP_BASE_DIR:-/datacop}/docker/prometheus-vmware/vmware-exporter-config.yml:rw
       # Docker socket (VMware Exporter'ı restart etmek için - güvenlik riski, sadece gerekli durumlarda)
       # Not: Production'da daha güvenli bir yöntem kullanılmalı (API endpoint, sidecar container, etc.)
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:

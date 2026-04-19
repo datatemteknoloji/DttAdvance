@@ -110,7 +110,10 @@ const DevTools: React.FC = () => {
 
   const serviceMap: Record<number, { services: string[]; label: string }> = {
     0: { services: ['backend', 'frontend'], label: t('devTools.tab.applicationLogs') },
-    1: { services: ['nginx', 'celery', 'postgresql', 'redis'], label: t('devTools.tab.infrastructureLogs') },
+    1: {
+      services: ['nginx', 'celery', 'celery-beat', 'postgresql', 'redis'],
+      label: t('devTools.tab.infrastructureLogs'),
+    },
     2: { services: ['audit', 'security'], label: t('devTools.tab.securityLogs') },
     3: { services: ['docker', 'monitoring'], label: t('devTools.tab.systemLogs') },
   };
