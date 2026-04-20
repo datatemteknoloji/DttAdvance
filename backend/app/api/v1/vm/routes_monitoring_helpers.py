@@ -72,10 +72,11 @@ def build_promql_for_vm(
     vm: VM,
     metric_type: str,
     datastores: Optional[str],
+    include_vcenter_id: bool = True,
 ) -> Optional[str]:
     prometheus_vm_name = vm.name
     base_label_filters = [f'vm_name="{prometheus_vm_name}"']
-    if vm.vcenter and vm.vcenter.id:
+    if include_vcenter_id and vm.vcenter and vm.vcenter.id:
         base_label_filters.append(f'vcenter_id="{vm.vcenter.id}"')
     label_filter_str = "{" + ",".join(base_label_filters) + "}"
 
@@ -173,7 +174,7 @@ async def fetch_vm_metric_series(
     prometheus_url: str,
 ) -> Dict[str, Any]:
     _, step, start_time, end_time = time_range_to_window(time_range)
-    query = build_promql_for_vm(vm, metric_type, datastores)
+    query = build_promql_for_vm(vm, metric_type, datastores, include_vcenter_id=True)
     if not query:
         return {
             "metric_type": metric_type,
@@ -184,26 +185,44 @@ async def fetch_vm_metric_series(
             "error": "invalid_metric_type",
         }
     try:
-        response = await client.get(
-            f"{prometheus_url}/api/v1/query_range",
-            params={
-                "query": query,
-                "start": start_time.timestamp(),
-                "end": end_time.timestamp(),
-                "step": step,
-            },
-        )
-        if response.status_code != 200:
-            return {
-                "metric_type": metric_type,
-                "vm_name": vm.name,
-                "timestamps": [],
-                "values": [],
-                "unit": get_metric_unit(metric_type),
-                "error": f"http_{response.status_code}",
-            }
-        data = response.json()
-        parsed = parse_query_range_result(data, metric_type)
+        async def query_range(promql: str) -> Dict[str, Any]:
+            response = await client.get(
+                f"{prometheus_url}/api/v1/query_range",
+                params={
+                    "query": promql,
+                    "start": start_time.timestamp(),
+                    "end": end_time.timestamp(),
+                    "step": step,
+                },
+            )
+            if response.status_code != 200:
+                return {
+                    "metric_type": metric_type,
+                    "vm_name": vm.name,
+                    "timestamps": [],
+                    "values": [],
+                    "unit": get_metric_unit(metric_type),
+                    "error": f"http_{response.status_code}",
+                }
+            return parse_query_range_result(response.json(), metric_type)
+
+        parsed = await query_range(query)
+
+        # Resilience fallback: stale/mismatched vcenter_id label can hide otherwise valid VM data.
+        if (
+            not parsed.get("timestamps")
+            and vm.vcenter
+            and vm.vcenter.id
+        ):
+            fallback_query = build_promql_for_vm(
+                vm,
+                metric_type,
+                datastores,
+                include_vcenter_id=False,
+            )
+            if fallback_query:
+                parsed = await query_range(fallback_query)
+
         return {
             "metric_type": metric_type,
             "vm_name": vm.name,

@@ -258,7 +258,7 @@ const Dashboard: React.FC = () => {
         api.get('/vcenters'),
       ]);
       
-      const vms = vmsRes.data || [];
+      const vms = vmsRes.data?.items || [];
       const poweredOnVMs = vms.filter((vm: any) => vm.power_state === 'poweredOn').length;
       const poweredOffVMs = vms.filter((vm: any) => vm.power_state === 'poweredOff').length;
       

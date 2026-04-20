@@ -43,7 +43,7 @@ const Dashboard: React.FC = () => {
   const fetchStats = useCallback(async () => {
       try {
         const vmsRes = await api.get('/vms');
-        const vms = vmsRes.data || [];
+        const vms = vmsRes.data?.items || [];
         const poweredOn = vms.filter((vm: any) => vm.power_state === 'poweredOn').length;
         const poweredOff = vms.filter((vm: any) => vm.power_state === 'poweredOff').length;
         const suspended = vms.filter((vm: any) => vm.power_state === 'suspended').length;

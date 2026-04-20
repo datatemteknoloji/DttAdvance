@@ -62,6 +62,8 @@ interface Filters {
 }
 
 const SEARCH_DEBOUNCE_MS = 350;
+const ALL_VCENTER_OPTION = '__all_vcenters__';
+const ALL_HOST_OPTION = '__all_hosts__';
 
 const VMMonitoring: React.FC = () => {
   const { t } = useLanguage();
@@ -172,12 +174,6 @@ const VMMonitoring: React.FC = () => {
     if (vcenters.length === 0) return;
     loadFilters();
   }, [vcenters, selectedVcenters]);
-
-  useEffect(() => {
-    if (vcenters.length > 0 && selectedVcenters.length === 0) {
-      setSelectedVcenters(vcenters.map((vc) => vc.id));
-    }
-  }, [vcenters]);
 
   const fetchVmPage = useCallback(
     async (search: string) => {
@@ -453,6 +449,29 @@ const VMMonitoring: React.FC = () => {
 
   const selectedNames = selectedVms.map((v) => v.name);
 
+  /** MUI multi-Select does not keep the "All" sentinel in `value`; second click often omits it in onChange — handle All explicitly. */
+  const toggleAllVcentersSelection = useCallback(() => {
+    const allIds = vcenters.map((vc) => vc.id);
+    const alreadyAll =
+      vcenters.length > 0 &&
+      selectedVcenters.length === vcenters.length &&
+      allIds.every((id) => selectedVcenters.includes(id));
+    setSelectedVcenters(alreadyAll ? [] : allIds);
+  }, [vcenters, selectedVcenters]);
+
+  const toggleAllHostsSelection = useCallback(() => {
+    const allH = filters.hosts;
+    if (allH.length === 0) {
+      setSelectedHosts([]);
+      return;
+    }
+    const alreadyAll =
+      selectedHosts.length === allH.length &&
+      allH.every((h) => selectedHosts.includes(h)) &&
+      selectedHosts.every((h) => allH.includes(h));
+    setSelectedHosts(alreadyAll ? [] : [...allH]);
+  }, [filters.hosts, selectedHosts]);
+
   return (
     <Box sx={{ p: 3 }}>
       <Paper sx={{ p: 3, mb: 3 }}>
@@ -472,12 +491,21 @@ const VMMonitoring: React.FC = () => {
                 value={selectedVcenters}
                 onChange={(e: SelectChangeEvent<number[]>) => {
                   const value = e.target.value;
-                  const selected = typeof value === 'string' ? value : value;
-                  setSelectedVcenters(typeof selected === 'string' ? [] : (selected as number[]));
+                  const selected = typeof value === 'string' ? value.split(',') : value;
+                  const selectedValues = selected as Array<number | string>;
+                  setSelectedVcenters(
+                    selectedValues
+                      .filter((item) => item !== ALL_VCENTER_OPTION)
+                      .map((item) => Number(item))
+                      .filter((item) => Number.isFinite(item))
+                  );
                 }}
                 label={t('vmMonitoring.vcenter')}
                 renderValue={(selected) => {
-                  if (selected.length === 0 || selected.length === vcenters.length) {
+                  if (selected.length === 0) {
+                    return <em>{t('vmMonitoring.vcenterNone')}</em>;
+                  }
+                  if (selected.length === vcenters.length) {
                     return t('vmMonitoring.allVcenters');
                   }
                   if (selected.length === 1) {
@@ -487,6 +515,17 @@ const VMMonitoring: React.FC = () => {
                   return `${selected.length} ${t('vmMonitoring.vcenter')}`;
                 }}
               >
+                <MenuItem
+                  value={ALL_VCENTER_OPTION}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    toggleAllVcentersSelection();
+                  }}
+                >
+                  <Checkbox checked={selectedVcenters.length > 0 && selectedVcenters.length === vcenters.length} />
+                  <ListItemText primary={t('vmMonitoring.all')} />
+                </MenuItem>
                 {vcenters.map((vc) => (
                   <MenuItem key={vc.id} value={vc.id}>
                     <Checkbox checked={selectedVcenters.includes(vc.id)} />
@@ -505,13 +544,31 @@ const VMMonitoring: React.FC = () => {
                 value={selectedHosts}
                 onChange={(e: SelectChangeEvent<string[]>) => {
                   const v = e.target.value;
-                  setSelectedHosts(typeof v === 'string' ? [] : v);
+                  const selected = typeof v === 'string' ? v.split(',') : v;
+                  setSelectedHosts((selected as string[]).filter((x) => x !== ALL_HOST_OPTION));
                 }}
                 label={t('vmMonitoring.hosts')}
-                renderValue={(selected) =>
-                  selected.length === 0 ? t('vmMonitoring.hostNone') : (selected as string[]).join(', ')
-                }
+                renderValue={(selected) => {
+                  if (selected.length === 0) {
+                    return <em>{t('vmMonitoring.hostNone')}</em>;
+                  }
+                  if (selected.length === filters.hosts.length) {
+                    return t('vmMonitoring.all');
+                  }
+                  return (selected as string[]).join(', ');
+                }}
               >
+                <MenuItem
+                  value={ALL_HOST_OPTION}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    toggleAllHostsSelection();
+                  }}
+                >
+                  <Checkbox checked={selectedHosts.length > 0 && selectedHosts.length === filters.hosts.length} />
+                  <ListItemText primary={t('vmMonitoring.all')} />
+                </MenuItem>
                 {filters.hosts.map((h) => (
                   <MenuItem key={h} value={h}>
                     <Checkbox checked={selectedHosts.indexOf(h) > -1} />

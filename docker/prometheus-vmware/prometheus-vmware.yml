@@ -12,17 +12,17 @@ scrape_configs:
     - localhost:9090
     labels:
       alias: prometheus-vmware
-- job_name: vmware-7-vcenter
+- job_name: vmware-1-vcenter01
   metrics_path: /metrics
   params:
     section:
-    - vcenter_7
+    - vcenter_1
   static_configs:
   - targets:
-    - vcenter_7
+    - vcenter_1
     labels:
-      vcenter_id: '7'
-      vcenter_name: vcenter
+      vcenter_id: '1'
+      vcenter_name: vcenter01
       vcenter_hostname: vcenter.datatem.local
   relabel_configs:
   - source_labels:
@@ -32,9 +32,9 @@ scrape_configs:
     replacement: vmware-exporter:9272
   metric_relabel_configs:
   - target_label: vcenter_id
-    replacement: '7'
+    replacement: '1'
   - target_label: vcenter_name
-    replacement: vcenter
+    replacement: vcenter01
   - target_label: vcenter_hostname
     replacement: vcenter.datatem.local
   scrape_interval: 120s

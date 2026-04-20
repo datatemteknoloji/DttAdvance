@@ -852,6 +852,7 @@ async def sync_single_vcenter(
                 "username": current_user.username,
             },
         )
+        set_json_cache("vm_list_cache_buster", {"updated_at": datetime.utcnow().isoformat()})
         
         return {
             "status": "success",

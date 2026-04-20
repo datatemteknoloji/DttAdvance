@@ -30,13 +30,15 @@ from typing import Dict, Any
 import httpx
 import redis
 from app.core.config import settings
+from app.services.cache_service import get_json_cache, set_json_cache
 import websockets
 
 router = APIRouter()
 logger = get_logger(__name__)
 
-# Sync status tracking (in-memory, basit bir cache)
-sync_status_cache: Dict[str, Dict[str, Any]] = {}
+# Sync status ve VM list cache namespace anahtarları
+SYNC_STATUS_KEY_PREFIX = "vm_sync_status:"
+VM_LIST_CACHE_BUSTER_KEY = "vm_list_cache_buster"
 
 # Redis client for snapshot progress
 _redis_client = None
@@ -50,6 +52,30 @@ def get_redis_client():
             db=settings.REDIS_DB
         )
     return _redis_client
+
+
+def _sync_status_key(job_id: str) -> str:
+    return f"{SYNC_STATUS_KEY_PREFIX}{job_id}"
+
+
+def _set_sync_status(job_id: str, data: Dict[str, Any], ttl_seconds: int = 7200) -> None:
+    set_json_cache(_sync_status_key(job_id), data, ttl_seconds=ttl_seconds)
+
+
+def _get_sync_status(job_id: str) -> Optional[Dict[str, Any]]:
+    data = get_json_cache(_sync_status_key(job_id))
+    return data if isinstance(data, dict) else None
+
+
+def _invalidate_vm_list_cache_namespace() -> None:
+    set_json_cache(VM_LIST_CACHE_BUSTER_KEY, {"updated_at": datetime.utcnow().isoformat()})
+
+
+def _get_vm_list_cache_buster() -> str:
+    data = get_json_cache(VM_LIST_CACHE_BUSTER_KEY)
+    if isinstance(data, dict) and data.get("updated_at"):
+        return str(data["updated_at"])
+    return "default"
 
 
 @router.websocket("/{vm_id}/html5-console-ws")
@@ -284,6 +310,17 @@ class VMResponse(BaseModel):
         from_attributes = True
 
 
+class VMPaginatedResponse(BaseModel):
+    items: List[VMResponse]
+    total: int
+    page: int
+    page_size: int
+    powered_on: int = 0
+    powered_off: int = 0
+    suspended: int = 0
+    unknown: int = 0
+
+
 class PowerOnRequest(BaseModel):
     vm_id: int
 
@@ -334,8 +371,15 @@ class ISOMountedStatus(BaseModel):
     iso_name: Optional[str] = None
 
 
-@router.get("", response_model=List[VMResponse])
+@router.get("", response_model=VMPaginatedResponse)
 async def list_vms(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+    sort_field: str = Query(default="name"),
+    sort_order: str = Query(default="asc"),
+    search_term: Optional[str] = Query(default=None),
+    search_type: Optional[str] = Query(default="name_or_ip"),
+    show_all: bool = Query(default=True),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -384,13 +428,31 @@ async def list_vms(
     ```
     """
     vm_service = VMService(db)
-    vms = vm_service.get_all_vms(user=current_user)
-    
-    result = []
+
+    cache_key = (
+        f"vms:list:{current_user.id}:{page}:{page_size}:{sort_field}:{sort_order}:"
+        f"{search_type}:{search_term or ''}:{show_all}:{_get_vm_list_cache_buster()}"
+    )
+    cached = get_json_cache(cache_key)
+    if cached and isinstance(cached, dict) and isinstance(cached.get("items"), list):
+        return cached
+
+    vms, total, power_counts = vm_service.get_vms_paginated(
+        user=current_user,
+        page=page,
+        page_size=page_size,
+        sort_field=sort_field,
+        sort_order=sort_order,
+        search_term=search_term,
+        search_type=search_type,
+        show_all=show_all,
+    )
+
+    items: List[VMResponse] = []
     for v in vms:
         vm_metadata = (v.vm_metadata or {}) if hasattr(v, "vm_metadata") else {}
         vm_tools_version = vm_metadata.get("vm_tools_version")
-        result.append(VMResponse(
+        items.append(VMResponse(
             id=v.id,
             name=v.name,
             vcenter_name=v.vcenter.environment_name if v.vcenter else None,  # vCenter environment name (örn: VCENTER01)
@@ -407,9 +469,18 @@ async def list_vms(
             vm_tools_version=vm_tools_version if vm_tools_version else None,
         ))
     
-    # Node Exporter filtresi removed - feature deprecated
-    
-    return result
+    response = VMPaginatedResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        powered_on=power_counts.get("powered_on", 0),
+        powered_off=power_counts.get("powered_off", 0),
+        suspended=power_counts.get("suspended", 0),
+        unknown=power_counts.get("unknown", 0),
+    )
+    set_json_cache(cache_key, response.model_dump(), ttl_seconds=30)
+    return response
 
 
 @router.get("/{vm_id}/snapshots")
@@ -624,7 +695,8 @@ async def refresh_vm(
     # VM metadata'dan ek bilgileri al
     vm_metadata = (updated_vm.vm_metadata or {}) if hasattr(updated_vm, "vm_metadata") else {}
     vm_tools_version = vm_metadata.get("vm_tools_version")
-    
+    _invalidate_vm_list_cache_namespace()
+
     return VMResponse(
         id=updated_vm.id,
         name=updated_vm.name,
@@ -932,7 +1004,8 @@ async def power_action(
             "timestamp": datetime.utcnow().isoformat(),
         },
     )
-    
+
+    _invalidate_vm_list_cache_namespace()
     return {
         "status": "success",
         "message": action_config["success_message"],
@@ -997,7 +1070,8 @@ async def power_off_vm(
             "vm_name": vm.name,  # VM adını ekle
         },
     )
-    
+
+    _invalidate_vm_list_cache_namespace()
     return {"status": "success", "message": "VM kapatıldı"}
 
 
@@ -1039,7 +1113,8 @@ async def reboot_vm(
             "vm_name": vm.name,  # VM adını ekle
         },
     )
-    
+
+    _invalidate_vm_list_cache_namespace()
     return {"status": "success", "message": "VM yeniden başlatılıyor"}
 
 
@@ -4479,14 +4554,14 @@ async def sync_vms(
             }
         
         # Sync status'u başlat
-        sync_status_cache[job_id] = {
+        _set_sync_status(job_id, {
             "status": "running",
             "started_at": start_time.isoformat(),
             "vcenters": len(vcenters),
             "completed": 0,
             "total_vms": 0,
             "results": [],
-        }
+        })
         
         # Paralel sync - Her vCenter için ayrı thread'de çalış
         sync_tasks = []
@@ -4529,14 +4604,17 @@ async def sync_vms(
             logger.warning(f"Prometheus update failed: {e}")
         
         # Sync status'u güncelle
-        sync_status_cache[job_id].update({
+        _set_sync_status(job_id, {
             "status": "completed",
+            "started_at": start_time.isoformat(),
+            "vcenters": len(vcenters),
             "completed": len(vcenters),
             "total_vms": total_vms,
             "results": processed_results,
             "completed_at": datetime.now().isoformat(),
             "duration_seconds": (datetime.now() - start_time).total_seconds(),
         })
+        _invalidate_vm_list_cache_namespace()
         
         # Audit log - Hem toplu hem vCenter bazında ayrı ayrı
         audit_service = AuditService()
@@ -4605,12 +4683,14 @@ async def sync_vms(
         logger.error(f"VM sync failed: {e}", exc_info=True)
         
         # Sync status'u hata ile güncelle
-        if job_id in sync_status_cache:
-            sync_status_cache[job_id].update({
+        existing_status = _get_sync_status(job_id)
+        if existing_status:
+            existing_status.update({
                 "status": "failed",
                 "error": str(e),
                 "completed_at": datetime.now().isoformat(),
             })
+            _set_sync_status(job_id, existing_status)
         
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -4624,13 +4704,14 @@ async def get_sync_status(
     current_user: User = Depends(get_current_admin),
 ):
     """Sync işleminin durumunu kontrol et (Admin only)"""
-    if job_id not in sync_status_cache:
+    status_data = _get_sync_status(job_id)
+    if not status_data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Sync job bulunamadı",
         )
-    
-    return sync_status_cache[job_id]
+
+    return status_data
 
 
 @router.post("/{vm_id}/upload-iso")

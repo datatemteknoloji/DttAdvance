@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List, Optional, Dict, Tuple
 from app.models.vm import VM
 from app.models.vm import PowerState
 from app.models.user import User, UserRole
@@ -26,63 +26,76 @@ class VMService:
         self.vcenter_service = VCenterService(db)
         self.host_target_service = HostTargetService(db)
     
-    def get_all_vms(self, user: Optional[User] = None) -> List[VM]:
-        """RBAC filtreli VM listesi.
-
-        Kurallar:
-        - Admin (User.role == ADMIN): tüm VM'leri görür.
-        - AD customer kullanıcıları: kendisine veya üye olduğu gruplara atanmış
-          HostTarget'larla eşleşen VM'leri görür.
-          * Hiçbir host target atanmamışsa (IAM ekranında "-" görünüyor ise) hiçbir VM göremez.
-        - Local customer kullanıcıları: kendisine atanmış HostTarget'larla eşleşen VM'leri görür.
-          * Hiçbir host target atanmamışsa (IAM ekranında "-" görünüyor ise) hiçbir VM göremez.
-        - Tag'i olmayan VM'ler sadece admin tarafından görülebilir.
-        """
+    def _resolve_host_target_names(self, user: Optional[User]) -> Tuple[Optional[List[str]], bool]:
+        """RBAC filtrelemesi için host target setini döndürür."""
         from app.models.user import UserType
         from app.repositories.user_repository import UserRepository
-        
-        # Admin kullanıcılar için tüm VM'leri döndür
-        if user and user.role == UserRole.ADMIN:
-            return self.vm_repo.get_all_admin_including_untagged()
 
-        # Host target setini hesapla
+        if user and user.role == UserRole.ADMIN:
+            return None, True
+
         host_target_names: Optional[List[str]] = None
-        
+
         if user and user.user_type == UserType.LOCAL:
-            # Local user için host target'ları al
             user_repo = UserRepository(self.db)
             local_user = user_repo.get_by_id(user.id)
             if local_user:
-                # Local user'lar için doğrudan atanmış host target'ları al
                 effective_targets = set()
                 for rel in local_user.host_targets or []:
                     if rel.host_target and rel.host_target.name:
                         effective_targets.add(rel.host_target.name)
-                
-                # IAM kuralı: Kullanıcıya hiçbir host target atanmadıysa
-                # (UI'da "-" olarak görünür), bu kullanıcının hiçbir VM'e erişimi olmamalıdır.
+
                 if not effective_targets:
-                    return []
+                    return [], False
 
                 host_target_names = list(effective_targets)
-        
+
         elif user and user.id and user.id > 1000000:
-            # AD kullanıcıları için sentetik User ID kullanıyoruz; gerçek ADUser kaydını bul
             ad_user_repo = ADUserRepository(self.db)
             ad_user: Optional[ADUser] = ad_user_repo.get_by_username(user.username)
             if ad_user:
                 effective_targets = self.host_target_service.get_effective_host_targets_for_ad_user(ad_user)
 
-                # IAM kuralı: Kullanıcıya veya dahil olduğu gruplara hiçbir host target atanmadıysa
-                # (UI'da "-" olarak görünür), bu kullanıcının hiçbir VM'e erişimi olmamalıdır.
                 if not effective_targets:
-                    return []
+                    return [], False
 
                 host_target_names = list(effective_targets)
 
+        return host_target_names, False
+
+    def get_all_vms(self, user: Optional[User] = None) -> List[VM]:
+        """RBAC filtreli VM listesi."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        if include_untagged_for_admin:
+            return self.vm_repo.get_all_admin_including_untagged()
+
         return self.vm_repo.get_all_for_rbac(
             host_target_names=host_target_names,
-            include_untagged_for_admin=False,
+            include_untagged_for_admin=include_untagged_for_admin,
+        )
+
+    def get_vms_paginated(
+        self,
+        user: Optional[User],
+        page: int,
+        page_size: int,
+        sort_field: str,
+        sort_order: str,
+        search_term: Optional[str],
+        search_type: Optional[str],
+        show_all: bool,
+    ) -> Tuple[List[VM], int, Dict[str, int]]:
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_paginated_for_rbac(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            page=page,
+            page_size=page_size,
+            sort_field=sort_field,
+            sort_order=sort_order,
+            search_term=search_term,
+            search_type=search_type,
+            show_all=show_all,
         )
     
     def get_vm_by_id(self, vm_id: int, user: Optional[User] = None) -> Optional[VM]:

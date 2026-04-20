@@ -2,12 +2,14 @@
 Rate Limiting Middleware
 Global rate limiting for API endpoints (Redis-based)
 """
-from fastapi import Request, HTTPException, status
+from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 from typing import Callable
 import redis
+import hashlib
+from app.core.security import decode_access_token
 from app.core.config import settings
 from app.core.logging import get_logger
 
@@ -52,7 +54,7 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
         "/api/v1/auth/login/mfa": {"requests": 10, "window": 60},  # 10 requests per minute
         "/api/v1/auth/sso/login": {"requests": 10, "window": 60},  # 10 requests per minute
         "/api/v1/vcenters": {"requests": 50, "window": 60},  # 50 requests per minute
-        "/api/v1/vms": {"requests": 50, "window": 60},  # 50 requests per minute
+        "/api/v1/vms": {"requests": 200, "window": 60},  # 200 requests per minute
         "/api/v1/vms/monitoring": {"requests": 500, "window": 60},  # 500 requests per minute (VM Monitoring needs many requests)
         "/api/v1/dev-tools": {"requests": 300, "window": 60},  # 300 requests per minute (log viewing needs)
     }
@@ -81,7 +83,7 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
             if request.url.path.startswith(skip_path):
                 return await call_next(request)
         
-        # Get client identifier (IP address or user ID if authenticated)
+        # Get client identifier (IP + authenticated user/session when possible)
         client_id = self._get_client_id(request)
         
         # Get rate limit config for this endpoint
@@ -90,7 +92,7 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
         # Check rate limit
         is_allowed, remaining, reset_time = self._check_rate_limit(
             client_id,
-            request.url.path,
+            f"{request.method}:{request.url.path}",
             rate_limit_config["requests"],
             rate_limit_config["window"]
         )
@@ -120,9 +122,7 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
         return response
     
     def _get_client_id(self, request: Request) -> str:
-        """Get client identifier (IP address or user ID)"""
-        # Try to get user ID from request state (if authenticated)
-        # For now, use IP address
+        """Get client identifier (IP + user/session hint if available)."""
         client_host = request.client.host if request.client else "unknown"
         
         # Get X-Forwarded-For header if behind proxy
@@ -131,6 +131,23 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
             # Take the first IP (original client)
             client_host = forwarded_for.split(",")[0].strip()
         
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+            payload = decode_access_token(token)
+            if payload:
+                user_key = (
+                    payload.get("sub")
+                    or payload.get("user_id")
+                    or payload.get("username")
+                )
+                if user_key is not None:
+                    return f"user:{user_key}|ip:{client_host}"
+
+            # Fallback to token fingerprint so same IP users don't share one bucket.
+            token_fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+            return f"token:{token_fingerprint}|ip:{client_host}"
+
         return f"ip:{client_host}"
     
     def _get_rate_limit_config(self, path: str) -> dict:

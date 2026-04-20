@@ -1,6 +1,6 @@
 default:
   vsphere_host: vcenter.datatem.local
-  vsphere_user: Administrator@datatem.local
+  vsphere_user: administrator@datatem.local
   vsphere_password: Datatem2023!
   vsphere_port: 443
   ignore_ssl: true
@@ -19,9 +19,9 @@ default:
   fetch_custom_attributes: false
   fetch_tags: false
   fetch_alarms: false
-vcenter_7:
+vcenter_1:
   vsphere_host: vcenter.datatem.local
-  vsphere_user: Administrator@datatem.local
+  vsphere_user: administrator@datatem.local
   vsphere_password: Datatem2023!
   vsphere_port: 443
   ignore_ssl: true

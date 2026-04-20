@@ -137,7 +137,7 @@ const AuditLogs: React.FC = () => {
 
       try {
         const response = await api.get('/vms');
-        const vms = response.data || [];
+        const vms = response.data?.items || [];
         const newCache = new Map(vmCache);
         
         vms.forEach((vm: any) => {

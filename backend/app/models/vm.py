@@ -43,6 +43,8 @@ class VM(Base):
     # Composite unique constraint: (vcenter_id, vm_id) must be unique
     __table_args__ = (
         Index('idx_vm_vcenter_vm_id_unique', 'vcenter_id', 'vm_id', unique=True),
+        Index('idx_vm_vcenter_power_state', 'vcenter_id', 'power_state'),
+        Index('idx_vm_vcenter_name', 'vcenter_id', 'name'),
     )
     
     # Relationships

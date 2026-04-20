@@ -248,6 +248,9 @@ const VMList: React.FC = () => {
   const [summaryGeneratedAt, setSummaryGeneratedAt] = useState<string | null>(null);
   const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [snapshotItems, setSnapshotItems] = useState<any[]>([]);
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
+  const vmRequestAbortRef = useRef<AbortController | null>(null);
+  const lastVmRequestKeyRef = useRef<string>('');
   const itemsPerPage = 50;
   // Checkbox işaretli DEĞİLKEN sadece poweredOn VM'ler, işaretliyken tümü
   // Load from localStorage or default to false
@@ -312,20 +315,41 @@ const VMList: React.FC = () => {
     }));
   };
 
-  const fetchVMs = useCallback(async () => {
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm);
+    }, 400);
+    return () => window.clearTimeout(timeoutId);
+  }, [searchTerm]);
+
+  const fetchVMs = useCallback(async (options?: { force?: boolean }) => {
+    const force = options?.force === true;
+    const requestParams = {
+      page,
+      page_size: itemsPerPage,
+      sort_field: sortField,
+      sort_order: sortOrder,
+      search_term: debouncedSearchTerm || undefined,
+      search_type: searchType,
+      show_all: showAll,
+    };
+    const requestKey = JSON.stringify(requestParams);
+    if (!force && requestKey === lastVmRequestKeyRef.current) {
+      return;
+    }
+
+    if (vmRequestAbortRef.current) {
+      vmRequestAbortRef.current.abort();
+    }
+    const abortController = new AbortController();
+    vmRequestAbortRef.current = abortController;
+
     setLoading(true);
     setError(null);
     try {
       const response = await api.get('/vms', {
-        params: {
-          page,
-          page_size: itemsPerPage,
-          sort_field: sortField,
-          sort_order: sortOrder,
-          search_term: searchTerm || undefined,
-          search_type: searchType,
-          show_all: showAll,
-        },
+        params: requestParams,
+        signal: abortController.signal,
       });
       const payload = response.data || {};
       const vmItems = Array.isArray(payload?.items)
@@ -333,22 +357,39 @@ const VMList: React.FC = () => {
         : (Array.isArray(response.data) ? response.data : []);
       setVms(vmItems);
       setTotalVmCount(typeof payload?.total === 'number' ? payload.total : vmItems.length);
+      lastVmRequestKeyRef.current = requestKey;
       console.log('VM list refreshed, count:', payload.total || 0);
     } catch (error: any) {
+      if (error?.code === 'ERR_CANCELED') {
+        return;
+      }
+
       console.error('VM fetch failed:', error);
-      setError('VM listesi yüklenemedi: ' + (error.response?.data?.detail || 'Bilinmeyen hata'));
-      setVms([]);
-      setTotalVmCount(0);
+      const status = error?.response?.status;
+      if (status === 429) {
+        const retryAfter = Number(error?.response?.headers?.['retry-after'] ?? error?.response?.data?.retry_after);
+        const retryMessage = Number.isFinite(retryAfter) && retryAfter > 0
+          ? ` Lütfen ${retryAfter} sn sonra tekrar deneyin.`
+          : '';
+        setError('VM listesi yüklenemedi: Rate limit exceeded.' + retryMessage);
+      } else {
+        setError('VM listesi yüklenemedi: ' + (error.response?.data?.detail || 'Bilinmeyen hata'));
+        setVms([]);
+        setTotalVmCount(0);
+      }
     } finally {
+      if (vmRequestAbortRef.current === abortController) {
+        vmRequestAbortRef.current = null;
+      }
       setLoading(false);
     }
-  }, [page, itemsPerPage, sortField, sortOrder, searchTerm, searchType, showAll]);
+  }, [page, itemsPerPage, sortField, sortOrder, debouncedSearchTerm, searchType, showAll]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
     setError(null);
     try {
-      await fetchVMs();
+      await fetchVMs({ force: true });
       showSnackbar(t('vmList.refreshButton'), 'success');
     } catch (error: any) {
       console.error('Quick refresh failed:', error);
@@ -426,6 +467,14 @@ const VMList: React.FC = () => {
     fetchAnnouncements();
     fetchHostPermissions();
   }, [fetchVMs, fetchHostPermissions]);
+
+  useEffect(() => {
+    return () => {
+      if (vmRequestAbortRef.current) {
+        vmRequestAbortRef.current.abort();
+      }
+    };
+  }, []);
 
   const fetchAnnouncements = useCallback(async () => {
     try {
