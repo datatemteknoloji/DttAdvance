@@ -1,8 +1,9 @@
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import String
-from typing import List, Optional, Dict
+from sqlalchemy import String, cast, func, or_, asc, desc
+from typing import List, Optional, Dict, Tuple
 from app.models.vm import VM
 from app.models.user import User, UserRole
+from app.models.vcenter import VCenter
 from app.core.security import encrypt_secret
 
 
@@ -228,4 +229,106 @@ class VMRepository:
             return filtered_vms
 
         return query.all()
+
+    def get_paginated_for_rbac(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        page: int,
+        page_size: int,
+        sort_field: str,
+        sort_order: str,
+        search_term: Optional[str],
+        search_type: Optional[str],
+        show_all: bool,
+    ) -> Tuple[List[VM], int, Dict[str, int]]:
+        """RBAC + filter + sort + pagination."""
+        query = self.db.query(VM).options(joinedload(VM.vcenter))
+
+        if not include_untagged_for_admin:
+            query = query.filter(VM.tags.isnot(None))
+
+        if host_target_names:
+            tag_text = cast(VM.tags, String)
+            target_filters = [tag_text.ilike(f"%{target}%") for target in host_target_names]
+            query = query.filter(or_(*target_filters))
+
+        if not show_all:
+            power_state_text = func.lower(cast(VM.power_state, String))
+            query = query.filter(
+                or_(
+                    power_state_text.like("%poweredon%"),
+                    power_state_text.like("%powered_on%"),
+                )
+            )
+
+        if search_term:
+            term = f"%{search_term.lower()}%"
+            tag_text = cast(VM.tags, String)
+            if search_type == "name":
+                query = query.filter(func.lower(VM.name).like(term))
+            elif search_type == "tags":
+                query = query.filter(func.lower(tag_text).like(term))
+            elif search_type == "vcenter":
+                query = query.join(VCenter, VM.vcenter_id == VCenter.id).filter(
+                    func.lower(func.coalesce(VCenter.environment_name, "")).like(term)
+                )
+            elif search_type == "ip_address":
+                query = query.filter(func.lower(func.coalesce(VM.ip_address, "")).like(term))
+            elif search_type == "power_state":
+                query = query.filter(func.lower(cast(VM.power_state, String)).like(term))
+            elif search_type == "os_version":
+                query = query.filter(func.lower(func.coalesce(VM.os_version, "")).like(term))
+            elif search_type == "vm_tools_version":
+                query = query.filter(func.lower(cast(VM.vm_metadata, String)).like(term))
+            else:
+                query = query.filter(
+                    or_(
+                        func.lower(VM.name).like(term),
+                        func.lower(func.coalesce(VM.ip_address, "")).like(term),
+                    )
+                )
+
+        total = query.count()
+
+        power_counts_raw = (
+            query.with_entities(VM.power_state, func.count(VM.id))
+            .group_by(VM.power_state)
+            .all()
+        )
+        power_counts = {
+            "powered_on": 0,
+            "powered_off": 0,
+            "suspended": 0,
+            "unknown": 0,
+        }
+        for state, count in power_counts_raw:
+            key = str(state).lower() if state is not None else "unknown"
+            if "poweredon" in key:
+                power_counts["powered_on"] = count
+            elif "poweredoff" in key:
+                power_counts["powered_off"] = count
+            elif "suspended" in key:
+                power_counts["suspended"] = count
+            else:
+                power_counts["unknown"] += count
+
+        sort_map = {
+            "name": VM.name,
+            "vcenter_name": VM.name,  # vCenter adı relationship bazlı olduğu için güvenli fallback
+            "ip_address": VM.ip_address,
+            "power_state": VM.power_state,
+            "cpu_count": VM.cpu_count,
+            "memory_mb": VM.memory_mb,
+            "disk_total_gb": VM.id,  # JSON alan sıralaması backend'de maliyetli; fallback
+            "os_version": VM.os_version,
+            "vm_tools_version": VM.id,  # JSON alan sıralaması backend'de maliyetli; fallback
+            "tags": VM.id,
+        }
+        sort_column = sort_map.get(sort_field, VM.name)
+        query = query.order_by(desc(sort_column) if sort_order == "desc" else asc(sort_column))
+
+        offset = max(0, (page - 1) * page_size)
+        items = query.offset(offset).limit(page_size).all()
+        return items, total, power_counts
 

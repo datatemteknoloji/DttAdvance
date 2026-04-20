@@ -208,6 +208,7 @@ const VMList: React.FC = () => {
   const theme = useMuiTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [vms, setVms] = useState<VM[]>([]);
+  const [totalVmCount, setTotalVmCount] = useState(0);
   const [selectedVM, setSelectedVM] = useState<VM | null>(null);
   const [hoveredVM, setHoveredVM] = useState<VM | null>(null);
   const [openContextMenuId, setOpenContextMenuId] = useState<number | null>(null);
@@ -250,10 +251,7 @@ const VMList: React.FC = () => {
   const itemsPerPage = 50;
   // Checkbox işaretli DEĞİLKEN sadece poweredOn VM'ler, işaretliyken tümü
   // Load from localStorage or default to false
-  const [showAll, setShowAll] = useState(() => {
-    const stored = localStorage.getItem('vmList_showAll');
-    return stored === 'true';
-  });
+  const [showAll, setShowAll] = useState(false);
   const [searchType, setSearchType] = useState<'name_or_ip' | 'name' | 'vcenter' | 'ip_address'>('name_or_ip');
 
   // Kolon göster/gizle özelliği
@@ -318,16 +316,33 @@ const VMList: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await api.get('/vms');
-      setVms(response.data || []);
-      console.log('VM list refreshed, count:', response.data?.length || 0);
+      const response = await api.get('/vms', {
+        params: {
+          page,
+          page_size: itemsPerPage,
+          sort_field: sortField,
+          sort_order: sortOrder,
+          search_term: searchTerm || undefined,
+          search_type: searchType,
+          show_all: showAll,
+        },
+      });
+      const payload = response.data || {};
+      const vmItems = Array.isArray(payload?.items)
+        ? payload.items
+        : (Array.isArray(response.data) ? response.data : []);
+      setVms(vmItems);
+      setTotalVmCount(typeof payload?.total === 'number' ? payload.total : vmItems.length);
+      console.log('VM list refreshed, count:', payload.total || 0);
     } catch (error: any) {
       console.error('VM fetch failed:', error);
       setError('VM listesi yüklenemedi: ' + (error.response?.data?.detail || 'Bilinmeyen hata'));
+      setVms([]);
+      setTotalVmCount(0);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page, itemsPerPage, sortField, sortOrder, searchTerm, searchType, showAll]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -498,76 +513,17 @@ const VMList: React.FC = () => {
     };
   }, [fetchVMs, fetchAnnouncements, fetchHostPermissions]);
 
-  // Filter and sort VMs - Optimized with useMemo
-  const filteredVms = useMemo(() => {
-    let filtered = [...vms];
-
-    // Default filtre: Show all işaretli DEĞİLKEN sadece poweredOn VM'ler
-    if (!showAll) {
-      filtered = filtered.filter((vm) => vm.power_state === 'poweredOn');
-    }
-
-    // Search filter
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      filtered = filtered.filter((vm) => {
-        switch (searchType) {
-          case 'name_or_ip':
-            return (
-              vm.name.toLowerCase().includes(term) ||
-              (vm.ip_address && vm.ip_address.toLowerCase().includes(term))
-            );
-          case 'name':
-            return vm.name.toLowerCase().includes(term);
-          case 'vcenter':
-            return (vm.vcenter_name || '').toLowerCase().includes(term);
-          case 'ip_address':
-            return (vm.ip_address || '').toLowerCase().includes(term);
-          default:
-            return true;
-        }
-      });
-    }
-
-    // Sort
-    filtered.sort((a, b) => {
-      let aValue: any = a[sortField];
-      let bValue: any = b[sortField];
-
-      // Handle null values
-      if (aValue === null || aValue === undefined) aValue = '';
-      if (bValue === null || bValue === undefined) bValue = '';
-
-      // Convert to string for comparison
-      aValue = String(aValue).toLowerCase();
-      bValue = String(bValue).toLowerCase();
-
-      if (sortOrder === 'asc') {
-        return aValue.localeCompare(bValue);
-      } else {
-        return bValue.localeCompare(aValue);
-      }
-    });
-
-    return filtered;
-  }, [vms, searchTerm, searchType, sortField, sortOrder, showAll]);
-
-  // Reset page when filteredVms changes
-  useEffect(() => {
-    setPage(1);
-  }, [filteredVms.length]);
-
-  // Pagination
-  const paginatedVms = useMemo(() => {
-    const startIndex = (page - 1) * itemsPerPage;
-    return filteredVms.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredVms, page]);
-
-  const totalPages = Math.ceil(filteredVms.length / itemsPerPage);
+  const filteredVms = useMemo(() => (Array.isArray(vms) ? vms : []), [vms]);
+  const paginatedVms = useMemo(() => (Array.isArray(vms) ? vms : []), [vms]);
+  const totalPages = Math.max(1, Math.ceil(totalVmCount / itemsPerPage));
 
   useEffect(() => {
     setPageInput(page.toString());
   }, [page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, searchType, showAll]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -1942,7 +1898,7 @@ const VMList: React.FC = () => {
           )}
 
           <Box sx={{ mt: 2, textAlign: 'center', color: 'text.secondary' }}>
-            {t('vmList.totalShowing').replace('{count}', filteredVms.length.toString())}
+            {t('vmList.totalShowing').replace('{count}', totalVmCount.toString())}
             {searchTerm && ` (${vms.length} toplam)`}
           </Box>
         </>

@@ -214,6 +214,7 @@ const VMList: React.FC = () => {
   const theme = useMuiTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [vms, setVms] = useState<VM[]>([]);
+  const [totalVmCount, setTotalVmCount] = useState(0);
   const { disconnectedCount, disconnectedVcenters } = useConnectionStatus();
   const { addUpload, updateProgress, removeUpload } = useUploadProgress();
   const { addSnapshot } = useSnapshotProgress();
@@ -268,10 +269,7 @@ const VMList: React.FC = () => {
   const [itemsPerPage, setItemsPerPage] = useState<number>(20);
   // Checkbox işaretli DEĞİLKEN sadece poweredOn VM'ler, işaretliyken tümü
   // Load from localStorage or default to false
-  const [showAll, setShowAll] = useState(() => {
-    const stored = localStorage.getItem('vmList_showAll');
-    return stored === 'true';
-  });
+  const [showAll, setShowAll] = useState(false);
 
   // Kolon göster/gizle özelliği
   interface ColumnConfig {
@@ -346,136 +344,18 @@ const VMList: React.FC = () => {
     }));
   };
 
-  useEffect(() => {
-    fetchVMs();
-    // Load user preferences for items_per_page
-    const loadUserPreferences = async () => {
-      try {
-        const response = await api.get('/profile/me');
-        if (response.data?.items_per_page) {
-          setItemsPerPage(response.data.items_per_page);
-        }
-      } catch (error) {
-        console.error('Failed to load user preferences:', error);
-        // Default to 20 if failed
-        setItemsPerPage(20);
-      }
-    };
-    loadUserPreferences();
-  }, []);
-
-  // Scroll event listener'ları kaldırıldı - sadece scroll'un çalışması yeterli
-
-  // Filter and sort VMs - Optimized with useMemo
-  const filteredVms = useMemo(() => {
-    let filtered = [...vms];
-
-    // Default filtre: Show all işaretli DEĞİLKEN sadece poweredOn VM'ler
-    if (!showAll) {
-      filtered = filtered.filter((vm) => vm.power_state === 'poweredOn');
-    }
-
-    // Search filter
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      filtered = filtered.filter((vm) => {
-        switch (searchType) {
-          case 'name_or_ip':
-            return vm.name.toLowerCase().includes(term) || (vm.ip_address && vm.ip_address.toLowerCase().includes(term));
-          case 'name':
-            return vm.name.toLowerCase().includes(term);
-          case 'tags':
-            // Tags array'ini string'e çevir ve ara
-            const tagsString = (vm.tags || []).map((tag: any) => {
-              if (typeof tag === 'string') return tag;
-              if (typeof tag === 'object' && tag !== null) {
-                // Tag formatı: {"key": "", "value": "ACompany"}
-                return tag.value || tag.tag_name || tag.name || JSON.stringify(tag);
-              }
-              return String(tag);
-            }).join(' ').toLowerCase();
-            return tagsString.includes(term);
-          case 'vcenter':
-            return (vm.vcenter_name || '').toLowerCase().includes(term);
-          case 'ip_address':
-            return (vm.ip_address || '').toLowerCase().includes(term);
-          case 'power_state':
-            return (vm.power_state || '').toLowerCase().includes(term);
-          case 'os_version':
-            return (vm.os_version || '').toLowerCase().includes(term);
-          case 'vm_tools_version':
-            return (vm.vm_tools_version || '').toLowerCase().includes(term);
-          default:
-            return true;
-        }
-      });
-    }
-
-    // Sort
-    filtered.sort((a, b) => {
-      let aValue: any = a[sortField];
-      let bValue: any = b[sortField];
-
-      // Handle tags field specially
-      if (sortField === 'tags') {
-        // Convert tags array to sorted, normalized string for comparison
-        const tagsToString = (tags: any[]): string => {
-          if (!tags || tags.length === 0) return '';
-          
-          // Extract tag values and normalize
-          const tagValues = tags
-            .map((tag: any) => {
-              if (typeof tag === 'string') return tag.trim();
-              if (typeof tag === 'object' && tag !== null) {
-                // Tag formatı: {"key": "", "value": "ACompany"}
-                return (tag.value || tag.tag_name || tag.name || '').trim();
-              }
-              return String(tag).trim();
-            })
-            .filter((val: string) => val.length > 0) // Remove empty strings
-            .map((val: string) => val.toLowerCase()) // Normalize to lowercase
-            .sort(); // Sort alphabetically for consistent comparison
-          
-          return tagValues.join(', '); // Join with comma for comparison
-        };
-        aValue = tagsToString(aValue);
-        bValue = tagsToString(bValue);
-      } else {
-        // Handle null values
-        if (aValue === null || aValue === undefined) aValue = '';
-        if (bValue === null || bValue === undefined) bValue = '';
-
-        // Convert to string for comparison
-        aValue = String(aValue).toLowerCase();
-        bValue = String(bValue).toLowerCase();
-      }
-
-      if (sortOrder === 'asc') {
-        return aValue.localeCompare(bValue);
-      } else {
-        return bValue.localeCompare(aValue);
-      }
-    });
-
-    return filtered;
-  }, [vms, searchTerm, searchType, sortField, sortOrder, showAll]);
-
-  // Reset page when filteredVms changes
-  useEffect(() => {
-    setPage(1);
-  }, [filteredVms.length]);
-
-  // Pagination
-  const paginatedVms = useMemo(() => {
-    const startIndex = (page - 1) * itemsPerPage;
-    return filteredVms.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredVms, page]);
-
-  const totalPages = Math.ceil(filteredVms.length / itemsPerPage);
+  const filteredVms = useMemo(() => (Array.isArray(vms) ? vms : []), [vms]);
+  const paginatedVms = useMemo(() => (Array.isArray(vms) ? vms : []), [vms]);
+  const safeVms = useMemo(() => (Array.isArray(vms) ? vms : []), [vms]);
+  const totalPages = Math.max(1, Math.ceil(totalVmCount / itemsPerPage));
 
   useEffect(() => {
     setPageInput(page.toString());
   }, [page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, searchType, showAll, itemsPerPage]);
 
   const handlePageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setPageInput(e.target.value);
@@ -505,14 +385,50 @@ const VMList: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await api.get('/vms');
-      setVms(response.data || []);
+      const response = await api.get('/vms', {
+        params: {
+          page,
+          page_size: itemsPerPage,
+          sort_field: sortField,
+          sort_order: sortOrder,
+          search_term: searchTerm || undefined,
+          search_type: searchType,
+          show_all: showAll,
+        },
+      });
+      const payload = response.data || {};
+      const vmItems = Array.isArray(payload?.items)
+        ? payload.items
+        : (Array.isArray(response.data) ? response.data : []);
+      setVms(vmItems);
+      setTotalVmCount(typeof payload?.total === 'number' ? payload.total : vmItems.length);
     } catch (error: any) {
       console.error('VM fetch failed:', error);
       setError('VM listesi yüklenemedi: ' + (error.response?.data?.detail || 'Bilinmeyen hata'));
+      setVms([]);
+      setTotalVmCount(0);
     } finally {
       setLoading(false);
     }
+  }, [page, itemsPerPage, sortField, sortOrder, searchTerm, searchType, showAll]);
+
+  useEffect(() => {
+    fetchVMs();
+  }, [fetchVMs]);
+
+  useEffect(() => {
+    const loadUserPreferences = async () => {
+      try {
+        const response = await api.get('/profile/me');
+        if (response.data?.items_per_page) {
+          setItemsPerPage(response.data.items_per_page);
+        }
+      } catch (error) {
+        console.error('Failed to load user preferences:', error);
+        setItemsPerPage(20);
+      }
+    };
+    loadUserPreferences();
   }, []);
 
   const handleRefresh = useCallback(async () => {
@@ -782,7 +698,7 @@ const VMList: React.FC = () => {
         if (updatedVM) {
           // Power state değişikliğini kontrol et
           if (lastPowerState !== null && lastPowerState !== updatedVM.power_state && onPowerStateChange) {
-            const vm = vms.find(v => v.id === vmId);
+            const vm = safeVms.find(v => v.id === vmId);
             if (vm) {
               onPowerStateChange(lastPowerState, updatedVM.power_state, vm);
             }
@@ -791,7 +707,7 @@ const VMList: React.FC = () => {
           
           // VM'yi state'te güncelle (refresh butonu gibi)
           setVms((prevVms) => 
-            prevVms.map((vm) => (vm.id === vmId ? updatedVM : vm))
+            (Array.isArray(prevVms) ? prevVms : []).map((vm) => (vm.id === vmId ? updatedVM : vm))
           );
           
           // Eğer VM açıldıysa ve IP adresi varsa polling'i durdur
@@ -941,14 +857,14 @@ const VMList: React.FC = () => {
       const updatedVM = response.data.vm;
       if (updatedVM) {
         setVms((prevVms) => 
-          prevVms.map((vm) => (vm.id === vmId ? { ...vm, ...updatedVM } : vm))
+          (Array.isArray(prevVms) ? prevVms : []).map((vm) => (vm.id === vmId ? { ...vm, ...updatedVM } : vm))
         );
       } else {
         // Fallback: refresh yap
         const refreshedVM = await refreshSingleVM(vmId);
         if (refreshedVM) {
           setVms((prevVms) => 
-            prevVms.map((vm) => (vm.id === vmId ? refreshedVM : vm))
+            (Array.isArray(prevVms) ? prevVms : []).map((vm) => (vm.id === vmId ? refreshedVM : vm))
           );
         }
       }
@@ -980,13 +896,13 @@ const VMList: React.FC = () => {
         const initialIP = updatedVM?.ip_address || selectedVM.ip_address;
         pollVMRefresh(vmId, 20, 2000, (oldState, newState, vm) => {
           // IP değişikliklerini izle
-          const currentVM = vms.find(v => v.id === vmId);
+          const currentVM = safeVms.find(v => v.id === vmId);
           if (currentVM) {
             // IP kayboldu mu kontrol et
             if (initialIP && !currentVM.ip_address) {
               // IP kayboldu, state'i güncelle (pollVMRefresh zaten güncelliyor ama emin olmak için)
               setVms((prevVms) => 
-                prevVms.map((v) => (v.id === vmId ? { ...v, ip_address: null } : v))
+                (Array.isArray(prevVms) ? prevVms : []).map((v) => (v.id === vmId ? { ...v, ip_address: null } : v))
               );
             }
             // IP geri geldi mi kontrol et (pollVMRefresh zaten güncelliyor)
@@ -1012,7 +928,7 @@ const VMList: React.FC = () => {
       const refreshedVM = await refreshSingleVM(vmId);
       if (refreshedVM) {
         setVms((prevVms) => 
-          prevVms.map((vm) => (vm.id === vmId ? refreshedVM : vm))
+          (Array.isArray(prevVms) ? prevVms : []).map((vm) => (vm.id === vmId ? refreshedVM : vm))
         );
         showSnackbar(t('vmList.vmRefreshed', { name: vmName }), 'success');
       } else {
@@ -1164,7 +1080,7 @@ const VMList: React.FC = () => {
         const refreshedVM = await refreshSingleVM(vmToUse.id);
         if (refreshedVM) {
           setVms((prevVms) => 
-            prevVms.map((vm) => (vm.id === vmToUse.id ? refreshedVM : vm))
+            (Array.isArray(prevVms) ? prevVms : []).map((vm) => (vm.id === vmToUse.id ? refreshedVM : vm))
           );
         }
         
@@ -1183,7 +1099,7 @@ const VMList: React.FC = () => {
         const refreshedVM = await refreshSingleVM(vmToUse.id);
         if (refreshedVM) {
           setVms((prevVms) => 
-            prevVms.map((vm) => (vm.id === vmToUse.id ? refreshedVM : vm))
+            (Array.isArray(prevVms) ? prevVms : []).map((vm) => (vm.id === vmToUse.id ? refreshedVM : vm))
           );
         }
       } else {
@@ -2097,8 +2013,8 @@ const VMList: React.FC = () => {
           <Box sx={{ mt: 2, textAlign: 'center', color: 'text.secondary' }}>
             {(() => {
               const startIndex = (page - 1) * itemsPerPage + 1;
-              const endIndex = Math.min(page * itemsPerPage, filteredVms.length);
-              const total = filteredVms.length;
+              const endIndex = Math.min(page * itemsPerPage, totalVmCount);
+              const total = totalVmCount;
               
               if (total === 0) {
                 return t('vmList.showingNoResults');
@@ -2135,7 +2051,7 @@ const VMList: React.FC = () => {
               const refreshedVM = await refreshSingleVM(selectedVM.id);
               if (refreshedVM) {
                 setVms((prevVms) => 
-                  prevVms.map((vm) => (vm.id === selectedVM.id ? refreshedVM : vm))
+                  (Array.isArray(prevVms) ? prevVms : []).map((vm) => (vm.id === selectedVM.id ? refreshedVM : vm))
                 );
               }
             } else {
