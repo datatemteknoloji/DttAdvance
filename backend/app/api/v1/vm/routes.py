@@ -2005,10 +2005,46 @@ async def get_html5_console_page(
             align-items: center;
             border-bottom: 1px solid #444;
             flex-shrink: 0;
+            gap: 12px;
         }}
         #header h1 {{
             font-size: 18px;
             font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }}
+        #header-left {{
+            min-width: 0;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }}
+        #toolbar {{
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }}
+        .toolbar-btn {{
+            background: #3b3b3b;
+            border: 1px solid #555;
+            color: #fff;
+            border-radius: 4px;
+            padding: 6px 10px;
+            cursor: pointer;
+            font-size: 12px;
+            line-height: 1.2;
+            transition: background 0.15s ease-in-out, border-color 0.15s ease-in-out;
+        }}
+        .toolbar-btn:hover {{
+            background: #4b4b4b;
+            border-color: #6a6a6a;
+        }}
+        .toolbar-btn.active {{
+            background: #1565c0;
+            border-color: #1976d2;
         }}
         #status {{
             display: flex;
@@ -2087,10 +2123,17 @@ async def get_html5_console_page(
 </head>
 <body>
     <div id="header">
-        <h1>HTML5 Console - {vm_name}</h1>
-        <div id="status">
-            <div id="status-indicator"></div>
-            <span id="status-text">Bağlanıyor...</span>
+        <div id="header-left">
+            <h1>HTML5 Console - {vm_name}</h1>
+            <div id="status">
+                <div id="status-indicator"></div>
+                <span id="status-text">Bağlanıyor...</span>
+            </div>
+        </div>
+        <div id="toolbar">
+            <button id="keyboardLayoutBtn" class="toolbar-btn" type="button">Enforce US Keyboard Layout</button>
+            <button id="fullscreenBtn" class="toolbar-btn" type="button">View FullScreen</button>
+            <button id="sendCadBtn" class="toolbar-btn" type="button">Send Ctrl+Alt+Delete</button>
         </div>
     </div>
     <div id="container">
@@ -2105,9 +2148,12 @@ async def get_html5_console_page(
         (function() {{
             const wsUrl = '{proxy_ws_url}';
             const vmName = '{vm_name}';
+            let wmksInstance = null;
+            let enforceUsKeyboard = false;
             
             console.log('HTML5 Console Page Initialized');
             console.log('WebSocket URL:', wsUrl);
+            bindToolbarHandlers();
             
             // WMKS client başlat
             function initializeWMKS() {{
@@ -2135,14 +2181,14 @@ async def get_html5_console_page(
                     }}
                     
                     // WMKS instance oluştur
-                    const wmks = window.WMKS.createWMKS('wmksContainer', {{}});
+                    wmksInstance = window.WMKS.createWMKS('wmksContainer', {{}});
                     
                     // Event handlers
                     const connectionStateChangeEvent = window.WMKS?.CONST?.Events?.CONNECTION_STATE_CHANGE || 'connectionStateChange';
                     const errorEvent = window.WMKS?.CONST?.Events?.ERROR || 'error';
                     const connectedState = window.WMKS?.CONST?.ConnectionState?.CONNECTED || 'connected';
                     
-                    wmks.register(connectionStateChangeEvent, (event, data) => {{
+                    wmksInstance.register(connectionStateChangeEvent, (event, data) => {{
                         const state = data?.state || data;
                         console.log('[WMKS] Connection state:', state);
                         
@@ -2155,7 +2201,7 @@ async def get_html5_console_page(
                         }}
                     }});
                     
-                    wmks.register(errorEvent, (event, data) => {{
+                    wmksInstance.register(errorEvent, (event, data) => {{
                         console.error('[WMKS] Error:', data);
                         const errorMsg = data?.message || data?.error || JSON.stringify(data);
                         showError('WMKS Hatası: ' + errorMsg);
@@ -2163,7 +2209,7 @@ async def get_html5_console_page(
                     
                     // WebSocket bağlantısı kur (backend proxy)
                     console.log('[WMKS] Connecting (backend proxy) to:', wsUrl);
-                    wmks.connect(wsUrl);
+                    wmksInstance.connect(wsUrl);
                     
                     // Timeout (15 saniye)
                     setTimeout(() => {{
@@ -2201,6 +2247,94 @@ async def get_html5_console_page(
                     loading.style.display = 'none';
                 }}
                 updateStatus(false, 'Hata');
+            }}
+
+            function bindToolbarHandlers() {{
+                const keyboardLayoutBtn = document.getElementById('keyboardLayoutBtn');
+                const fullscreenBtn = document.getElementById('fullscreenBtn');
+                const sendCadBtn = document.getElementById('sendCadBtn');
+
+                keyboardLayoutBtn?.addEventListener('click', toggleUsKeyboardLayout);
+                fullscreenBtn?.addEventListener('click', toggleFullscreen);
+                sendCadBtn?.addEventListener('click', sendCtrlAltDelete);
+            }}
+
+            function ensureConnectedWMKS() {{
+                if (!wmksInstance) {{
+                    showError('WMKS henüz hazır değil. Lütfen bağlantının tamamlanmasını bekleyin.');
+                    return false;
+                }}
+                return true;
+            }}
+
+            function toggleUsKeyboardLayout() {{
+                if (!ensureConnectedWMKS()) return;
+
+                enforceUsKeyboard = !enforceUsKeyboard;
+                const keyboardLayoutBtn = document.getElementById('keyboardLayoutBtn');
+                keyboardLayoutBtn?.classList.toggle('active', enforceUsKeyboard);
+
+                let applied = false;
+                try {{
+                    if (typeof wmksInstance.setOption === 'function') {{
+                        wmksInstance.setOption('keyboardLayout', enforceUsKeyboard ? 'en-US' : 'default');
+                        applied = true;
+                    }} else if (typeof wmksInstance.setKeyboardLayout === 'function') {{
+                        wmksInstance.setKeyboardLayout(enforceUsKeyboard ? 'en-US' : 'default');
+                        applied = true;
+                    }}
+                }} catch (err) {{
+                    console.warn('[WMKS] Keyboard layout change failed:', err);
+                }}
+
+                if (applied) {{
+                    updateStatus(true, enforceUsKeyboard ? 'US keyboard aktif' : 'US keyboard pasif');
+                }} else {{
+                    updateStatus(true, enforceUsKeyboard ? 'US keyboard (best effort)' : 'Keyboard varsayılan');
+                }}
+            }}
+
+            async function toggleFullscreen() {{
+                const fullscreenBtn = document.getElementById('fullscreenBtn');
+                try {{
+                    if (!document.fullscreenElement) {{
+                        await document.documentElement.requestFullscreen();
+                        fullscreenBtn.textContent = 'Exit FullScreen';
+                        fullscreenBtn.classList.add('active');
+                    }} else {{
+                        await document.exitFullscreen();
+                        fullscreenBtn.textContent = 'View FullScreen';
+                        fullscreenBtn.classList.remove('active');
+                    }}
+                }} catch (err) {{
+                    console.warn('[WMKS] Fullscreen failed:', err);
+                    showError('Fullscreen açılamadı. Tarayıcı izinlerini kontrol edin.');
+                }}
+            }}
+
+            function sendCtrlAltDelete() {{
+                if (!ensureConnectedWMKS()) return;
+                let sent = false;
+                try {{
+                    if (typeof wmksInstance.sendCAD === 'function') {{
+                        wmksInstance.sendCAD();
+                        sent = true;
+                    }} else if (typeof wmksInstance.sendCtrlAltDelete === 'function') {{
+                        wmksInstance.sendCtrlAltDelete();
+                        sent = true;
+                    }} else if (typeof wmksInstance.sendKeyCodes === 'function') {{
+                        wmksInstance.sendKeyCodes([17, 18, 46]);
+                        sent = true;
+                    }}
+                }} catch (err) {{
+                    console.error('[WMKS] Send CAD failed:', err);
+                }}
+
+                if (!sent) {{
+                    showError('Ctrl+Alt+Delete gönderimi bu WMKS sürümünde desteklenmiyor.');
+                    return;
+                }}
+                updateStatus(true, 'Ctrl+Alt+Delete gönderildi');
             }}
             
             // Sayfa yüklendiğinde WMKS'i başlat
