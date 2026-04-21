@@ -94,6 +94,8 @@ interface ADUser {
   last_sync_at: string | null;
   groups?: ADGroup[];  // User's groups
   host_targets?: string[];
+  is_unlimited_access?: boolean;
+  access_expires_at?: string | null;
 }
 
 interface ADGroup {
@@ -106,6 +108,7 @@ interface ADGroup {
   member_count: number;
   last_sync_at: string | null;
   host_targets?: string[];
+  source?: 'ad' | 'local';
 }
 
 interface MFAUserStatus {
@@ -279,6 +282,9 @@ const IAMModule: React.FC = () => {
     password_again: '',
     role: 'none' as 'none' | 'admin' | 'customer',  // Default is 'none'
     email: '',
+    is_unlimited_access: false,
+    access_expires_at: '',
+    group_names: '',
   });
   const [addUserError, setAddUserError] = useState('');
   const [creatingUser, setCreatingUser] = useState(false);
@@ -289,6 +295,9 @@ const IAMModule: React.FC = () => {
     email: '',
     role: 'none' as 'none' | 'admin' | 'customer',
     is_active: true,  // Not used for local users, but kept for compatibility
+    is_unlimited_access: false,
+    access_expires_at: '',
+    group_names: '',
   });
   const [openDeleteUserDialog, setOpenDeleteUserDialog] = useState(false);
   const [deletingUser, setDeletingUser] = useState<ADUser | null>(null);
@@ -447,7 +456,7 @@ const IAMModule: React.FC = () => {
             // Map 'role' to 'user_role' for consistency, convert to lowercase for listbox compatibility
             user_role: (u.role || 'none').toLowerCase() as 'none' | 'admin' | 'customer',
             display_name: null,  // Local users don't have display_name
-            groups: [],  // Local users don't have groups
+            groups: u.groups || [],
             last_sync_at: null,  // Local users don't have last_sync_at
           }));
           localTotal = localResponse.data.total || 0;
@@ -879,36 +888,67 @@ const IAMModule: React.FC = () => {
   };
 
   const fetchGroups = async () => {
-    if (!config) {
-      setGroups([]);
-      setTotalGroups(0);
-      return;
-    }
-    
     try {
       const params: any = {
-        skip: (groupPage - 1) * itemsPerPage,
-        limit: itemsPerPage,
+        skip: 0,
+        limit: 500,
       };
-      
+
       if (groupSearchTerm) {
         params.search = groupSearchTerm;
       }
-      
+
       if (groupSortBy) {
         params.sort_by = groupSortBy;
         params.sort_order = groupSortOrder;
       }
-      
-      const response = await api.get('/iam/groups', { params });
-      
-      if (response.data.groups) {
-        setGroups(response.data.groups);
-        setTotalGroups(response.data.total || 0);
-      } else {
-        setGroups([]);
-        setTotalGroups(0);
+
+      const requests: Promise<any>[] = [api.get('/iam/local-groups', { params })];
+      if (config) {
+        requests.unshift(api.get('/iam/groups', { params }));
       }
+
+      const responses = await Promise.all(requests);
+      const adGroups = config ? (responses[0]?.data?.groups || []) : [];
+      const localGroups = config ? (responses[1]?.data?.groups || []) : (responses[0]?.data?.groups || []);
+
+      const mergedGroups: ADGroup[] = [
+        ...adGroups.map((g: any) => ({ ...g, source: 'ad' as const })),
+        ...localGroups.map((g: any) => ({
+          ...g,
+          source: 'local' as const,
+          group_role: (g.group_role || 'none') as 'none' | 'admin' | 'customer',
+        })),
+      ];
+
+      if (groupSortBy) {
+        const sortFactor = groupSortOrder === 'desc' ? -1 : 1;
+        mergedGroups.sort((a: any, b: any) => {
+          let aVal: any = '';
+          let bVal: any = '';
+          if (groupSortBy === 'group_name') {
+            aVal = (a.group_name || '').toLowerCase();
+            bVal = (b.group_name || '').toLowerCase();
+          } else if (groupSortBy === 'group_role') {
+            aVal = (a.group_role || '').toLowerCase();
+            bVal = (b.group_role || '').toLowerCase();
+          } else if (groupSortBy === 'member_count') {
+            aVal = a.member_count || 0;
+            bVal = b.member_count || 0;
+          } else if (groupSortBy === 'last_sync_at') {
+            aVal = a.last_sync_at ? new Date(a.last_sync_at).getTime() : 0;
+            bVal = b.last_sync_at ? new Date(b.last_sync_at).getTime() : 0;
+          }
+          if (aVal < bVal) return -1 * sortFactor;
+          if (aVal > bVal) return 1 * sortFactor;
+          return 0;
+        });
+      }
+
+      const startIdx = (groupPage - 1) * itemsPerPage;
+      const pagedGroups = mergedGroups.slice(startIdx, startIdx + itemsPerPage);
+      setGroups(pagedGroups);
+      setTotalGroups(mergedGroups.length);
     } catch (error) {
       console.error('Groups fetch failed:', error);
       showSnackbar(t('iam.groupsLoadFailed'), 'error');
@@ -938,6 +978,10 @@ const IAMModule: React.FC = () => {
   };
 
   const handleUpdateGroupRole = async (group: ADGroup, newRole: string) => {
+    if (group.source === 'local') {
+      showSnackbar(t('iam.groupRoleUpdateFailed') || 'Local groups do not support role updates', 'error');
+      return;
+    }
     try {
       await api.put(`/iam/groups/${group.id}/role`, { role: newRole });
       showSnackbar(t('iam.groupRoleUpdated', { name: group.group_name }), 'success');
@@ -1616,6 +1660,9 @@ const IAMModule: React.FC = () => {
                   password_again: '',
                   role: 'none',  // Default is 'none'
                   email: '',
+                  is_unlimited_access: false,
+                  access_expires_at: '',
+                  group_names: '',
                 });
               }}
               size="small"
@@ -1893,6 +1940,11 @@ const IAMModule: React.FC = () => {
                                             email: user.email || '',
                                             role: user.user_role || 'none',
                                             is_active: user.is_active,  // Not used for local users
+                                            is_unlimited_access: user.is_unlimited_access ?? false,
+                                            access_expires_at: user.access_expires_at
+                                              ? new Date(user.access_expires_at).toISOString().slice(0, 16)
+                                              : '',
+                                            group_names: (user.groups || []).map((g) => g.group_name).join(', '),
                                           });
                                           setOpenEditUserDialog(true);
                                         }}
@@ -2122,6 +2174,11 @@ const IAMModule: React.FC = () => {
                                             email: user.email || '',
                                             role: user.user_role || 'none',
                                             is_active: user.is_active,  // Not used for local users
+                                            is_unlimited_access: user.is_unlimited_access ?? false,
+                                            access_expires_at: user.access_expires_at
+                                              ? new Date(user.access_expires_at).toISOString().slice(0, 16)
+                                              : '',
+                                            group_names: (user.groups || []).map((g) => g.group_name).join(', '),
                                           });
                                           setOpenEditUserDialog(true);
                                         }}
@@ -2300,11 +2357,12 @@ const IAMModule: React.FC = () => {
                 ) : (
                   groups.map((group) => {
                     const isCustomer = group.group_role === 'customer';
+                    const isLocalGroup = group.source === 'local';
                     
-                    if (isCustomer) {
+                    if (isCustomer && !isLocalGroup) {
                       return (
                         <ContextMenuRootAny
-                      key={group.id}
+                      key={`${group.source || 'ad'}-${group.id}`}
                           open={contextMenuOpen && contextMenuTarget?.type === 'group' && contextMenuTarget?.id === group.id}
                           onOpenChange={(open: boolean) => {
                             if (open) {
@@ -2324,7 +2382,12 @@ const IAMModule: React.FC = () => {
                               onTouchCancel={handleTouchCancel}
                               sx={{ cursor: 'context-menu' }}
                     >
-                        <TableCell>{group.group_name}</TableCell>
+                        <TableCell>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <span>{group.group_name}</span>
+                            <Chip size="small" label={isLocalGroup ? 'Local' : 'AD'} />
+                          </Box>
+                        </TableCell>
                         <TableCell>
                           <Chip
                             label={getRoleLabel(group.group_role)}
@@ -2381,6 +2444,7 @@ const IAMModule: React.FC = () => {
                             <Select
                               value={group.group_role}
                               onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
+                              disabled={isLocalGroup}
                             >
                               <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
                               <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
@@ -2393,6 +2457,7 @@ const IAMModule: React.FC = () => {
                             size="small"
                             onClick={() => handleViewMembers(group.id, group.group_name)}
                             color="primary"
+                            disabled={isLocalGroup}
                           >
                             <VisibilityIcon />
                           </IconButton>
@@ -2438,8 +2503,13 @@ const IAMModule: React.FC = () => {
                       );
                     } else {
                       return (
-                        <TableRow key={group.id} hover sx={{ cursor: 'default' }}>
-                          <TableCell>{group.group_name}</TableCell>
+                        <TableRow key={`${group.source || 'ad'}-${group.id}`} hover sx={{ cursor: 'default' }}>
+                          <TableCell>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              <span>{group.group_name}</span>
+                              <Chip size="small" label={isLocalGroup ? 'Local' : 'AD'} />
+                            </Box>
+                          </TableCell>
                           <TableCell>
                             <Chip
                               label={getRoleLabel(group.group_role)}
@@ -2496,6 +2566,7 @@ const IAMModule: React.FC = () => {
                               <Select
                                 value={group.group_role}
                                 onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
+                                disabled={isLocalGroup}
                               >
                                 <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
                                 <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
@@ -2508,6 +2579,7 @@ const IAMModule: React.FC = () => {
                               size="small"
                               onClick={() => handleViewMembers(group.id, group.group_name)}
                               color="primary"
+                              disabled={isLocalGroup}
                             >
                               <VisibilityIcon />
                             </IconButton>
@@ -3844,6 +3916,9 @@ const IAMModule: React.FC = () => {
             password_again: '',
             role: 'none',  // Default is 'none'
             email: '',
+            is_unlimited_access: false,
+            access_expires_at: '',
+            group_names: '',
           });
         }}
         maxWidth="sm"
@@ -3902,6 +3977,39 @@ const IAMModule: React.FC = () => {
             onChange={(e) => setAddUserFormData({ ...addUserFormData, email: e.target.value })}
             margin="normal"
           />
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={addUserFormData.is_unlimited_access}
+                onChange={(e) => setAddUserFormData({
+                  ...addUserFormData,
+                  is_unlimited_access: e.target.checked,
+                  access_expires_at: e.target.checked ? '' : addUserFormData.access_expires_at,
+                })}
+              />
+            }
+            label={t('iam.unlimitedAccess') || 'Süresiz Yetki'}
+          />
+          {!addUserFormData.is_unlimited_access && (
+            <TextField
+              fullWidth
+              label={t('iam.accessExpiresAt') || 'Yetki Bitiş Tarihi'}
+              type="datetime-local"
+              value={addUserFormData.access_expires_at}
+              onChange={(e) => setAddUserFormData({ ...addUserFormData, access_expires_at: e.target.value })}
+              margin="normal"
+              required
+              InputLabelProps={{ shrink: true }}
+            />
+          )}
+          <TextField
+            fullWidth
+            label={t('iam.localGroups') || 'Local Groups (comma separated)'}
+            value={addUserFormData.group_names}
+            onChange={(e) => setAddUserFormData({ ...addUserFormData, group_names: e.target.value })}
+            margin="normal"
+            placeholder="example-group, ops-team"
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => {
@@ -3913,6 +4021,9 @@ const IAMModule: React.FC = () => {
               password_again: '',
               role: 'customer',
               email: '',
+              is_unlimited_access: false,
+              access_expires_at: '',
+              group_names: '',
             });
           }}>
             {t('common.cancel')}
@@ -3931,10 +4042,24 @@ const IAMModule: React.FC = () => {
                 setAddUserError(t('iam.passwordMinLength') || 'Password must be at least 8 characters');
                 return;
               }
+              if (!addUserFormData.is_unlimited_access && !addUserFormData.access_expires_at) {
+                setAddUserError(t('iam.accessExpiresAtRequired') || 'Access expiration date is required');
+                return;
+              }
               setCreatingUser(true);
               setAddUserError('');
               try {
-                await api.post('/iam/local-users', addUserFormData);
+                const payload = {
+                  ...addUserFormData,
+                  access_expires_at: addUserFormData.is_unlimited_access || !addUserFormData.access_expires_at
+                    ? null
+                    : new Date(addUserFormData.access_expires_at).toISOString(),
+                  group_names: addUserFormData.group_names
+                    .split(',')
+                    .map((g) => g.trim())
+                    .filter(Boolean),
+                };
+                await api.post('/iam/local-users', payload);
                 showSnackbar(t('iam.userCreated') || 'User created successfully', 'success');
                 setOpenAddUserDialog(false);
                 setAddUserFormData({
@@ -3943,6 +4068,9 @@ const IAMModule: React.FC = () => {
                   password_again: '',
                   role: 'none',  // Default is 'none'
                   email: '',
+                  is_unlimited_access: false,
+                  access_expires_at: '',
+                  group_names: '',
                 });
                 fetchUsers();
                 fetchMFAUsers();
@@ -3971,6 +4099,9 @@ const IAMModule: React.FC = () => {
             email: '',
             role: 'customer',
             is_active: true,
+            is_unlimited_access: false,
+            access_expires_at: '',
+            group_names: '',
           });
         }}
         maxWidth="sm"
@@ -4006,6 +4137,39 @@ const IAMModule: React.FC = () => {
               <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
             </Select>
           </FormControl>
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={editUserFormData.is_unlimited_access}
+                onChange={(e) => setEditUserFormData({
+                  ...editUserFormData,
+                  is_unlimited_access: e.target.checked,
+                  access_expires_at: e.target.checked ? '' : editUserFormData.access_expires_at,
+                })}
+              />
+            }
+            label={t('iam.unlimitedAccess') || 'Süresiz Yetki'}
+          />
+          {!editUserFormData.is_unlimited_access && (
+            <TextField
+              fullWidth
+              label={t('iam.accessExpiresAt') || 'Yetki Bitiş Tarihi'}
+              type="datetime-local"
+              value={editUserFormData.access_expires_at}
+              onChange={(e) => setEditUserFormData({ ...editUserFormData, access_expires_at: e.target.value })}
+              margin="normal"
+              required
+              InputLabelProps={{ shrink: true }}
+            />
+          )}
+          <TextField
+            fullWidth
+            label={t('iam.localGroups') || 'Local Groups (comma separated)'}
+            value={editUserFormData.group_names}
+            onChange={(e) => setEditUserFormData({ ...editUserFormData, group_names: e.target.value })}
+            margin="normal"
+            placeholder="example-group, ops-team"
+          />
           {/* Active checkbox - Only show for AD users, not for local users */}
           {editingUser && editingUser.user_type !== 'local' && (
             <FormControlLabel
@@ -4028,6 +4192,9 @@ const IAMModule: React.FC = () => {
               email: '',
               role: 'none',
               is_active: true,
+              is_unlimited_access: false,
+              access_expires_at: '',
+              group_names: '',
             });
           }}>
             {t('common.cancel')}
@@ -4036,7 +4203,21 @@ const IAMModule: React.FC = () => {
             onClick={async () => {
               if (!editingUser) return;
               try {
-                await api.put(`/iam/local-users/${editingUser.id}`, editUserFormData);
+                if (!editUserFormData.is_unlimited_access && !editUserFormData.access_expires_at) {
+                  showSnackbar(t('iam.accessExpiresAtRequired') || 'Access expiration date is required', 'error');
+                  return;
+                }
+                const payload = {
+                  ...editUserFormData,
+                  access_expires_at: editUserFormData.is_unlimited_access || !editUserFormData.access_expires_at
+                    ? null
+                    : new Date(editUserFormData.access_expires_at).toISOString(),
+                  group_names: editUserFormData.group_names
+                    .split(',')
+                    .map((g) => g.trim())
+                    .filter(Boolean),
+                };
+                await api.put(`/iam/local-users/${editingUser.id}`, payload);
                 showSnackbar(t('iam.userUpdated') || 'User updated successfully', 'success');
                 setOpenEditUserDialog(false);
                 setEditingUser(null);

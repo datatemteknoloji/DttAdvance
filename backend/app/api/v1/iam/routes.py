@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 import ssl
 from app.core.logging import get_logger
@@ -22,6 +22,7 @@ except ImportError:
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin, get_current_user
 from app.models.user import User
+from app.models.local_group import LocalGroup
 from app.models.ad_user import ADUser, ADUserRole
 from app.models.ad_config import ADConfig
 from app.models.ad_group import ADGroup, ADGroupRole
@@ -929,12 +930,18 @@ class LocalUserCreateRequest(BaseModel):
     password_again: str
     role: Optional[str] = None  # "none", "admin", or "customer" - default is "none"
     email: Optional[str] = None
+    is_unlimited_access: bool = False
+    access_expires_at: Optional[datetime] = None
+    group_names: Optional[List[str]] = []
 
 
 class LocalUserUpdateRequest(BaseModel):
     username: Optional[str] = None
     email: Optional[str] = None
     role: Optional[str] = None
+    is_unlimited_access: Optional[bool] = None
+    access_expires_at: Optional[datetime] = None
+    group_names: Optional[List[str]] = None
     # is_active is not used for local users (they are always active)
     # Keeping it for backward compatibility but it will be ignored
 
@@ -953,6 +960,9 @@ class LocalUserResponse(BaseModel):
     created_at: Optional[str]
     updated_at: Optional[str]
     host_targets: Optional[List[str]] = []
+    is_unlimited_access: bool = False
+    access_expires_at: Optional[str] = None
+    groups: Optional[List[ADGroupBasicResponse]] = []
     
     class Config:
         from_attributes = True
@@ -960,6 +970,32 @@ class LocalUserResponse(BaseModel):
 
 class LocalUserListResponse(BaseModel):
     users: List[LocalUserResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class LocalGroupCreateRequest(BaseModel):
+    name: str
+    description: Optional[str] = None
+
+
+class LocalGroupResponse(BaseModel):
+    id: int
+    group_name: str
+    distinguished_name: Optional[str] = None
+    sam_account_name: Optional[str] = None
+    group_role: str = "none"
+    is_active: bool = True
+    member_count: int
+    last_sync_at: Optional[str] = None
+    host_targets: Optional[List[str]] = []
+    source: str = "local"
+
+
+class LocalGroupListResponse(BaseModel):
+    groups: List[LocalGroupResponse]
     total: int
     page: int
     page_size: int
@@ -1028,6 +1064,9 @@ async def create_local_user(
             password=request.password,
             role=role,  # None means default (NONE)
             email=request.email,
+            is_unlimited_access=request.is_unlimited_access,
+            access_expires_at=request.access_expires_at,
+            group_names=request.group_names or [],
         )
     except ValueError as e:
         raise HTTPException(
@@ -1045,7 +1084,10 @@ async def create_local_user(
         resource_id=str(user.id),
         details={
             "username": user.username,
-            "role": role.value,
+            "role": (role.value if role else user.role.value),
+            "is_unlimited_access": user.is_unlimited_access,
+            "access_expires_at": user.access_expires_at.isoformat() if user.access_expires_at else None,
+            "groups": [g.name for g in (user.local_groups or [])],
         },
     )
     
@@ -1062,6 +1104,12 @@ async def create_local_user(
         created_at=user.created_at.isoformat() if user.created_at else None,
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
         host_targets=host_targets,
+        is_unlimited_access=user.is_unlimited_access,
+        access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
+        groups=[
+            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+            for g in (user.local_groups or [])
+        ],
     )
 
 
@@ -1133,6 +1181,12 @@ async def get_local_users(
                 created_at=user.created_at.isoformat() if user.created_at else None,
                 updated_at=user.updated_at.isoformat() if user.updated_at else None,
                 host_targets=host_targets,
+                is_unlimited_access=user.is_unlimited_access,
+                access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
+                groups=[
+                    ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+                    for g in (user.local_groups or [])
+                ],
             )
         )
     
@@ -1176,6 +1230,12 @@ async def get_local_user(
         created_at=user.created_at.isoformat() if user.created_at else None,
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
         host_targets=host_targets,
+        is_unlimited_access=user.is_unlimited_access,
+        access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
+        groups=[
+            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+            for g in (user.local_groups or [])
+        ],
     )
 
 
@@ -1232,6 +1292,9 @@ async def update_local_user(
             email=request.email,
             role=role,
             is_active=None,  # Always None for local users
+            is_unlimited_access=request.is_unlimited_access,
+            access_expires_at=request.access_expires_at,
+            group_names=request.group_names,
         )
     except ValueError as e:
         raise HTTPException(
@@ -1271,6 +1334,12 @@ async def update_local_user(
         created_at=user.created_at.isoformat() if user.created_at else None,
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
         host_targets=host_targets,
+        is_unlimited_access=user.is_unlimited_access,
+        access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
+        groups=[
+            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+            for g in (user.local_groups or [])
+        ],
     )
 
 
@@ -1570,6 +1639,114 @@ async def get_local_user_vm_permissions(
         )
     
     return UserVMPermissionsResponseWithRole(**result)
+
+
+# ========== Local Groups Endpoints ==========
+
+@router.post("/local-groups", response_model=LocalGroupResponse, status_code=status.HTTP_201_CREATED)
+async def create_local_group(
+    request: LocalGroupCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    group_name = (request.name or "").strip()
+    if not group_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Group name is required")
+
+    existing = db.query(LocalGroup).filter(LocalGroup.name.ilike(group_name)).first()
+    if existing:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Local group already exists")
+
+    group = LocalGroup(name=group_name, description=(request.description or None))
+    db.add(group)
+    db.commit()
+    db.refresh(group)
+
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_group_created",
+        resource_type="local_group",
+        resource_id=str(group.id),
+        details={"group_name": group.name},
+    )
+
+    return LocalGroupResponse(
+        id=group.id,
+        group_name=group.name,
+        member_count=len(group.users or []),
+    )
+
+
+@router.get("/local-groups", response_model=LocalGroupListResponse)
+async def get_local_groups(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    search: Optional[str] = Query(None),
+    sort_by: Optional[str] = Query(None, description="Sort by: group_name, member_count, created_at"),
+    sort_order: Optional[str] = Query("asc"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    query = db.query(LocalGroup)
+
+    if search:
+        query = query.filter(LocalGroup.name.ilike(f"%{search}%"))
+
+    all_groups = query.all()
+    is_desc = (sort_order or "asc").lower() == "desc"
+    if sort_by == "member_count":
+        all_groups.sort(key=lambda g: len(g.users or []), reverse=is_desc)
+    elif sort_by == "created_at":
+        all_groups.sort(key=lambda g: g.created_at or datetime.min, reverse=is_desc)
+    else:
+        all_groups.sort(key=lambda g: (g.name or "").lower(), reverse=is_desc)
+
+    total = len(all_groups)
+    page_items = all_groups[skip:skip + limit]
+    groups = [
+        LocalGroupResponse(
+            id=g.id,
+            group_name=g.name,
+            member_count=len(g.users or []),
+        )
+        for g in page_items
+    ]
+
+    page = (skip // limit) + 1 if limit > 0 else 1
+    total_pages = (total + limit - 1) // limit if total > 0 else 1
+    return LocalGroupListResponse(
+        groups=groups,
+        total=total,
+        page=page,
+        page_size=limit,
+        total_pages=total_pages,
+    )
+
+
+@router.delete("/local-groups/{group_id}")
+async def delete_local_group(
+    group_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    group = db.query(LocalGroup).filter(LocalGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+
+    group_name = group.name
+    db.delete(group)
+    db.commit()
+
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_group_deleted",
+        resource_type="local_group",
+        resource_id=str(group_id),
+        details={"group_name": group_name},
+    )
+    return {"message": "Local group deleted"}
 
 
 # ========== AD Groups Endpoints ==========

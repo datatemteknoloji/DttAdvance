@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from datetime import timedelta
+from datetime import timedelta, datetime, timezone
 from typing import Optional
 import ssl
 from app.models.user import User, UserRole, UserType
@@ -57,6 +57,14 @@ class AuthService:
                 if not user.is_active:
                     logger.warning("login_failed", reason="user_inactive", username=username, type="local")
                     return None
+
+                if not user.is_unlimited_access and user.access_expires_at:
+                    expires_at = user.access_expires_at
+                    if expires_at.tzinfo is None:
+                        expires_at = expires_at.replace(tzinfo=timezone.utc)
+                    if expires_at <= datetime.now(timezone.utc):
+                        logger.warning("login_failed", reason="local_user_access_expired", username=username, type="local")
+                        return None
                 
                 # Eğer role "none" ise giriş yapamaz
                 if user.role == UserRole.NONE:

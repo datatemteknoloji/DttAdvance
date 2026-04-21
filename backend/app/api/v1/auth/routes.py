@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_current_admin
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserType
 from app.models.ad_user import ADUser, ADUserRole
 from app.services.auth_service import AuthService
 from app.services.kerberos_service import KerberosService
@@ -1350,6 +1350,15 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive"
         )
+    elif user.user_type == UserType.LOCAL and not user.is_unlimited_access and user.access_expires_at:
+        expires_at = user.access_expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Local user access has expired"
+            )
     
     # Create new access token
     auth_service = AuthService(db)

@@ -1,6 +1,8 @@
 from sqlalchemy.orm import Session
 from typing import Optional, List, Dict, Any
+from datetime import datetime, timezone
 from app.models.user import User, UserRole, UserType
+from app.models.local_group import LocalGroup
 from app.repositories.user_repository import UserRepository
 from app.repositories.ad_repository import ADUserRepository
 from app.repositories.host_target_repository import (
@@ -31,6 +33,9 @@ class UserService:
         password: str,
         role: Optional[UserRole] = None,
         email: Optional[str] = None,
+        is_unlimited_access: bool = False,
+        access_expires_at: Optional[datetime] = None,
+        group_names: Optional[List[str]] = None,
     ) -> User:
         """Create a new local user (default role is NONE)"""
         # Check username uniqueness (both users and ad_users tables)
@@ -50,6 +55,14 @@ class UserService:
         if role is None:
             role = UserRole.NONE
 
+        if not is_unlimited_access:
+            if access_expires_at is None:
+                raise ValueError("Access expiration date is required for limited local users")
+            if access_expires_at.tzinfo is None:
+                access_expires_at = access_expires_at.replace(tzinfo=timezone.utc)
+            if access_expires_at <= datetime.now(timezone.utc):
+                raise ValueError("Access expiration date must be in the future")
+
         # Create user
         user = User(
             username=username,
@@ -57,6 +70,8 @@ class UserService:
             role=role,
             user_type=UserType.LOCAL,
             is_active=True,
+            is_unlimited_access=is_unlimited_access,
+            access_expires_at=None if is_unlimited_access else access_expires_at,
         )
 
         # Handle email encryption
@@ -64,6 +79,7 @@ class UserService:
             user.encrypted_email = encrypt_secret(email)
 
         user = self.user_repo.create(user)
+        self._sync_local_user_groups(user, group_names or [])
         logger.info(f"Local user created: {username} (id: {user.id})")
         return user
 
@@ -74,6 +90,9 @@ class UserService:
         email: Optional[str] = None,
         role: Optional[UserRole] = None,
         is_active: Optional[bool] = None,
+        is_unlimited_access: Optional[bool] = None,
+        access_expires_at: Optional[datetime] = None,
+        group_names: Optional[List[str]] = None,
     ) -> Optional[User]:
         """Update local user details"""
         user = self.user_repo.get_by_id(user_id)
@@ -136,7 +155,26 @@ class UserService:
         if is_active is not None:
             user.is_active = is_active
 
+        if is_unlimited_access is not None:
+            user.is_unlimited_access = is_unlimited_access
+            if is_unlimited_access:
+                user.access_expires_at = None
+            elif access_expires_at is None and user.access_expires_at is None:
+                raise ValueError("Access expiration date is required for limited local users")
+
+        if access_expires_at is not None:
+            if access_expires_at.tzinfo is None:
+                access_expires_at = access_expires_at.replace(tzinfo=timezone.utc)
+            if access_expires_at <= datetime.now(timezone.utc):
+                raise ValueError("Access expiration date must be in the future")
+            user.access_expires_at = access_expires_at
+
+        if user.user_type == UserType.LOCAL and not user.is_unlimited_access and not user.access_expires_at:
+            raise ValueError("Access expiration date is required for limited local users")
+
         user = self.user_repo.update(user)
+        if group_names is not None:
+            self._sync_local_user_groups(user, group_names)
         logger.info(f"Local user updated: {user.username} (id: {user_id})")
         return user
 
@@ -361,5 +399,55 @@ class UserService:
             "user_role": user.role.value,
             "vms": authorized_vms,
         }
+
+    def cleanup_expired_local_users(self) -> int:
+        """Delete local users whose access period has ended."""
+        now = datetime.now(timezone.utc)
+        users = (
+            self.db.query(User)
+            .filter(
+                User.user_type == UserType.LOCAL,
+                User.is_unlimited_access.is_(False),
+                User.access_expires_at.isnot(None),
+                User.access_expires_at <= now,
+            )
+            .all()
+        )
+        deleted_count = 0
+        for user in users:
+            if self.delete_local_user(user.id):
+                deleted_count += 1
+        return deleted_count
+
+    def _sync_local_user_groups(self, user: User, group_names: List[str]) -> None:
+        if user.user_type != UserType.LOCAL:
+            return
+
+        normalized_names: List[str] = []
+        seen = set()
+        for raw_name in group_names:
+            name = (raw_name or "").strip()
+            if not name:
+                continue
+            lowered = name.lower()
+            if lowered in seen:
+                continue
+            seen.add(lowered)
+            normalized_names.append(name)
+
+        target_groups: List[LocalGroup] = []
+        for group_name in normalized_names:
+            existing = self.db.query(LocalGroup).filter(LocalGroup.name.ilike(group_name)).first()
+            if existing:
+                target_groups.append(existing)
+                continue
+            created = LocalGroup(name=group_name)
+            self.db.add(created)
+            self.db.flush()
+            target_groups.append(created)
+
+        user.local_groups = target_groups
+        self.db.commit()
+        self.db.refresh(user)
 
 

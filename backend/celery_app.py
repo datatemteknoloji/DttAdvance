@@ -170,6 +170,23 @@ def cleanup_expired_sessions_task():
         db.close()
 
 
+@celery_app.task(name="cleanup_expired_local_users")
+def cleanup_expired_local_users_task():
+    """Delete local users whose access period has expired."""
+    from app.services.user_service import UserService
+
+    db = SessionLocal()
+    try:
+        user_service = UserService(db)
+        deleted_count = user_service.cleanup_expired_local_users()
+        if deleted_count > 0:
+            logger.info(f"Cleaned up {deleted_count} expired local users")
+    except Exception as e:
+        logger.error(f"cleanup_expired_local_users_task failed: {e}", exc_info=True)
+    finally:
+        db.close()
+
+
 @celery_app.task(name="import_database_async", bind=True)
 def import_database_async_task(self, db_name: str, backup_data_b64: str, metadata: dict, parallel_jobs: int, user_id: int, username: str, language: str = "tr"):
     """
@@ -1075,6 +1092,10 @@ def setup_beat_schedule():
         "cleanup-expired-sessions-every-5-minutes": {
             "task": "cleanup_expired_sessions",
             "schedule": 300.0,  # 5 dakika
+        },
+        "cleanup-expired-local-users-every-5-minutes": {
+            "task": "cleanup_expired_local_users",
+            "schedule": 300.0,
         },
         "update-all-vm-disk-sizes-morning": {
             "task": "update_all_vm_disk_sizes",

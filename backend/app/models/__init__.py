@@ -25,6 +25,7 @@ from app.models.refresh_token import RefreshToken
 from app.models.session import Session
 from app.models.encryption_key import EncryptionKey
 from app.models.license import License
+from app.models.local_group import LocalGroup
 
 __all__ = [
     "User",
@@ -67,6 +68,7 @@ __all__ = [
     "Session",
     "EncryptionKey",
     "License",
+    "LocalGroup",
 ]
 
 

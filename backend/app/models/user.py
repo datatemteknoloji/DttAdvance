@@ -3,6 +3,7 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from typing import Optional
 import enum
+from datetime import datetime, timezone
 from app.core.database import Base
 from app.core.security import decrypt_secret
 
@@ -30,6 +31,8 @@ class User(Base):
     role = Column(Enum(UserRole), default=UserRole.CUSTOMER, nullable=False)
     user_type = Column(Enum(UserType), default=UserType.LOCAL, nullable=False)
     is_active = Column(Boolean, default=True)
+    is_unlimited_access = Column(Boolean, nullable=False, default=False, server_default="false")
+    access_expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
     customer_id = Column(String, nullable=True)  # Customer için tag eşleştirme
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -47,6 +50,11 @@ class User(Base):
         uselist=False,
         cascade="all, delete-orphan",
     )
+    local_groups = relationship(
+        "LocalGroup",
+        secondary="local_group_members",
+        back_populates="users",
+    )
     
     @property
     def get_email(self) -> Optional[str]:
@@ -54,6 +62,17 @@ class User(Base):
         if self.encrypted_email:
             return decrypt_secret(self.encrypted_email)
         return self.email
+
+    @property
+    def is_access_expired(self) -> bool:
+        """Return True when local user access period is over."""
+        if self.user_type != UserType.LOCAL:
+            return False
+        if self.is_unlimited_access:
+            return False
+        if not self.access_expires_at:
+            return False
+        return datetime.now(timezone.utc) >= self.access_expires_at
 
 
 
