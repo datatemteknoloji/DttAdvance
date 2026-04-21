@@ -1359,7 +1359,6 @@ async def refresh_token(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Local user access has expired"
             )
-    
     # Create new access token
     auth_service = AuthService(db)
     new_access_token = auth_service.create_token(user)

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
   Box,
   Typography,
@@ -39,7 +39,7 @@ import {
   Tooltip,
 } from '@mui/material';
 import * as ContextMenu from '@radix-ui/react-context-menu';
-import { styled, Theme, useTheme } from '@mui/material/styles';
+import { alpha, styled, Theme, useTheme } from '@mui/material/styles';
 import {
   Add as AddIcon,
   Edit as EditIcon,
@@ -170,12 +170,57 @@ const StyledContextMenuItem = styled(ContextMenu.Item)(({ theme }: { theme: Them
 }));
 
 const IAMModule: React.FC = () => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { user } = useAuth();
   const adminReadOnly = isAdmin(user);
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+
+  /** İşlemler: tek satırda Select + ikonlar; dar ekranda yatay kaydırma ile genişleyebilir (min genişlik sabit). */
+  const usersTableActionsColMinPx = 328;
+  const usersTableStickyActionsHeaderSx = {
+    position: 'sticky' as const,
+    right: 0,
+    zIndex: 4,
+    minWidth: usersTableActionsColMinPx,
+    width: 'auto',
+    boxSizing: 'border-box' as const,
+    backgroundColor: 'primary.main',
+    boxShadow: (th: Theme) => `-8px 0 14px -6px ${alpha(th.palette.common.black, 0.35)}`,
+  };
+  const usersTableStickyActionsBodySx = {
+    position: 'sticky' as const,
+    right: 0,
+    zIndex: 2,
+    minWidth: usersTableActionsColMinPx,
+    width: 'auto',
+    boxSizing: 'border-box' as const,
+    backgroundColor: theme.palette.background.paper,
+    boxShadow: (th: Theme) => `-8px 0 14px -6px ${alpha(th.palette.common.black, isDarkMode ? 0.45 : 0.12)}`,
+    verticalAlign: 'middle' as const,
+  };
+  /** İlk 7 kolon genişlikleri (%); İşlemler ayrı min-width ile büyür */
+  const usersTableColPct = {
+    username: '14%',
+    email: '13%',
+    user_role: '8%',
+    user_type: '8%',
+    groups: '16%',
+    account_status: '11%',
+    host_target: '13%',
+  } as const;
+  /** Smaller chips for Role / User type columns in Users table */
+  const usersTableRoleTypeChipSx = {
+    height: 20,
+    maxHeight: 20,
+    '& .MuiChip-label': {
+      px: 0.65,
+      py: 0,
+      fontSize: '0.6875rem',
+      lineHeight: 1.15,
+    },
+  } as const;
   const [config, setConfig] = useState<ADConfig | null>(null);
   const [allConfigs, setAllConfigs] = useState<ADConfig[]>([]);  // Tüm config'ler (aktif ve inactive)
   const [users, setUsers] = useState<ADUser[]>([]);
@@ -207,7 +252,7 @@ const IAMModule: React.FC = () => {
   const [pageInput, setPageInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [totalUsers, setTotalUsers] = useState(0);
-  const [sortBy, setSortBy] = useState<string>('');
+  const [sortBy, setSortBy] = useState<string>('user_type');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [groupSortBy, setGroupSortBy] = useState<string>('');
   const [groupSortOrder, setGroupSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -238,7 +283,12 @@ const IAMModule: React.FC = () => {
     target: { type: 'user' | 'group'; id: number } | null;
   } | null>(null);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
-  const [contextMenuTarget, setContextMenuTarget] = useState<{ type: 'user' | 'group'; id: number; user_type?: 'ad' | 'local' | 'root' } | null>(null);
+  const [contextMenuTarget, setContextMenuTarget] = useState<{
+    type: 'user' | 'group';
+    id: number;
+    user_type?: 'ad' | 'local' | 'root';
+    groupSource?: 'ad' | 'local';
+  } | null>(null);
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const LONG_PRESS_DURATION = 500;
@@ -249,6 +299,7 @@ const IAMModule: React.FC = () => {
   const [hostPermissionsDialogType, setHostPermissionsDialogType] = useState<'user' | 'group' | null>(null);
   const [hostPermissionsDialogTargetId, setHostPermissionsDialogTargetId] = useState<number | null>(null);
   const [hostPermissionsDialogUserType, setHostPermissionsDialogUserType] = useState<'ad' | 'local' | 'root' | null>(null);
+  const [hostPermissionsDialogGroupSource, setHostPermissionsDialogGroupSource] = useState<'ad' | 'local' | null>(null);
   const [hostPermissions, setHostPermissions] = useState({
     console: true,
     power: false,
@@ -273,6 +324,17 @@ const IAMModule: React.FC = () => {
   } | null>(null);
   const [loadingUserPermissions, setLoadingUserPermissions] = useState(false);
   const itemsPerPage = 5;
+
+  /** Latest AD user sync time across the directory (single summary; table column removed). */
+  const adUsersLatestLastSync = useMemo(() => {
+    const times = allUsers
+      .filter((u) => u.user_type === 'ad')
+      .map((u) => u.last_sync_at)
+      .filter((t): t is string => Boolean(t))
+      .map((t) => new Date(t).getTime());
+    if (times.length === 0) return null;
+    return new Date(Math.max(...times));
+  }, [allUsers]);
   
   // Local User Management
   const [openAddUserDialog, setOpenAddUserDialog] = useState(false);
@@ -288,6 +350,8 @@ const IAMModule: React.FC = () => {
   });
   const [addUserError, setAddUserError] = useState('');
   const [creatingUser, setCreatingUser] = useState(false);
+  /** When false, local group field mirrors username until the user edits the group field. */
+  const addUserGroupFieldTouchedRef = useRef(false);
   const [openEditUserDialog, setOpenEditUserDialog] = useState(false);
   const [editingUser, setEditingUser] = useState<ADUser | null>(null);
   const [editUserFormData, setEditUserFormData] = useState({
@@ -414,6 +478,31 @@ const IAMModule: React.FC = () => {
     setSnackbar({ open: true, message, severity });
   }, []);
 
+  const formatLocalAccountStatus = useCallback(
+    (row: ADUser): string => {
+      if (row.user_type === 'ad') return t('iam.accountStatusNoneExpire');
+      if (row.user_type === 'root') return '—';
+      if (row.user_type !== 'local') return '—';
+      if (row.is_unlimited_access) return t('iam.accountStatusNoneExpire');
+      const exp = row.access_expires_at;
+      if (!exp) return '—';
+      const expDate = new Date(exp);
+      const locale = language === 'tr' ? 'tr-TR' : 'en-GB';
+      const datePart = expDate.toLocaleDateString(locale, {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      });
+      const timePart = expDate.toLocaleTimeString(locale, {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const expired = Date.now() >= expDate.getTime();
+      return `${datePart} ${timePart} · ${expired ? t('iam.accountStatusExpired') : t('iam.accountStatusActive')}`;
+    },
+    [t, language],
+  );
+
   const fetchUsers = useCallback(async () => {
     try {
       // Fetch both AD and local users
@@ -500,36 +589,44 @@ const IAMModule: React.FC = () => {
         });
       }
       
-      // Apply client-side sorting if needed (since we're combining from two sources)
+      // Apply client-side sorting (AD + local combined list)
+      const userTypeRank = (u: ADUser): number => {
+        const t = (u.user_type || 'ad').toLowerCase();
+        if (t === 'local') return 0;
+        if (t === 'root') return 1;
+        return 2; // ad and unknown
+      };
+      const usernameCmp = (a: ADUser, b: ADUser) => {
+        const au = (a.username || '').toLowerCase();
+        const bu = (b.username || '').toLowerCase();
+        return au.localeCompare(bu, undefined, { sensitivity: 'base' });
+      };
+
       if (sortBy) {
         allUsers.sort((a, b) => {
-          let aVal: any = '';
-          let bVal: any = '';
-          
+          let cmp = 0;
+
           if (sortBy === 'username') {
-            aVal = a.username?.toLowerCase() || '';
-            bVal = b.username?.toLowerCase() || '';
+            cmp = usernameCmp(a, b);
           } else if (sortBy === 'user_role') {
-            aVal = a.user_role || '';
-            bVal = b.user_role || '';
+            cmp = (a.user_role || '').localeCompare(b.user_role || '', undefined, { sensitivity: 'base' });
           } else if (sortBy === 'email') {
-            // Handle null/undefined emails - put them at the end
-            aVal = a.email ? a.email.toLowerCase() : 'zzzzzzzzzz';
-            bVal = b.email ? b.email.toLowerCase() : 'zzzzzzzzzz';
+            const ae = a.email ? a.email.toLowerCase() : '';
+            const be = b.email ? b.email.toLowerCase() : '';
+            if (!ae && !be) cmp = 0;
+            else if (!ae) cmp = 1;
+            else if (!be) cmp = -1;
+            else cmp = ae.localeCompare(be, undefined, { sensitivity: 'base' });
           } else if (sortBy === 'user_type') {
-            // Sort by user type: root < local < ad
-            const typeOrder: { [key: string]: number } = { 'root': 0, 'local': 1, 'ad': 2 };
-            const aType = (a.user_type || 'ad').toLowerCase();
-            const bType = (b.user_type || 'ad').toLowerCase();
-            aVal = typeOrder[aType] ?? 2;
-            bVal = typeOrder[bType] ?? 2;
+            cmp = userTypeRank(a) - userTypeRank(b);
+          } else {
+            cmp = 0;
           }
-          
-          if (sortOrder === 'asc') {
-            return aVal > bVal ? 1 : aVal < bVal ? -1 : 0;
-      } else {
-            return aVal < bVal ? 1 : aVal > bVal ? -1 : 0;
+
+          if (cmp !== 0) {
+            return sortOrder === 'desc' ? -cmp : cmp;
           }
+          return usernameCmp(a, b);
         });
       }
       
@@ -669,7 +766,10 @@ const IAMModule: React.FC = () => {
   };
 
   // Touch event handlers for long-press support
-  const handleTouchStart = (e: React.TouchEvent, target: { type: 'user' | 'group'; id: number; user_type?: 'ad' | 'local' | 'root' }) => {
+  const handleTouchStart = (
+    e: React.TouchEvent,
+    target: { type: 'user' | 'group'; id: number; user_type?: 'ad' | 'local' | 'root'; groupSource?: 'ad' | 'local' },
+  ) => {
     const touch = e.touches[0];
     touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
 
@@ -749,7 +849,9 @@ const IAMModule: React.FC = () => {
         handleOpenHostTargetDialogForUser(target.id);
       }
     } else {
-      const group = groups.find((g) => g.id === target.id);
+      const group = groups.find(
+        (g) => g.id === target.id && (target.groupSource ? g.source === target.groupSource : true),
+      );
       if (group) {
         handleOpenHostTargetDialogForGroup(group);
       }
@@ -778,11 +880,22 @@ const IAMModule: React.FC = () => {
       if (target.type === 'user' && !user) {
         console.error(`[handleContextHostAuthorizeFunction] User with id ${target.id} (type: ${target.user_type}) not found in allUsers. Available users:`, allUsers.map(u => `${u.username} (id: ${u.id}, type: ${u.user_type})`));
       }
-      const endpoint = target.type === 'user' 
-        ? (user?.user_type === 'local' 
+      let endpoint: string;
+      if (target.type === 'user') {
+        endpoint =
+          user?.user_type === 'local'
             ? `/iam/local-users/${target.id}/host-permissions`
-            : `/iam/users/${target.id}/host-permissions`)
-        : `/iam/groups/${target.id}/host-permissions`;
+            : `/iam/users/${target.id}/host-permissions`;
+      } else {
+        const g = groups.find(
+          (gr) => gr.id === target.id && (target.groupSource ? gr.source === target.groupSource : true),
+        );
+        if (g?.source === 'local') {
+          showSnackbar(t('iam.localGroupHostPermissionsUnsupported'), 'error');
+          return;
+        }
+        endpoint = `/iam/groups/${target.id}/host-permissions`;
+      }
       const response = await api.get(endpoint);
       if (response.data) {
         setHostPermissions({
@@ -814,6 +927,7 @@ const IAMModule: React.FC = () => {
     setHostPermissionsDialogType(target.type);
     setHostPermissionsDialogTargetId(target.id);
     setHostPermissionsDialogUserType(target.user_type || null);
+    setHostPermissionsDialogGroupSource(target.type === 'group' ? target.groupSource ?? 'ad' : null);
     setHostPermissionsDialogOpen(true);
   };
 
@@ -823,10 +937,15 @@ const IAMModule: React.FC = () => {
     setHostPermissionsDialogType(null);
     setHostPermissionsDialogTargetId(null);
     setHostPermissionsDialogUserType(null);
+    setHostPermissionsDialogGroupSource(null);
   };
 
   const handleSaveHostPermissions = async () => {
     if (!hostPermissionsDialogType || hostPermissionsDialogTargetId == null) return;
+    if (hostPermissionsDialogType === 'group' && hostPermissionsDialogGroupSource === 'local') {
+      showSnackbar(t('iam.localGroupHostPermissionsUnsupported'), 'error');
+      return;
+    }
     try {
       // Always use allUsers (not users) to ensure we get the user regardless of current page
       // Use user_type to ensure we get the correct user (AD vs local can have same ID)
@@ -858,6 +977,7 @@ const IAMModule: React.FC = () => {
       setHostPermissionsDialogType(null);
       setHostPermissionsDialogTargetId(null);
       setHostPermissionsDialogUserType(null);
+      setHostPermissionsDialogGroupSource(null);
     } catch (err: any) {
       const msg = err.response?.data?.detail || t('iam.hostPermissionsUpdateFailed');
       showSnackbar(msg, 'error');
@@ -898,19 +1018,33 @@ const IAMModule: React.FC = () => {
         params.search = groupSearchTerm;
       }
 
-      if (groupSortBy) {
+      if (groupSortBy && groupSortBy !== 'group_source') {
         params.sort_by = groupSortBy;
         params.sort_order = groupSortOrder;
       }
 
-      const requests: Promise<any>[] = [api.get('/iam/local-groups', { params })];
-      if (config) {
-        requests.unshift(api.get('/iam/groups', { params }));
-      }
+      const localReq = api.get('/iam/local-groups', { params });
+      let adGroups: any[] = [];
+      let localGroups: any[] = [];
 
-      const responses = await Promise.all(requests);
-      const adGroups = config ? (responses[0]?.data?.groups || []) : [];
-      const localGroups = config ? (responses[1]?.data?.groups || []) : (responses[0]?.data?.groups || []);
+      if (config) {
+        const settled = await Promise.allSettled([api.get('/iam/groups', { params }), localReq]);
+        if (settled[0].status === 'fulfilled') {
+          adGroups = settled[0].value?.data?.groups || [];
+        } else {
+          console.error('AD groups fetch failed:', settled[0].reason);
+          showSnackbar(t('iam.adGroupsLoadFailed'), 'warning');
+        }
+        if (settled[1].status === 'fulfilled') {
+          localGroups = settled[1].value?.data?.groups || [];
+        } else {
+          console.error('Local groups fetch failed:', settled[1].reason);
+          throw settled[1].reason;
+        }
+      } else {
+        const res = await localReq;
+        localGroups = res?.data?.groups || [];
+      }
 
       const mergedGroups: ADGroup[] = [
         ...adGroups.map((g: any) => ({ ...g, source: 'ad' as const })),
@@ -938,6 +1072,9 @@ const IAMModule: React.FC = () => {
           } else if (groupSortBy === 'last_sync_at') {
             aVal = a.last_sync_at ? new Date(a.last_sync_at).getTime() : 0;
             bVal = b.last_sync_at ? new Date(b.last_sync_at).getTime() : 0;
+          } else if (groupSortBy === 'group_source') {
+            aVal = a.source === 'local' ? 1 : 0;
+            bVal = b.source === 'local' ? 1 : 0;
           }
           if (aVal < bVal) return -1 * sortFactor;
           if (aVal > bVal) return 1 * sortFactor;
@@ -1304,11 +1441,15 @@ const IAMModule: React.FC = () => {
     }
   }, [page, currentTab, allUsers, itemsPerPage]);
 
-  const handleViewMembers = async (groupId: number, groupName: string) => {
+  const handleViewMembers = async (groupId: number, groupName: string, source: 'ad' | 'local' = 'ad') => {
     try {
       setLoadingMembers(true);
       setSelectedGroupName(groupName);
-      const response = await api.get(`/iam/groups/${groupId}/members`);
+      const path =
+        source === 'local'
+          ? `/iam/local-groups/${groupId}/members`
+          : `/iam/groups/${groupId}/members`;
+      const response = await api.get(path);
       setSelectedGroupMembers(response.data);
       setOpenMemberDialog(true);
     } catch (err: any) {
@@ -1378,6 +1519,11 @@ const IAMModule: React.FC = () => {
   };
 
   const handleOpenHostTargetDialogForGroup = (group: ADGroup) => {
+    if (group.source === 'local') {
+      handleCloseContextMenu();
+      showSnackbar(t('iam.localGroupHostTargetsUnsupported'), 'warning');
+      return;
+    }
     // Host target'lar AD'den bağımsız, config kontrolü gerekmez
     handleCloseContextMenu();
     // Diğer dialog'ları kapat
@@ -1455,6 +1601,10 @@ const IAMModule: React.FC = () => {
   };
 
   const handleRemoveGroupHostTarget = async (group: ADGroup, targetName: string) => {
+    if (group.source === 'local') {
+      showSnackbar(t('iam.localGroupHostTargetsUnsupported'), 'warning');
+      return;
+    }
     if (!window.confirm(t('iam.removeGroupHostTargetConfirm', { group: group.group_name, target: targetName }))) {
       return;
     }
@@ -1563,14 +1713,43 @@ const IAMModule: React.FC = () => {
         <Box sx={{ mb: 3, display: 'flex', alignItems: 'center', gap: 2 }}>
           <Alert 
             severity="info" 
-            sx={{ flex: 1, display: 'flex', alignItems: 'center' }}
+            sx={{
+              flex: 1,
+              display: 'flex',
+              alignItems: 'center',
+              '& .MuiAlert-message': { width: '100%' },
+            }}
           >
-            {t('iam.activeConfig', { domain: config.domain, server: config.server, port: config.port })}
-            {certStatus?.ad && config.use_ssl && (
-              <Typography component="span" sx={{ ml: 1, fontWeight: 600, color: 'success.main' }}>
-                - {t('iam.usedSSL')}
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 2,
+                flexWrap: 'wrap',
+                width: '100%',
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
+                {t('iam.activeConfig', { domain: config.domain, server: config.server, port: config.port })}
+                {certStatus?.ad && config.use_ssl && (
+                  <Typography component="span" sx={{ ml: 1, fontWeight: 600, color: 'success.main' }}>
+                    - {t('iam.usedSSL')}
+                  </Typography>
+                )}
+              </Box>
+              <Typography
+                component="span"
+                variant="body2"
+                color="text.secondary"
+                sx={{ whiteSpace: 'nowrap', flexShrink: 0, fontWeight: 500 }}
+              >
+                {t('iam.lastSync')}:{' '}
+                {adUsersLatestLastSync
+                  ? adUsersLatestLastSync.toLocaleString(language === 'en' ? 'en-US' : 'tr-TR')
+                  : '—'}
               </Typography>
-            )}
+            </Box>
           </Alert>
           {isDeveloper(user) && (
             <>
@@ -1652,6 +1831,7 @@ const IAMModule: React.FC = () => {
               variant="contained"
               startIcon={<AddIcon />}
               onClick={() => {
+                addUserGroupFieldTouchedRef.current = false;
                 setOpenAddUserDialog(true);
                 setAddUserError('');
                 setAddUserFormData({
@@ -1671,36 +1851,52 @@ const IAMModule: React.FC = () => {
             </Button>
           </Box>
 
-      <TableContainer 
+      <TableContainer
         component={Paper}
         sx={{
+          width: '100%',
+          maxWidth: '100%',
           overflowX: 'auto',
+          display: 'block',
+          WebkitOverflowScrolling: 'touch',
           '& .MuiTable-root': {
-            minWidth: 650,
-          }
+            width: '100%',
+            minWidth: 'min-content',
+            tableLayout: 'auto',
+          },
         }}
       >
-        <Table>
+        <Table
+          size="small"
+          sx={{
+            width: '100%',
+            tableLayout: 'auto',
+            '& .MuiTableCell-root': {
+              py: 0.5,
+              px: 0.75,
+              verticalAlign: 'middle',
+            },
+          }}
+        >
+          <colgroup>
+            <col style={{ width: usersTableColPct.username }} />
+            <col style={{ width: usersTableColPct.email }} />
+            <col style={{ width: usersTableColPct.user_role }} />
+            <col style={{ width: usersTableColPct.user_type }} />
+            <col style={{ width: usersTableColPct.groups }} />
+            <col style={{ width: usersTableColPct.account_status }} />
+            <col style={{ width: usersTableColPct.host_target }} />
+            <col style={{ minWidth: usersTableActionsColMinPx, width: 'auto' }} />
+          </colgroup>
           <TableHead>
             <TableRow sx={{ backgroundColor: 'primary.main' }}>
-              <TableCell 
+              <TableCell
                 sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
                 onClick={() => handleSort('username')}
               >
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
                   {t('iam.username')}
                   {sortBy === 'username' && (
-                    sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
-                  )}
-                </Box>
-              </TableCell>
-              <TableCell 
-                sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
-                onClick={() => handleSort('display_name')}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
-                  {t('iam.displayName')}
-                  {sortBy === 'display_name' && (
                     sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
                   )}
                 </Box>
@@ -1716,11 +1912,12 @@ const IAMModule: React.FC = () => {
                   )}
                 </Box>
               </TableCell>
-              <TableCell 
-                sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
+              <TableCell
+                align="left"
+                sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600, width: 76 }}
                 onClick={() => handleSort('user_role')}
               >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 1, color: 'primary.contrastText' }}>
                   {t('iam.role')}
                   {sortBy === 'user_role' && (
                     sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
@@ -1728,32 +1925,27 @@ const IAMModule: React.FC = () => {
                 </Box>
               </TableCell>
               <TableCell 
+                align="center"
                 sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
                 onClick={() => handleSort('user_type')}
               >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, color: 'primary.contrastText' }}>
                   {t('iam.userType') || 'User Type'}
                   {sortBy === 'user_type' && (
                     sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
                   )}
                 </Box>
               </TableCell>
-              <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>
+              <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>
                 {t('iam.groupsColumn')}
               </TableCell>
-              <TableCell 
-                sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
-                onClick={() => handleSort('last_sync_at')}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
-                  {t('iam.lastSync')}
-                  {sortBy === 'last_sync_at' && (
-                    sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
-                  )}
-                </Box>
+              <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>
+                {t('iam.accountStatus')}
               </TableCell>
               <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.hostTarget')}</TableCell>
-              <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.actions')}</TableCell>
+              <TableCell align="left" sx={{ ...usersTableStickyActionsHeaderSx, color: 'primary.contrastText', fontWeight: 600 }}>
+                {t('iam.actions')}
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -1778,7 +1970,12 @@ const IAMModule: React.FC = () => {
                   return (
                     <ContextMenuRootAny
                       key={`${user.user_type || 'ad'}_${user.id}`}
-                      open={contextMenuOpen && contextMenuTarget?.type === 'user' && contextMenuTarget?.id === user.id}
+                      open={
+                        contextMenuOpen &&
+                        contextMenuTarget?.type === 'user' &&
+                        contextMenuTarget?.id === user.id &&
+                        contextMenuTarget?.user_type === user.user_type
+                      }
                       onOpenChange={(open: boolean) => {
                         if (open) {
                           setContextMenuTarget({ type: 'user', id: user.id, user_type: user.user_type });
@@ -1797,15 +1994,22 @@ const IAMModule: React.FC = () => {
                           onTouchCancel={handleTouchCancel}
                           sx={{ cursor: 'context-menu' }}
                     >
-                              <TableCell>{user.username}</TableCell>
-                              <TableCell>{user.display_name || '-'}</TableCell>
-                              <TableCell>{user.email || '-'}</TableCell>
-                              <TableCell>
+                              <TableCell sx={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                <Typography variant="body2" noWrap component="span" title={user.username}>
+                                  {user.username}
+                                </Typography>
+                              </TableCell>
+                              <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {user.email || '-'}
+                              </TableCell>
+                              <TableCell align="left" sx={{ width: 76 }}>
                                 <Chip
                                   label={getRoleLabel(user.user_role)}
                                   color={getRoleColor(user.user_role) as any}
                                   size="small"
                                   sx={{
+                                    ...usersTableRoleTypeChipSx,
+                                    width: 'fit-content',
                                     ...(isDarkMode && {
                                       backgroundColor: (user.user_role || 'none').toLowerCase() === 'admin' ? '#d32f2f' : (user.user_role || 'none').toLowerCase() === 'customer' ? '#1976d2' : '#616161',
                                       color: '#ffffff',
@@ -1814,12 +2018,14 @@ const IAMModule: React.FC = () => {
                                   }}
                                 />
                               </TableCell>
-                              <TableCell>
+                              <TableCell align="center">
                                 <Chip
                                   label={user.user_type === 'local' ? 'Local' : user.user_type === 'root' ? 'Root' : 'AD'}
                                   size="small"
                                   color={user.user_type === 'local' ? 'success' : user.user_type === 'root' ? 'error' : 'primary'}
                                   sx={{
+                                    ...usersTableRoleTypeChipSx,
+                                    justifyContent: 'center',
                                     ...(isDarkMode && {
                                       backgroundColor: user.user_type === 'local' ? '#2e7d32' : user.user_type === 'root' ? '#d32f2f' : '#1976d2',
                                       color: '#ffffff',
@@ -1828,14 +2034,14 @@ const IAMModule: React.FC = () => {
                                   }}
                                 />
                               </TableCell>
-                              <TableCell>
+                              <TableCell align="center">
                                 {user.groups && user.groups.length > 0 ? (
                               <Tooltip
                                 title={user.groups.length > 3 ? user.groups.map(g => g.group_name).join(', ') : ''}
                                 arrow
                                 placement="top"
                               >
-                                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center' }}>
+                                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', justifyContent: 'center' }}>
                                   {user.groups.slice(0, 3).map((group) => (
                                       <Chip
                                         key={group.id}
@@ -1843,7 +2049,7 @@ const IAMModule: React.FC = () => {
                                         size="small"
                                         variant="outlined"
                                         sx={{ 
-                                        maxWidth: '150px',
+                                        maxWidth: '100px',
                                           '& .MuiChip-label': {
                                           overflow: 'hidden',
                                           textOverflow: 'ellipsis',
@@ -1869,16 +2075,14 @@ const IAMModule: React.FC = () => {
                                   '-'
                                 )}
                               </TableCell>
-                              <TableCell>
-                                {user.last_sync_at
-                                  ? new Date(user.last_sync_at).toLocaleString('tr-TR')
-                                  : '-'}
+                              <TableCell align="left" sx={{ whiteSpace: 'normal', maxWidth: 200, fontSize: '0.8125rem', lineHeight: 1.35 }}>
+                                {formatLocalAccountStatus(user)}
                               </TableCell>
-                              <TableCell>
+                              <TableCell align="center">
                                 {user.user_role === 'admin' ? (
                                   <Typography variant="body2" sx={{ fontWeight: 600 }}>ALL</Typography>
                                 ) : (
-                                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
                                     {user.host_targets && user.host_targets.length > 0 ? (
                                       user.host_targets.map((ht) => (
                                         <Chip
@@ -1909,37 +2113,67 @@ const IAMModule: React.FC = () => {
                                   </Box>
                                 )}
                               </TableCell>
-                              <TableCell>
-                                <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                                  {user.user_type === 'local' ? (
+                              <TableCell
+                                align="left"
+                                sx={{
+                                  ...usersTableStickyActionsBodySx,
+                                  py: 0.75,
+                                }}
+                              >
+                                <Box
+                                  sx={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'flex-start',
+                                    gap: 0.5,
+                                    flexWrap: 'nowrap',
+                                    whiteSpace: 'nowrap',
+                                    width: 'max-content',
+                                    minWidth: usersTableActionsColMinPx - 24,
+                                  }}
+                                >
+                                  <FormControl
+                                    size="small"
+                                    sx={{
+                                      flex: '0 0 auto',
+                                      minWidth: 122,
+                                      '& .MuiSelect-select': { py: 0.65 },
+                                    }}
+                                  >
+                                    <Select
+                                      value={
+                                        user.user_type === 'local'
+                                          ? (user.user_role || 'none').toLowerCase()
+                                          : user.user_role
+                                      }
+                                      onChange={(e) => handleUpdateRole(user, e.target.value)}
+                                    >
+                                      <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
+                                      <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
+                                      <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+                                    </Select>
+                                  </FormControl>
+                                  <IconButton
+                                    size="small"
+                                    sx={{ flexShrink: 0 }}
+                                    onClick={() => handleViewUserPermissions(user)}
+                                    color="primary"
+                                    title={t('iam.viewUserPermissions')}
+                                  >
+                                    <VisibilityIcon />
+                                  </IconButton>
+                                  {user.user_type === 'local' && (
                                     <>
-                                      <FormControl size="small" sx={{ minWidth: 120 }}>
-                                        <Select
-                                          value={(user.user_role || 'none').toLowerCase()}
-                                          onChange={(e) => handleUpdateRole(user, e.target.value)}
-                                        >
-                                          <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                          <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                          <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                                        </Select>
-                                      </FormControl>
                                       <IconButton
                                         size="small"
-                                        onClick={() => handleViewUserPermissions(user)}
-                                        color="primary"
-                                        title={t('iam.viewUserPermissions')}
-                                      >
-                                        <VisibilityIcon />
-                                      </IconButton>
-                                      <IconButton
-                                        size="small"
+                                        sx={{ flexShrink: 0 }}
                                         onClick={() => {
                                           setEditingUser(user);
                                           setEditUserFormData({
                                             username: user.username,
                                             email: user.email || '',
                                             role: user.user_role || 'none',
-                                            is_active: user.is_active,  // Not used for local users
+                                            is_active: user.is_active,
                                             is_unlimited_access: user.is_unlimited_access ?? false,
                                             access_expires_at: user.access_expires_at
                                               ? new Date(user.access_expires_at).toISOString().slice(0, 16)
@@ -1955,6 +2189,7 @@ const IAMModule: React.FC = () => {
                                       </IconButton>
                                       <IconButton
                                         size="small"
+                                        sx={{ flexShrink: 0 }}
                                         onClick={() => {
                                           setDeletingUser(user);
                                           setOpenDeleteUserDialog(true);
@@ -1964,27 +2199,6 @@ const IAMModule: React.FC = () => {
                                       >
                                         <DeleteIcon />
                                       </IconButton>
-                                    </>
-                                  ) : (
-                                    <>
-                                  <FormControl size="small" sx={{ minWidth: 120 }}>
-                                    <Select
-                                      value={user.user_role}
-                                      onChange={(e) => handleUpdateRole(user, e.target.value)}
-                                    >
-                                      <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                      <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                      <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                                    </Select>
-                                  </FormControl>
-                                  <IconButton
-                                    size="small"
-                                    onClick={() => handleViewUserPermissions(user)}
-                                    color="primary"
-                                    title={t('iam.viewUserPermissions')}
-                                  >
-                                    <VisibilityIcon />
-                                  </IconButton>
                                     </>
                                   )}
                                 </Box>
@@ -2008,9 +2222,23 @@ const IAMModule: React.FC = () => {
                             onClick={handleContextHostAuthorizeFunction}
                             disabled={
                               !contextMenuTarget || (
-                                contextMenuTarget.type === 'user' 
-                                  ? !(allUsers.find(u => u.id === contextMenuTarget.id)?.host_targets?.length ?? 0)
-                                  : !(groups.find(g => g.id === contextMenuTarget.id)?.host_targets?.length ?? 0)
+                                contextMenuTarget.type === 'user'
+                                  ? !(
+                                      allUsers.find(
+                                        (u) =>
+                                          u.id === contextMenuTarget.id &&
+                                          u.user_type === contextMenuTarget.user_type,
+                                      )?.host_targets?.length ?? 0
+                                    )
+                                  : !(
+                                      groups.find(
+                                        (g) =>
+                                          g.id === contextMenuTarget.id &&
+                                          (contextMenuTarget.groupSource
+                                            ? g.source === contextMenuTarget.groupSource
+                                            : true),
+                                      )?.host_targets?.length ?? 0
+                                    )
                               )
                             }
                           >
@@ -2031,29 +2259,38 @@ const IAMModule: React.FC = () => {
                 } else {
                   return (
                     <TableRow key={`${user.user_type || 'ad'}_${user.id}`} hover sx={{ cursor: 'default' }}>
-                      <TableCell>{user.username}</TableCell>
-                      <TableCell>{user.display_name || '-'}</TableCell>
-                      <TableCell>{user.email || '-'}</TableCell>
-                      <TableCell>
+                      <TableCell sx={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <Typography variant="body2" noWrap component="span" title={user.username}>
+                          {user.username}
+                        </Typography>
+                      </TableCell>
+                      <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {user.email || '-'}
+                      </TableCell>
+                      <TableCell align="left" sx={{ width: 76 }}>
                         <Chip
                           label={getRoleLabel(user.user_role)}
                           color={getRoleColor(user.user_role) as any}
                           size="small"
                           sx={{
+                            ...usersTableRoleTypeChipSx,
+                            width: 'fit-content',
                             ...(isDarkMode && {
-                              backgroundColor: user.user_role === 'admin' ? '#d32f2f' : user.user_role === 'customer' ? '#1976d2' : '#616161',
+                              backgroundColor: (user.user_role || 'none').toLowerCase() === 'admin' ? '#d32f2f' : (user.user_role || 'none').toLowerCase() === 'customer' ? '#1976d2' : '#616161',
                               color: '#ffffff',
                               fontWeight: 600,
                             }),
                           }}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell align="center">
                         <Chip
                           label={user.user_type === 'local' ? 'Local' : user.user_type === 'root' ? 'Root' : 'AD'}
                           size="small"
                           color={user.user_type === 'local' ? 'success' : user.user_type === 'root' ? 'error' : 'primary'}
                           sx={{
+                            ...usersTableRoleTypeChipSx,
+                            justifyContent: 'center',
                             ...(isDarkMode && {
                               backgroundColor: user.user_type === 'local' ? '#2e7d32' : user.user_type === 'root' ? '#d32f2f' : '#1976d2',
                               color: '#ffffff',
@@ -2062,14 +2299,14 @@ const IAMModule: React.FC = () => {
                           }}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell align="center">
                         {user.groups && user.groups.length > 0 ? (
                           <Tooltip
                             title={user.groups.length > 3 ? user.groups.map(g => g.group_name).join(', ') : ''}
                             arrow
                             placement="top"
                           >
-                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center' }}>
+                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', justifyContent: 'center' }}>
                               {user.groups.slice(0, 3).map((group) => (
                                 <Chip
                                   key={group.id}
@@ -2077,7 +2314,7 @@ const IAMModule: React.FC = () => {
                                   size="small"
                                   variant="outlined"
                                   sx={{ 
-                                    maxWidth: '150px',
+                                    maxWidth: '100px',
                                     '& .MuiChip-label': {
                                       overflow: 'hidden',
                                       textOverflow: 'ellipsis',
@@ -2103,16 +2340,14 @@ const IAMModule: React.FC = () => {
                           '-'
                         )}
                       </TableCell>
-                      <TableCell>
-                        {user.last_sync_at
-                          ? new Date(user.last_sync_at).toLocaleString('tr-TR')
-                          : '-'}
+                      <TableCell align="left" sx={{ whiteSpace: 'normal', maxWidth: 200, fontSize: '0.8125rem', lineHeight: 1.35 }}>
+                        {formatLocalAccountStatus(user)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell align="center">
                         {user.user_role === 'admin' ? (
                           <Typography variant="body2" sx={{ fontWeight: 600 }}>ALL</Typography>
                         ) : (
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
                             {user.host_targets && user.host_targets.length > 0 ? (
                               user.host_targets.map((ht) => (
                                 <Chip
@@ -2143,82 +2378,102 @@ const IAMModule: React.FC = () => {
                           </Box>
                         )}
                       </TableCell>
-                      <TableCell>
-                        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                                  {user.user_type === 'local' ? (
-                                    <>
-                                      <FormControl size="small" sx={{ minWidth: 120 }}>
-                                        <Select
-                                          value={user.user_role || 'customer'}
-                                          onChange={(e) => handleUpdateRole(user, e.target.value)}
-                                        >
-                                          <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                                          <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                          <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                        </Select>
-                                      </FormControl>
-                                      <IconButton
-                                        size="small"
-                                        onClick={() => handleViewUserPermissions(user)}
-                                        color="primary"
-                                        title={t('iam.viewUserPermissions')}
-                                      >
-                                        <VisibilityIcon />
-                                      </IconButton>
-                                      <IconButton
-                                        size="small"
-                                        onClick={() => {
-                                          setEditingUser(user);
-                                          setEditUserFormData({
-                                            username: user.username,
-                                            email: user.email || '',
-                                            role: user.user_role || 'none',
-                                            is_active: user.is_active,  // Not used for local users
-                                            is_unlimited_access: user.is_unlimited_access ?? false,
-                                            access_expires_at: user.access_expires_at
-                                              ? new Date(user.access_expires_at).toISOString().slice(0, 16)
-                                              : '',
-                                            group_names: (user.groups || []).map((g) => g.group_name).join(', '),
-                                          });
-                                          setOpenEditUserDialog(true);
-                                        }}
-                                        color="info"
-                                        title={t('common.edit') || 'Edit'}
-                                      >
-                                        <EditIcon />
-                                      </IconButton>
-                                      <IconButton
-                                        size="small"
-                                        onClick={() => {
-                                          setDeletingUser(user);
-                                          setOpenDeleteUserDialog(true);
-                                        }}
-                                        color="error"
-                                        title={t('common.delete') || 'Delete'}
-                                      >
-                                        <DeleteIcon />
-                                      </IconButton>
-                                    </>
-                                  ) : (
-                            <>
-                          <FormControl size="small" sx={{ minWidth: 120 }}>
+                      <TableCell
+                        align="left"
+                        sx={{
+                          ...usersTableStickyActionsBodySx,
+                          py: 0.75,
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'flex-start',
+                            gap: 0.5,
+                            flexWrap: 'nowrap',
+                            whiteSpace: 'nowrap',
+                            width: 'max-content',
+                            minWidth: usersTableActionsColMinPx - 24,
+                          }}
+                        >
+                          <FormControl
+                            size="small"
+                            sx={{
+                              flex: '0 0 auto',
+                              minWidth: 122,
+                              '& .MuiSelect-select': { py: 0.65 },
+                            }}
+                          >
                             <Select
-                              value={user.user_role}
+                              value={
+                                user.user_type === 'local'
+                                  ? user.user_role || 'customer'
+                                  : user.user_role
+                              }
                               onChange={(e) => handleUpdateRole(user, e.target.value)}
                             >
-                              <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                              <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                              <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+                              {user.user_type === 'local' ? (
+                                <>
+                                  <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+                                  <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
+                                  <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
+                                </>
+                              ) : (
+                                <>
+                                  <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
+                                  <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
+                                  <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+                                </>
+                              )}
                             </Select>
                           </FormControl>
                           <IconButton
                             size="small"
+                            sx={{ flexShrink: 0 }}
                             onClick={() => handleViewUserPermissions(user)}
                             color="primary"
                             title={t('iam.viewUserPermissions')}
                           >
                             <VisibilityIcon />
                           </IconButton>
+                          {user.user_type === 'local' && (
+                            <>
+                              <IconButton
+                                size="small"
+                                sx={{ flexShrink: 0 }}
+                                onClick={() => {
+                                  setEditingUser(user);
+                                  setEditUserFormData({
+                                    username: user.username,
+                                    email: user.email || '',
+                                    role: user.user_role || 'none',
+                                    is_active: user.is_active,
+                                    is_unlimited_access: user.is_unlimited_access ?? false,
+                                    access_expires_at: user.access_expires_at
+                                      ? new Date(user.access_expires_at).toISOString().slice(0, 16)
+                                      : '',
+                                    group_names: (user.groups || []).map((g) => g.group_name).join(', '),
+                                  });
+                                  setOpenEditUserDialog(true);
+                                }}
+                                color="info"
+                                title={t('common.edit') || 'Edit'}
+                              >
+                                <EditIcon />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                sx={{ flexShrink: 0 }}
+                                onClick={() => {
+                                  setDeletingUser(user);
+                                  setOpenDeleteUserDialog(true);
+                                }}
+                                color="error"
+                                title={t('common.delete') || 'Delete'}
+                              >
+                                <DeleteIcon />
+                              </IconButton>
                             </>
                           )}
                         </Box>
@@ -2305,6 +2560,18 @@ const IAMModule: React.FC = () => {
                       )}
                     </Box>
                   </TableCell>
+                  <TableCell
+                    align="center"
+                    sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
+                    onClick={() => handleGroupSort('group_source')}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, color: 'primary.contrastText' }}>
+                      {t('iam.groupType')}
+                      {groupSortBy === 'group_source' && (
+                        groupSortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
+                      )}
+                    </Box>
+                  </TableCell>
                   <TableCell 
                     sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
                     onClick={() => handleGroupSort('group_role')}
@@ -2346,7 +2613,7 @@ const IAMModule: React.FC = () => {
               <TableBody>
                 {groups.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} align="center">
+                    <TableCell colSpan={8} align="center">
                       {config
                         ? groupSearchTerm
                           ? t('iam.noSearchResults')
@@ -2358,15 +2625,21 @@ const IAMModule: React.FC = () => {
                   groups.map((group) => {
                     const isCustomer = group.group_role === 'customer';
                     const isLocalGroup = group.source === 'local';
+                    const memberSource: 'ad' | 'local' = isLocalGroup ? 'local' : 'ad';
                     
-                    if (isCustomer && !isLocalGroup) {
+                    if (isCustomer) {
                       return (
                         <ContextMenuRootAny
                       key={`${group.source || 'ad'}-${group.id}`}
-                          open={contextMenuOpen && contextMenuTarget?.type === 'group' && contextMenuTarget?.id === group.id}
+                          open={
+                            contextMenuOpen &&
+                            contextMenuTarget?.type === 'group' &&
+                            contextMenuTarget?.id === group.id &&
+                            (contextMenuTarget?.groupSource ?? 'ad') === (group.source ?? 'ad')
+                          }
                           onOpenChange={(open: boolean) => {
                             if (open) {
-                              setContextMenuTarget({ type: 'group', id: group.id });
+                              setContextMenuTarget({ type: 'group', id: group.id, groupSource: group.source });
                               setContextMenuOpen(true);
                             } else {
                               handleCloseContextMenu();
@@ -2376,24 +2649,29 @@ const IAMModule: React.FC = () => {
                           <ContextMenu.Trigger asChild>
                             <TableRow
                               hover
-                              onTouchStart={(e) => handleTouchStart(e, { type: 'group', id: group.id })}
+                              onTouchStart={(e) =>
+                                handleTouchStart(e, { type: 'group', id: group.id, groupSource: group.source })
+                              }
                               onTouchMove={handleTouchMove}
                               onTouchEnd={handleTouchEnd}
                               onTouchCancel={handleTouchCancel}
                               sx={{ cursor: 'context-menu' }}
                     >
-                        <TableCell>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            <span>{group.group_name}</span>
-                            <Chip size="small" label={isLocalGroup ? 'Local' : 'AD'} />
-                          </Box>
+                        <TableCell>{group.group_name}</TableCell>
+                        <TableCell align="center">
+                          <Chip
+                            size="small"
+                            label={isLocalGroup ? t('iam.groupTypeLocal') : t('iam.groupTypeAd')}
+                            sx={{ justifyContent: 'center' }}
+                          />
                         </TableCell>
-                        <TableCell>
+                        <TableCell align="center">
                           <Chip
                             label={getRoleLabel(group.group_role)}
                             color={getRoleColor(group.group_role) as any}
                             size="small"
                             sx={{
+                              justifyContent: 'center',
                               ...(isDarkMode && {
                                 backgroundColor: group.group_role === 'admin' ? '#d32f2f' : group.group_role === 'customer' ? '#1976d2' : '#616161',
                                 color: '#ffffff',
@@ -2402,14 +2680,14 @@ const IAMModule: React.FC = () => {
                             }}
                           />
                         </TableCell>
-                        <TableCell>{group.member_count}</TableCell>
-                        <TableCell>
+                        <TableCell align="center">{group.member_count}</TableCell>
+                        <TableCell align="center">
                           {group.last_sync_at
                             ? new Date(group.last_sync_at).toLocaleString('tr-TR')
                             : '-'}
                         </TableCell>
-                        <TableCell>
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                        <TableCell align="center">
+                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
                             {group.host_targets && group.host_targets.length > 0 ? (
                               group.host_targets.map((ht) => (
                                 <Chip
@@ -2439,7 +2717,7 @@ const IAMModule: React.FC = () => {
                             )}
                           </Box>
                         </TableCell>
-                        <TableCell>
+                        <TableCell align="center">
                           <FormControl size="small" sx={{ minWidth: 120 }}>
                             <Select
                               value={group.group_role}
@@ -2452,12 +2730,11 @@ const IAMModule: React.FC = () => {
                             </Select>
                           </FormControl>
                         </TableCell>
-                        <TableCell>
+                        <TableCell align="center">
                           <IconButton
                             size="small"
-                            onClick={() => handleViewMembers(group.id, group.group_name)}
+                            onClick={() => handleViewMembers(group.id, group.group_name, memberSource)}
                             color="primary"
-                            disabled={isLocalGroup}
                           >
                             <VisibilityIcon />
                           </IconButton>
@@ -2481,9 +2758,23 @@ const IAMModule: React.FC = () => {
                                 onClick={handleContextHostAuthorizeFunction}
                                 disabled={
                                   !contextMenuTarget || (
-                                    contextMenuTarget.type === 'user' 
-                                      ? !(allUsers.find(u => u.id === contextMenuTarget.id)?.host_targets?.length ?? 0)
-                                      : !(groups.find(g => g.id === contextMenuTarget.id)?.host_targets?.length ?? 0)
+                                    contextMenuTarget.type === 'user'
+                                      ? !(
+                                          allUsers.find(
+                                            (u) =>
+                                              u.id === contextMenuTarget.id &&
+                                              u.user_type === contextMenuTarget.user_type,
+                                          )?.host_targets?.length ?? 0
+                                        )
+                                      : !(
+                                          groups.find(
+                                            (g) =>
+                                              g.id === contextMenuTarget.id &&
+                                              (contextMenuTarget.groupSource
+                                                ? g.source === contextMenuTarget.groupSource
+                                                : true),
+                                          )?.host_targets?.length ?? 0
+                                        )
                                   )
                                 }
                               >
@@ -2504,18 +2795,20 @@ const IAMModule: React.FC = () => {
                     } else {
                       return (
                         <TableRow key={`${group.source || 'ad'}-${group.id}`} hover sx={{ cursor: 'default' }}>
-                          <TableCell>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                              <span>{group.group_name}</span>
-                              <Chip size="small" label={isLocalGroup ? 'Local' : 'AD'} />
-                            </Box>
+                          <TableCell>{group.group_name}</TableCell>
+                          <TableCell align="center">
+                            <Chip
+                              size="small"
+                              label={isLocalGroup ? t('iam.groupTypeLocal') : t('iam.groupTypeAd')}
+                            />
                           </TableCell>
-                          <TableCell>
+                          <TableCell align="center">
                             <Chip
                               label={getRoleLabel(group.group_role)}
                               color={getRoleColor(group.group_role) as any}
                               size="small"
                               sx={{
+                                justifyContent: 'center',
                                 ...(isDarkMode && {
                                   backgroundColor: group.group_role === 'admin' ? '#d32f2f' : group.group_role === 'customer' ? '#1976d2' : '#616161',
                                   color: '#ffffff',
@@ -2524,14 +2817,14 @@ const IAMModule: React.FC = () => {
                               }}
                             />
                           </TableCell>
-                          <TableCell>{group.member_count}</TableCell>
-                          <TableCell>
+                          <TableCell align="center">{group.member_count}</TableCell>
+                          <TableCell align="center">
                             {group.last_sync_at
                               ? new Date(group.last_sync_at).toLocaleString('tr-TR')
                               : '-'}
                           </TableCell>
                           <TableCell>
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
                             {group.host_targets && group.host_targets.length > 0 ? (
                               group.host_targets.map((ht) => (
                                 <Chip
@@ -2561,7 +2854,7 @@ const IAMModule: React.FC = () => {
                               )}
                             </Box>
                           </TableCell>
-                          <TableCell>
+                          <TableCell align="center">
                             <FormControl size="small" sx={{ minWidth: 120 }}>
                               <Select
                                 value={group.group_role}
@@ -2574,12 +2867,11 @@ const IAMModule: React.FC = () => {
                               </Select>
                             </FormControl>
                           </TableCell>
-                          <TableCell>
+                          <TableCell align="center">
                             <IconButton
                               size="small"
-                              onClick={() => handleViewMembers(group.id, group.group_name)}
+                              onClick={() => handleViewMembers(group.id, group.group_name, memberSource)}
                               color="primary"
-                              disabled={isLocalGroup}
                             >
                               <VisibilityIcon />
                             </IconButton>
@@ -3908,6 +4200,7 @@ const IAMModule: React.FC = () => {
       <Dialog
         open={openAddUserDialog}
         onClose={() => {
+          addUserGroupFieldTouchedRef.current = false;
           setOpenAddUserDialog(false);
           setAddUserError('');
           setAddUserFormData({
@@ -3935,7 +4228,14 @@ const IAMModule: React.FC = () => {
             fullWidth
             label={t('iam.username')}
             value={addUserFormData.username}
-            onChange={(e) => setAddUserFormData({ ...addUserFormData, username: e.target.value })}
+            onChange={(e) => {
+              const v = e.target.value;
+              setAddUserFormData((prev) => ({
+                ...prev,
+                username: v,
+                ...(!addUserGroupFieldTouchedRef.current ? { group_names: v } : {}),
+              }));
+            }}
             margin="normal"
             required
           />
@@ -3988,12 +4288,12 @@ const IAMModule: React.FC = () => {
                 })}
               />
             }
-            label={t('iam.unlimitedAccess') || 'Süresiz Yetki'}
+            label={t('iam.noneExpire')}
           />
           {!addUserFormData.is_unlimited_access && (
             <TextField
               fullWidth
-              label={t('iam.accessExpiresAt') || 'Yetki Bitiş Tarihi'}
+              label={t('iam.accessExpiresAt')}
               type="datetime-local"
               value={addUserFormData.access_expires_at}
               onChange={(e) => setAddUserFormData({ ...addUserFormData, access_expires_at: e.target.value })}
@@ -4004,15 +4304,20 @@ const IAMModule: React.FC = () => {
           )}
           <TextField
             fullWidth
-            label={t('iam.localGroups') || 'Local Groups (comma separated)'}
+            label={t('iam.localGroups')}
             value={addUserFormData.group_names}
-            onChange={(e) => setAddUserFormData({ ...addUserFormData, group_names: e.target.value })}
+            onChange={(e) => {
+              addUserGroupFieldTouchedRef.current = true;
+              setAddUserFormData({ ...addUserFormData, group_names: e.target.value });
+            }}
             margin="normal"
-            placeholder="example-group, ops-team"
+            placeholder={t('iam.localGroupsPlaceholder')}
+            helperText={t('iam.localGroupsHelper')}
           />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => {
+            addUserGroupFieldTouchedRef.current = false;
             setOpenAddUserDialog(false);
             setAddUserError('');
             setAddUserFormData({
@@ -4043,7 +4348,7 @@ const IAMModule: React.FC = () => {
                 return;
               }
               if (!addUserFormData.is_unlimited_access && !addUserFormData.access_expires_at) {
-                setAddUserError(t('iam.accessExpiresAtRequired') || 'Access expiration date is required');
+                setAddUserError(t('iam.accessExpiresAtRequired'));
                 return;
               }
               setCreatingUser(true);
@@ -4061,6 +4366,7 @@ const IAMModule: React.FC = () => {
                 };
                 await api.post('/iam/local-users', payload);
                 showSnackbar(t('iam.userCreated') || 'User created successfully', 'success');
+                addUserGroupFieldTouchedRef.current = false;
                 setOpenAddUserDialog(false);
                 setAddUserFormData({
                   username: '',
@@ -4148,12 +4454,12 @@ const IAMModule: React.FC = () => {
                 })}
               />
             }
-            label={t('iam.unlimitedAccess') || 'Süresiz Yetki'}
+            label={t('iam.noneExpire')}
           />
           {!editUserFormData.is_unlimited_access && (
             <TextField
               fullWidth
-              label={t('iam.accessExpiresAt') || 'Yetki Bitiş Tarihi'}
+              label={t('iam.accessExpiresAt')}
               type="datetime-local"
               value={editUserFormData.access_expires_at}
               onChange={(e) => setEditUserFormData({ ...editUserFormData, access_expires_at: e.target.value })}
@@ -4164,11 +4470,12 @@ const IAMModule: React.FC = () => {
           )}
           <TextField
             fullWidth
-            label={t('iam.localGroups') || 'Local Groups (comma separated)'}
+            label={t('iam.localGroups')}
             value={editUserFormData.group_names}
             onChange={(e) => setEditUserFormData({ ...editUserFormData, group_names: e.target.value })}
             margin="normal"
-            placeholder="example-group, ops-team"
+            placeholder={t('iam.localGroupsPlaceholder')}
+            helperText={t('iam.localGroupsHelper')}
           />
           {/* Active checkbox - Only show for AD users, not for local users */}
           {editingUser && editingUser.user_type !== 'local' && (
@@ -4204,7 +4511,7 @@ const IAMModule: React.FC = () => {
               if (!editingUser) return;
               try {
                 if (!editUserFormData.is_unlimited_access && !editUserFormData.access_expires_at) {
-                  showSnackbar(t('iam.accessExpiresAtRequired') || 'Access expiration date is required', 'error');
+                  showSnackbar(t('iam.accessExpiresAtRequired'), 'error');
                   return;
                 }
                 const payload = {

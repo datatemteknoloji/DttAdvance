@@ -1,7 +1,8 @@
 from sqlalchemy.orm import Session
 from typing import Optional, List, Dict, Any
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from app.models.user import User, UserRole, UserType
+from app.models.iam_settings import IAMSettings
 from app.models.local_group import LocalGroup
 from app.repositories.user_repository import UserRepository
 from app.repositories.ad_repository import ADUserRepository
@@ -165,8 +166,14 @@ class UserService:
         if access_expires_at is not None:
             if access_expires_at.tzinfo is None:
                 access_expires_at = access_expires_at.replace(tzinfo=timezone.utc)
-            if access_expires_at <= datetime.now(timezone.utc):
-                raise ValueError("Access expiration date must be in the future")
+            now = datetime.now(timezone.utc)
+            old_ae = user.access_expires_at
+            if old_ae is not None and old_ae.tzinfo is None:
+                old_ae = old_ae.replace(tzinfo=timezone.utc)
+            # Allow keeping an already-expired date unchanged (other fields edited); new date must be future
+            if access_expires_at <= now:
+                if old_ae is None or abs((access_expires_at - old_ae).total_seconds()) > 2:
+                    raise ValueError("Access expiration date must be in the future")
             user.access_expires_at = access_expires_at
 
         if user.user_type == UserType.LOCAL and not user.is_unlimited_access and not user.access_expires_at:
@@ -196,7 +203,66 @@ class UserService:
         deleted = self.user_repo.delete(user_id)
         if deleted:
             logger.info(f"Local user deleted: {username} (id: {user_id})")
+            self._delete_orphan_local_groups()
         return deleted
+
+    @staticmethod
+    def get_purge_grace_days(db: Session) -> int:
+        row = (
+            db.query(IAMSettings)
+            .filter(IAMSettings.key == "local_user_expire_purge_grace_days")
+            .first()
+        )
+        if row:
+            v = row.get_typed_value()
+            if isinstance(v, int) and v >= 1:
+                return min(v, 3650)
+        return 7
+
+    def _delete_orphan_local_groups(self) -> int:
+        """Remove local groups that have no members after a user was deleted."""
+        removed = 0
+        for g in self.db.query(LocalGroup).all():
+            if not g.users:
+                self.db.delete(g)
+                removed += 1
+        if removed:
+            self.db.commit()
+            logger.info(f"Removed {removed} empty local group(s)")
+        return removed
+
+    def list_local_users_pending_purge_within_hours(self, hours: int = 24) -> List[Dict[str, Any]]:
+        """Local users locked (expired) whose purge time falls within the next `hours` (for admin alerts)."""
+        grace = self.get_purge_grace_days(self.db)
+        now = datetime.now(timezone.utc)
+        end = now + timedelta(hours=hours)
+        out: List[Dict[str, Any]] = []
+        users = (
+            self.db.query(User)
+            .filter(
+                User.user_type == UserType.LOCAL,
+                User.is_unlimited_access.is_(False),
+                User.access_expires_at.isnot(None),
+            )
+            .all()
+        )
+        for u in users:
+            ae = u.access_expires_at
+            if ae is None:
+                continue
+            if ae.tzinfo is None:
+                ae = ae.replace(tzinfo=timezone.utc)
+            purge_at = ae + timedelta(days=grace)
+            if purge_at > now and purge_at <= end:
+                out.append(
+                    {
+                        "id": u.id,
+                        "username": u.username,
+                        "access_expires_at": ae.isoformat(),
+                        "purge_at": purge_at.isoformat(),
+                    }
+                )
+        return out
 
     def reset_password(self, user_id: int, new_password: str) -> bool:
         """Reset password for a local user (admin only)"""
@@ -401,22 +467,27 @@ class UserService:
         }
 
     def cleanup_expired_local_users(self) -> int:
-        """Delete local users whose access period has ended."""
+        """Delete local users after access expiry + purge grace days (Settings / IAM)."""
+        grace = self.get_purge_grace_days(self.db)
         now = datetime.now(timezone.utc)
-        users = (
+        candidates = (
             self.db.query(User)
             .filter(
                 User.user_type == UserType.LOCAL,
                 User.is_unlimited_access.is_(False),
                 User.access_expires_at.isnot(None),
-                User.access_expires_at <= now,
             )
             .all()
         )
         deleted_count = 0
-        for user in users:
-            if self.delete_local_user(user.id):
-                deleted_count += 1
+        for user in candidates:
+            ae = user.access_expires_at
+            if ae.tzinfo is None:
+                ae = ae.replace(tzinfo=timezone.utc)
+            purge_at = ae + timedelta(days=grace)
+            if purge_at <= now:
+                if self.delete_local_user(user.id):
+                    deleted_count += 1
         return deleted_count
 
     def _sync_local_user_groups(self, user: User, group_names: List[str]) -> None:

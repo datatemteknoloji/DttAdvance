@@ -51,6 +51,11 @@ const Settings: React.FC = () => {
   const [isoUploadSuccess, setIsoUploadSuccess] = useState('');
   const [isoUploadError, setIsoUploadError] = useState('');
 
+  const [purgeGraceDays, setPurgeGraceDays] = useState(7);
+  const [purgeGraceLoading, setPurgeGraceLoading] = useState(false);
+  const [purgeGraceSuccess, setPurgeGraceSuccess] = useState('');
+  const [purgeGraceError, setPurgeGraceError] = useState('');
+
 
   useEffect(() => {
     // Settings sayfasına gelirken önceki path'i kaydet
@@ -101,6 +106,11 @@ const Settings: React.FC = () => {
       const isoUploadRes = await api.get('/settings/iso-upload-max-size');
       if (isoUploadRes.data?.max_size_gb) {
         setIsoUploadMaxSizeGB(isoUploadRes.data.max_size_gb);
+      }
+
+      const graceRes = await api.get('/settings/local-user-expire-purge-grace-days');
+      if (graceRes.data?.grace_days != null) {
+        setPurgeGraceDays(graceRes.data.grace_days);
       }
     } catch (error) {
       console.error('Failed to load settings:', error);
@@ -200,6 +210,28 @@ const Settings: React.FC = () => {
       setIsoUploadError(error.response?.data?.detail || t('settings.isoUploadSizeSaveFailed'));
     } finally {
       setIsoUploadLoading(false);
+    }
+  };
+
+  const handlePurgeGraceSave = async () => {
+    setPurgeGraceError('');
+    setPurgeGraceSuccess('');
+
+    if (purgeGraceDays < 1 || purgeGraceDays > 3650) {
+      setPurgeGraceError(t('settings.localUserPurgeGraceRangeError'));
+      return;
+    }
+
+    setPurgeGraceLoading(true);
+    try {
+      await api.post('/settings/local-user-expire-purge-grace-days', {
+        grace_days: purgeGraceDays,
+      });
+      setPurgeGraceSuccess(t('settings.localUserPurgeGraceSaved'));
+    } catch (error: any) {
+      setPurgeGraceError(error.response?.data?.detail || t('settings.localUserPurgeGraceSaveFailed'));
+    } finally {
+      setPurgeGraceLoading(false);
     }
   };
 
@@ -373,6 +405,52 @@ const Settings: React.FC = () => {
             disabled={vmListRefreshLoading}
           >
             {vmListRefreshLoading ? <CircularProgress size={24} /> : t('settings.save')}
+          </Button>
+        </Box>
+      </Paper>
+
+      {/* Local user purge grace (expire timer) */}
+      <Paper
+        sx={{
+          p: 3,
+          mb: 3,
+          bgcolor: theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.background.paper,
+          border: `1px solid ${theme.palette.mode === 'dark' ? theme.palette.grey[700] : theme.palette.grey[300]}`,
+        }}
+      >
+        <Typography variant="h6" gutterBottom>
+          {t('settings.localUserPurgeGrace')}
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {t('settings.localUserPurgeGraceDescription')}
+        </Typography>
+
+        {purgeGraceError && (
+          <Alert severity="error" sx={{ mb: 2 }} onClose={() => setPurgeGraceError('')}>
+            {purgeGraceError}
+          </Alert>
+        )}
+        {purgeGraceSuccess && (
+          <Alert severity="success" sx={{ mb: 2 }} onClose={() => setPurgeGraceSuccess('')}>
+            {purgeGraceSuccess}
+          </Alert>
+        )}
+
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, maxWidth: 400 }}>
+          <TextField
+            label={t('settings.localUserPurgeGraceDays')}
+            type="number"
+            value={purgeGraceDays}
+            onChange={(e) => setPurgeGraceDays(parseInt(e.target.value, 10) || 7)}
+            inputProps={{ min: 1, max: 3650 }}
+            sx={{ flex: 1 }}
+          />
+          <Button
+            variant="contained"
+            onClick={handlePurgeGraceSave}
+            disabled={purgeGraceLoading || adminReadOnly}
+          >
+            {purgeGraceLoading ? <CircularProgress size={24} /> : t('settings.save')}
           </Button>
         </Box>
       </Paper>

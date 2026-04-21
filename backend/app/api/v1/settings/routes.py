@@ -1326,6 +1326,52 @@ async def update_token_settings(
     return {"message": "Token settings updated successfully"}
 
 
+# Local user purge grace (days after access expiry before account deletion)
+
+class LocalUserPurgeGraceResponse(BaseModel):
+    grace_days: int
+
+
+class LocalUserPurgeGraceRequest(BaseModel):
+    grace_days: int = Field(..., ge=1, le=3650, description="Days after access expiry before locked local user is deleted")
+
+
+@router.get("/local-user-expire-purge-grace-days", response_model=LocalUserPurgeGraceResponse)
+async def get_local_user_purge_grace_days(
+    current_user: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Days to wait after access expiry before permanently deleting a local user."""
+    from app.services.user_service import UserService
+
+    return LocalUserPurgeGraceResponse(grace_days=UserService.get_purge_grace_days(db))
+
+
+@router.post("/local-user-expire-purge-grace-days")
+async def set_local_user_purge_grace_days(
+    request: LocalUserPurgeGraceRequest,
+    current_user: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Set purge grace days (days after access lock before permanent deletion)."""
+    setting = db.query(IAMSettings).filter(IAMSettings.key == "local_user_expire_purge_grace_days").first()
+    if not setting:
+        setting = IAMSettings(
+            key="local_user_expire_purge_grace_days",
+            value_type="integer",
+            description="Days after access expiry before a locked local user is permanently deleted",
+        )
+        db.add(setting)
+    setting.set_typed_value(request.grace_days)
+    db.commit()
+    logger.info(
+        "local_user_expire_purge_grace_days updated by %s to %s",
+        current_user.username,
+        request.grace_days,
+    )
+    return {"message": "Purge grace days updated", "grace_days": request.grace_days}
+
+
 # ISO Upload Settings Endpoints
 
 class ISOUploadMaxSizeResponse(BaseModel):

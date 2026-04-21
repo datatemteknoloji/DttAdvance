@@ -65,7 +65,7 @@ class AuthService:
                     if expires_at <= datetime.now(timezone.utc):
                         logger.warning("login_failed", reason="local_user_access_expired", username=username, type="local")
                         return None
-                
+
                 # Eğer role "none" ise giriş yapamaz
                 if user.role == UserRole.NONE:
                     logger.warning("login_failed", reason="local_user_no_role", username=username, type="local")

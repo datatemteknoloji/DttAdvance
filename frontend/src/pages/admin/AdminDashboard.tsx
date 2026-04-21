@@ -65,6 +65,8 @@ import ProfileDialog from '../../components/ProfileDialog';
 import HelpMenu from '../../components/HelpMenu';
 import { requiresLicenseRecovery } from '../../utils/licenseRecovery';
 
+const ADMIN_PURGE_DIGEST_CHECK_KEY = 'adminPurgeDigestChecked';
+
 // Logo dosyası public/assets klasöründe olmalı
 const logoImage = '/assets/datatem-logo.png';
 
@@ -228,6 +230,43 @@ const AdminDashboard: React.FC = () => {
       clearInterval(interval);
     };
   }, []);
+
+  useEffect(() => {
+    if (!user || !token) return;
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      if (localStorage.getItem(ADMIN_PURGE_DIGEST_CHECK_KEY) === today) return;
+    } catch {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get('/iam/local-users/pending-purge-soon', { params: { hours: 24 } });
+        if (cancelled) return;
+        try {
+          localStorage.setItem(ADMIN_PURGE_DIGEST_CHECK_KEY, today);
+        } catch {
+          /* ignore */
+        }
+        const list = res.data?.users ?? [];
+        if (list.length === 0) return;
+        const names = list.map((u: { username: string }) => u.username).join(', ');
+        const message = t('dashboard.pendingLocalUserPurge', { count: list.length, names });
+        setSnackbarHistory((prev) => [
+          { message, severity: 'warning' as const, timestamp: new Date() },
+          ...prev,
+        ]);
+      } catch (e) {
+        console.error('pending purge digest:', e);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, token, t]);
   
   // Connection status hook - health check 1 dakikada bir
   const { disconnectedCount } = useConnectionStatus();

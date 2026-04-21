@@ -1031,6 +1031,44 @@ class UserVMPermissionsResponseWithRole(BaseModel):
     vms: Optional[List[VMPermissionInfo]] = None
 
 
+class PendingPurgeUserItem(BaseModel):
+    id: int
+    username: str
+    access_expires_at: str
+    purge_at: str
+
+
+class PendingPurgeSoonResponse(BaseModel):
+    users: List[PendingPurgeUserItem]
+    grace_days: int
+    hours: int
+
+
+@router.get("/local-users/pending-purge-soon", response_model=PendingPurgeSoonResponse)
+async def list_local_users_pending_purge_soon(
+    hours: int = Query(24, ge=1, le=168),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Local users who will be permanently deleted within the next `hours` (after access lock + grace)."""
+    user_service = UserService(db)
+    grace = UserService.get_purge_grace_days(db)
+    raw = user_service.list_local_users_pending_purge_within_hours(hours=hours)
+    return PendingPurgeSoonResponse(
+        users=[
+            PendingPurgeUserItem(
+                id=u["id"],
+                username=u["username"],
+                access_expires_at=u["access_expires_at"],
+                purge_at=u["purge_at"],
+            )
+            for u in raw
+        ],
+        grace_days=grace,
+        hours=hours,
+    )
+
+
 @router.post("/local-users", response_model=LocalUserResponse, status_code=status.HTTP_201_CREATED)
 async def create_local_user(
     request: LocalUserCreateRequest,
@@ -1722,6 +1760,45 @@ async def get_local_groups(
         page_size=limit,
         total_pages=total_pages,
     )
+
+
+@router.get("/local-groups/{group_id}/members", response_model=List[ADUserResponse])
+async def get_local_group_members(
+    group_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Local group members (local users linked via local_group_members)."""
+    from sqlalchemy.orm import joinedload
+
+    group = (
+        db.query(LocalGroup)
+        .options(joinedload(LocalGroup.users))
+        .filter(LocalGroup.id == group_id)
+        .first()
+    )
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+
+    result: List[ADUserResponse] = []
+    for m in group.users or []:
+        if m.user_type != UserType.LOCAL:
+            continue
+        result.append(
+            ADUserResponse(
+                id=m.id,
+                username=m.username,
+                email=m.get_email,
+                display_name=None,
+                user_role=m.role.value.lower(),
+                is_active=m.is_active,
+                last_sync_at=None,
+                groups=[],
+                host_targets=[],
+                user_type="local",
+            )
+        )
+    return result
 
 
 @router.delete("/local-groups/{group_id}")
@@ -2543,7 +2620,7 @@ async def sync_ad_groups(
 @router.get("/groups", response_model=ADGroupListResponse)
 async def get_ad_groups(
     skip: int = Query(0, ge=0),
-    limit: int = Query(5, ge=1, le=100),
+    limit: int = Query(5, ge=1, le=500),
     search: Optional[str] = Query(None, description="Search in group_name"),
     sort_by: Optional[str] = Query(None, description="Sort by: group_name, group_role, member_count, last_sync_at"),
     sort_order: Optional[str] = Query("asc", description="Sort order: asc or desc"),
