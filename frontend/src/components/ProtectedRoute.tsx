@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../services/auth';
 import { CircularProgress, Box } from '@mui/material';
+import { TOKEN_STALE_CHECK_MS } from '../config/appTimers';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -37,14 +38,13 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requiredRole 
       }
     };
 
-    // Check immediately
     checkToken();
 
-    // Check periodically (every 500ms) for same-tab changes
-    const interval = setInterval(checkToken, 500);
+    const onFocus = () => checkToken();
+    window.addEventListener('focus', onFocus);
 
-    // Listen for storage events (cross-tab synchronization) - only for localStorage (token)
-    // Note: sessionStorage doesn't trigger storage events, so we check it directly in checkToken
+    const interval = setInterval(checkToken, TOKEN_STALE_CHECK_MS);
+
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'token') {
         setStoredToken(e.newValue);
@@ -54,6 +54,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requiredRole 
 
     return () => {
       clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('storage', handleStorageChange);
     };
   }, [storedToken, loginInProgress]);

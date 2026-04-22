@@ -3,6 +3,8 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import api from './api';
 import { requiresLicenseRecovery } from '../utils/licenseRecovery';
+import { TOKEN_STALE_CHECK_MS } from '../config/appTimers';
+import { devLog } from '../utils/devLog';
 
 // Determine API base URL dynamically (same logic as api.ts)
 const getApiBaseUrl = (): string => {
@@ -68,10 +70,10 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
             axios.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
           } else {
             // Token removed from localStorage
-            console.log('Token removed from localStorage (storage event), clearing state and redirecting to login');
+            devLog('Token removed from localStorage (storage event), clearing state and redirecting to login');
             // CRITICAL: Set skipAutoSSO flag FIRST
             sessionStorage.setItem('skipAutoSSO', 'true');
-            console.log('skipAutoSSO flag set to prevent SSO auto-login (storage event)');
+            devLog('skipAutoSSO flag set to prevent SSO auto-login (storage event)');
             setToken(null);
             setUser(null);
             delete axios.defaults.headers.common['Authorization'];
@@ -105,7 +107,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       // Also handles the case where login just completed and we navigated to dashboard
       if (storedToken && !token) {
         // Token exists in localStorage but not in state - update state
-        console.log('[Auth] Token exists in localStorage but not in state, updating state');
+        devLog('[Auth] Token exists in localStorage but not in state, updating state');
         setToken(storedToken);
         axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
         return;
@@ -114,7 +116,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       // CRITICAL: If login is in progress, don't delete token even if state is null
       // This prevents race condition where checkToken runs before state is updated after login
       if (loginInProgress && storedToken) {
-        console.log('[Auth] Login in progress, token exists in localStorage, keeping token');
+        devLog('[Auth] Login in progress, token exists in localStorage, keeping token');
         // Update state if needed
         if (!token) {
           setToken(storedToken);
@@ -126,7 +128,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       // CRITICAL: If both token and storedToken exist but are different, update state (don't delete)
       // This handles the case where token was updated (e.g., refresh token)
       if (storedToken && token && storedToken !== token) {
-        console.log('Token in localStorage differs from state, updating state');
+        devLog('Token in localStorage differs from state, updating state');
             setToken(storedToken);
             axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
         return;
@@ -136,12 +138,12 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       // Don't remove token if it exists in localStorage but state is null (state will be updated above)
       if (!storedToken && token) {
           // Token removed from localStorage
-          console.log('Token removed from localStorage, clearing state and redirecting to login');
+          devLog('Token removed from localStorage, clearing state and redirecting to login');
           
           // CRITICAL: Set skipAutoSSO flag FIRST, synchronously, before any async operations
           // This prevents race condition where LoginPage mounts and SSO check runs before flag is set
           sessionStorage.setItem('skipAutoSSO', 'true');
-          console.log('skipAutoSSO flag set to prevent SSO auto-login');
+          devLog('skipAutoSSO flag set to prevent SSO auto-login');
           
           setToken(null);
           setUser(null);
@@ -157,11 +159,14 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
     // Check immediately
     checkToken();
 
-    // Check periodically (every 500ms) for same-tab changes
-    const interval = setInterval(checkToken, 500);
+    const onFocus = () => checkToken();
+    window.addEventListener('focus', onFocus);
+
+    const interval = setInterval(checkToken, TOKEN_STALE_CHECK_MS);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('focus', onFocus);
       clearInterval(interval);
     };
   }, [token, navigate]);
@@ -182,13 +187,13 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
           fetchUser();
         } else if (currentPath === '/login' && !loginInProgress) {
           // On login page but login is not in progress - clear token (user may have deleted it)
-          console.log('Token exists in state but on login page and login not in progress, clearing state');
+          devLog('Token exists in state but on login page and login not in progress, clearing state');
           setToken(null);
           setUser(null);
           delete axios.defaults.headers.common['Authorization'];
         } else if (currentPath === '/login' && loginInProgress) {
           // On login page and login is in progress - keep token and wait for navigation
-          console.log('Token exists in state and login in progress, keeping token for navigation');
+          devLog('Token exists in state and login in progress, keeping token for navigation');
           axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
         } else {
           // On MFA setup page - keep token for API calls but don't fetch user
@@ -196,7 +201,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
         }
       } else {
         // Token in state doesn't match localStorage, clear state
-        console.log('Token mismatch: state token exists but localStorage token is different or missing');
+        devLog('Token mismatch: state token exists but localStorage token is different or missing');
         setToken(null);
         setUser(null);
         delete axios.defaults.headers.common['Authorization'];
@@ -236,14 +241,14 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       // Skip /auth/me call on MFA setup page (uses temporary token)
       const currentPath = window.location.pathname;
       if (currentPath.startsWith('/auth/mfa-setup')) {
-        console.log('[Auth] Skipping /auth/me call on MFA setup page');
+        devLog('[Auth] Skipping /auth/me call on MFA setup page');
         return;
       }
 
       // Double-check token still exists in localStorage before fetching user
       const storedToken = localStorage.getItem('token');
       if (!storedToken || storedToken !== token) {
-        console.log('Token removed from localStorage during fetchUser, aborting');
+        devLog('Token removed from localStorage during fetchUser, aborting');
         setToken(null);
         setUser(null);
         delete axios.defaults.headers.common['Authorization'];
@@ -253,7 +258,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       const response = await axios.get(`${API_BASE_URL}/auth/me`, {
         withCredentials: true // Ensure cookies are sent (refresh_token cookie)
       });
-      console.log('[Auth] /auth/me response:', response.data);
+      devLog('[Auth] /auth/me response:', response.data);
       setUser(response.data);
     } catch (error: any) {
       console.error('User fetch failed:', error);
@@ -261,7 +266,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       // But skip clearing on MFA setup page (uses temporary token)
       const currentPath = window.location.pathname;
       if (currentPath.startsWith('/auth/mfa-setup')) {
-        console.log('[Auth] Skipping token clear on MFA setup page');
+        devLog('[Auth] Skipping token clear on MFA setup page');
         return;
       }
 
@@ -269,7 +274,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
         // Only clear if token is actually invalid (401/403), not network errors
         const status = error.response?.status || error.status;
         if (status === 401 || status === 403) {
-          console.log('Token is invalid (401/403), clearing token');
+          devLog('Token is invalid (401/403), clearing token');
           setToken(null);
           setUser(null);
           localStorage.removeItem('token');
@@ -326,7 +331,7 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
     // Increased timeout to 5 seconds to ensure dashboard loads and initial API calls complete
     setTimeout(() => {
       sessionStorage.removeItem('loginInProgress');
-      console.log('[Auth] loginInProgress flag cleared after navigation');
+      devLog('[Auth] loginInProgress flag cleared after navigation');
     }, 5000); // 5 seconds should be enough for navigation and initial API calls
   };
 

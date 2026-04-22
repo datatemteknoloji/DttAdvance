@@ -64,6 +64,7 @@ import LicenseRequired from './LicenseRequired';
 import ProfileDialog from '../../components/ProfileDialog';
 import HelpMenu from '../../components/HelpMenu';
 import { requiresLicenseRecovery } from '../../utils/licenseRecovery';
+import { TOKEN_STALE_CHECK_MS, SNACKBAR_HISTORY_SYNC_MS } from '../../config/appTimers';
 
 const ADMIN_PURGE_DIGEST_CHECK_KEY = 'adminPurgeDigestChecked';
 
@@ -125,13 +126,13 @@ const AdminDashboard: React.FC = () => {
       }
     };
 
-    // Check immediately
     checkToken();
 
-    // Check periodically (every 500ms) for same-tab changes
-    const interval = setInterval(checkToken, 500);
+    const onFocus = () => checkToken();
+    window.addEventListener('focus', onFocus);
 
-    // Listen for storage events (cross-tab synchronization)
+    const interval = setInterval(checkToken, TOKEN_STALE_CHECK_MS);
+
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'token') {
         checkToken();
@@ -141,6 +142,7 @@ const AdminDashboard: React.FC = () => {
 
     return () => {
       clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('storage', handleStorageChange);
     };
   }, [token, user, navigate]);
@@ -221,10 +223,9 @@ const AdminDashboard: React.FC = () => {
     };
     
     window.addEventListener('storage', handleStorageChange);
-    
-    // Periyodik olarak kontrol et (aynı sayfadan güncellemeler için)
-    const interval = setInterval(checkHistory, 1000);
-    
+
+    const interval = setInterval(checkHistory, SNACKBAR_HISTORY_SYNC_MS);
+
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       clearInterval(interval);

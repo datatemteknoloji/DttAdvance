@@ -1,4 +1,5 @@
 import { getWebSocketUrl, BACKEND_PORT, isNetworkAccess } from '../config/env';
+import { devLog } from '../utils/devLog';
 
 type WebSocketMessage = {
   type: string;
@@ -7,13 +8,27 @@ type WebSocketMessage = {
 
 type WebSocketCallback = (message: WebSocketMessage) => void;
 
+const RECONNECT_BASE_MS = 1000;
+const RECONNECT_MAX_MS = 60000;
+const MAX_RECONNECT_ATTEMPTS = 20;
+/** Bağlantı beklerken 100ms yerine daha seyrek kontrol */
+const CONNECT_WAIT_MS = 250;
+const CONNECT_WAIT_MAX_STEPS = 80;
+
+function reconnectDelayWithJitter(attemptIndex: number): number {
+  const exp = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.min(attemptIndex, 16));
+  const jitter = 0.75 + Math.random() * 0.25;
+  return Math.round(exp * jitter);
+}
+
 class WebSocketService {
   private ws: WebSocket | null = null;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
-  private reconnectDelay = 3000; // 3 saniye
   private listeners: Set<WebSocketCallback> = new Set();
   private isConnecting = false;
+  /** Kullanıcı logout veya disconnect(); yeniden bağlanma yapma */
+  private manualDisconnect = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   connect(token: string): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -23,7 +38,7 @@ class WebSocketService {
       }
 
       if (this.isConnecting) {
-        // Zaten bağlanma işlemi devam ediyor
+        let steps = 0;
         const checkConnection = setInterval(() => {
           if (this.ws?.readyState === WebSocket.OPEN) {
             clearInterval(checkConnection);
@@ -31,84 +46,97 @@ class WebSocketService {
           } else if (!this.isConnecting) {
             clearInterval(checkConnection);
             reject(new Error('Connection failed'));
+          } else if (++steps >= CONNECT_WAIT_MAX_STEPS) {
+            clearInterval(checkConnection);
+            reject(new Error('Connection timeout'));
           }
-        }, 100);
+        }, CONNECT_WAIT_MS);
         return;
       }
 
+      this.manualDisconnect = false;
       this.isConnecting = true;
 
-      // WebSocket URL'ini oluştur - API servisi ile aynı mantık
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const hostname = window.location.hostname;
       const currentPort = window.location.port;
       const networkAccess = isNetworkAccess();
-      
+
       let wsUrl: string;
       if (networkAccess) {
-        // Network access: use WSS through Nginx (port 443)
-        // Nginx /ws path'ini backend'e proxy ediyor, port KULLANMIYORUZ
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        // ÖNEMLİ: Port kullanmıyoruz - Nginx üzerinden proxy edilecek
-        // window.location.port 3000 olsa bile, WebSocket URL'ine port eklemiyoruz
         wsUrl = `${wsProtocol}//${hostname}/ws?token=${encodeURIComponent(token)}`;
-        console.log('[WebSocket] Network access detected, using Nginx proxy (no port)');
-        console.log('[WebSocket] Current location port:', currentPort, '(ignored for WebSocket)');
+        devLog('[WebSocket] Network access, Nginx proxy (no port in URL)');
       } else {
-        // Localhost: webpack proxy kullan (relative path)
-        // Webpack proxy WebSocket'i desteklemiyor, doğrudan backend'e bağlan
         wsUrl = getWebSocketUrl('/ws', token);
-        console.log(`[WebSocket] Localhost detected, connecting directly to backend:${BACKEND_PORT}`);
+        devLog(`[WebSocket] Localhost → backend:${BACKEND_PORT}`);
       }
-      
-      console.log('[WebSocket] Final URL:', wsUrl.replace(token, 'TOKEN_HIDDEN'));
-      console.log('[WebSocket] Hostname:', hostname, 'Current Port:', currentPort, 'Protocol:', window.location.protocol);
+
+      devLog('[WebSocket] URL:', wsUrl.replace(token, 'TOKEN_HIDDEN'));
 
       try {
         this.ws = new WebSocket(wsUrl);
-        console.log('[WebSocket] WebSocket object created, readyState:', this.ws.readyState);
+        /** İlk handshake başarılı olmadan kapanırsa otomatik reconnect yapma */
+        let connectOpened = false;
 
         this.ws.onopen = () => {
-          console.log('[WebSocket] ✅ Connection opened successfully!');
+          connectOpened = true;
+          devLog('[WebSocket] open');
           this.isConnecting = false;
           this.reconnectAttempts = 0;
           resolve();
         };
 
         this.ws.onmessage = (event) => {
-          console.log('[WebSocket] 📥 Raw message received, data:', event.data, 'type:', typeof event.data);
           try {
             const message: WebSocketMessage = JSON.parse(event.data);
-            console.log('[WebSocket] 📨 Parsed message:', message);
-            console.log('[WebSocket] 📢 Notifying', this.listeners.size, 'listeners');
+            devLog('[WebSocket] message', message.type);
             this.notifyListeners(message);
           } catch (error) {
-            console.error('[WebSocket] ❌ Failed to parse message:', error, 'Raw data:', event.data);
+            console.error('[WebSocket] parse error:', error);
           }
         };
 
-        this.ws.onerror = (error) => {
-          console.error('[WebSocket] ❌ Connection error:', error);
+        this.ws.onerror = () => {
           this.isConnecting = false;
-          reject(error);
+          reject(new Error('WebSocket connection error'));
         };
 
         this.ws.onclose = (event) => {
-          console.log('[WebSocket] 🔌 Connection closed. Code:', event.code, 'Reason:', event.reason);
+          devLog('[WebSocket] close', event.code, event.reason || '');
           this.isConnecting = false;
           this.ws = null;
 
-          // Otomatik yeniden bağlanma
-          if (this.reconnectAttempts < this.maxReconnectAttempts) {
-            this.reconnectAttempts++;
-            console.log(`Attempting to reconnect (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
-            setTimeout(() => {
-              const newToken = localStorage.getItem('token');
-              if (newToken) {
-                this.connect(newToken).catch(console.error);
-              }
-            }, this.reconnectDelay);
+          if (this.manualDisconnect) {
+            this.manualDisconnect = false;
+            this.clearReconnectTimer();
+            return;
           }
+
+          if (!connectOpened) {
+            return;
+          }
+
+          if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            console.warn('[WebSocket] max reconnect attempts reached');
+            return;
+          }
+
+          const newToken = localStorage.getItem('token');
+          if (!newToken) {
+            return;
+          }
+
+          this.reconnectAttempts += 1;
+          const delay = reconnectDelayWithJitter(this.reconnectAttempts - 1);
+          devLog(`[WebSocket] reconnect in ${delay}ms (${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
+
+          this.clearReconnectTimer();
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this.connect(newToken).catch(() => {
+              /* onclose tekrar dener */
+            });
+          }, delay);
         };
       } catch (error) {
         this.isConnecting = false;
@@ -117,9 +145,23 @@ class WebSocketService {
     });
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   disconnect(): void {
+    this.manualDisconnect = true;
+    this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
     if (this.ws) {
-      this.ws.close();
+      try {
+        this.ws.close(1000, 'client disconnect');
+      } catch {
+        /* ignore */
+      }
       this.ws = null;
     }
     this.listeners.clear();
@@ -134,16 +176,13 @@ class WebSocketService {
   }
 
   private notifyListeners(message: WebSocketMessage): void {
-    console.log('[WebSocket] 🔔 Notifying listeners, count:', this.listeners.size);
-    const listenersArray = Array.from(this.listeners);
-    listenersArray.forEach((callback, index) => {
+    for (const callback of this.listeners) {
       try {
-        console.log(`[WebSocket] 🔔 Calling listener ${index + 1}/${listenersArray.length}`);
         callback(message);
       } catch (error) {
-        console.error(`[WebSocket] ❌ Error in listener ${index + 1}:`, error);
+        console.error('[WebSocket] listener error:', error);
       }
-    });
+    }
   }
 
   isConnected(): boolean {
@@ -151,6 +190,4 @@ class WebSocketService {
   }
 }
 
-// Singleton instance
 export const websocketService = new WebSocketService();
-

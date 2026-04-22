@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { ThemeProvider as MUIThemeProvider, createTheme, Theme } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import api from '../services/api';
+import { TOKEN_MIRROR_POLL_MS } from '../config/appTimers';
 
 type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -229,7 +230,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
         localStorage.setItem('_previous_theme_token', currentToken || '');
         checkTokenAndLoadTheme();
       }
-    }, 500);
+    }, TOKEN_MIRROR_POLL_MS);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);

@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import api from '../services/api';
+import { TOKEN_MIRROR_POLL_MS } from '../config/appTimers';
+import { devWarn } from '../utils/devLog';
 
 type Language = 'tr' | 'en';
 
@@ -2567,7 +2569,7 @@ export const LanguageProvider: React.FC<LanguageProviderProps> = ({ children }) 
         localStorage.setItem('_previous_token', currentToken || '');
         checkTokenAndLoadLanguage();
       }
-    }, 500);
+    }, TOKEN_MIRROR_POLL_MS);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
@@ -2587,7 +2589,7 @@ export const LanguageProvider: React.FC<LanguageProviderProps> = ({ children }) 
   const t = (key: string, params?: Record<string, string | number>): string => {
     const translation = translations[language][key];
     if (!translation) {
-      console.warn(`Translation missing for key: ${key} in language: ${language}`);
+      devWarn(`Translation missing for key: ${key} in language: ${language}`);
       return key;
     }
     if (params) {

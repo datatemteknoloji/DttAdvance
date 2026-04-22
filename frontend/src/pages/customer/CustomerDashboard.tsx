@@ -34,6 +34,7 @@ import { useAuth } from '../../services/auth';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { websocketService } from '../../services/websocket';
 import api from '../../services/api';
+import { TOKEN_STALE_CHECK_MS } from '../../config/appTimers';
 import Dashboard from './Dashboard';
 import VMList from './VMList';
 import ProfileDialog from '../../components/ProfileDialog';
@@ -111,13 +112,13 @@ const CustomerDashboard: React.FC = () => {
       }
     };
 
-    // Check immediately
     checkToken();
 
-    // Check periodically (every 500ms) for same-tab changes
-    const interval = setInterval(checkToken, 500);
+    const onFocus = () => checkToken();
+    window.addEventListener('focus', onFocus);
 
-    // Listen for storage events (cross-tab synchronization)
+    const interval = setInterval(checkToken, TOKEN_STALE_CHECK_MS);
+
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'token') {
         checkToken();
@@ -127,6 +128,7 @@ const CustomerDashboard: React.FC = () => {
 
     return () => {
       clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('storage', handleStorageChange);
     };
   }, [token, user, navigate]);
