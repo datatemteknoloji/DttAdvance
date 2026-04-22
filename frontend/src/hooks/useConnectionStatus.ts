@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { connectionStatusService, ConnectionStatus } from '../services/connectionStatusService';
 
 interface UseConnectionStatusReturn {
@@ -12,19 +12,11 @@ interface UseConnectionStatusReturn {
 /**
  * vCenter bağlantı durumu için hook
  * Health check: 1 dakikada bir
- * Full refresh: 5 dakikada bir (callback ile)
+ * Bu hook sadece connection-status polling owner'ıdır.
  */
-export const useConnectionStatus = (
-  onFullRefresh?: () => void
-): UseConnectionStatusReturn => {
+export const useConnectionStatus = (): UseConnectionStatusReturn => {
   const [statuses, setStatuses] = useState<ConnectionStatus[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const onFullRefreshRef = useRef(onFullRefresh);
-
-  // Callback ref'ini güncelle
-  useEffect(() => {
-    onFullRefreshRef.current = onFullRefresh;
-  }, [onFullRefresh]);
 
   // Status güncellemelerini dinle
   useEffect(() => {
@@ -48,19 +40,6 @@ export const useConnectionStatus = (
 
     return () => {
       connectionStatusService.stopHealthCheck();
-    };
-  }, []);
-
-  // Full refresh'i başlat (eğer callback verilmişse)
-  useEffect(() => {
-    if (onFullRefreshRef.current) {
-      connectionStatusService.startFullRefresh(() => {
-        onFullRefreshRef.current?.();
-      });
-    }
-
-    return () => {
-      connectionStatusService.stopFullRefresh();
     };
   }, []);
 

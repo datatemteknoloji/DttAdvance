@@ -204,7 +204,6 @@ const Dashboard: React.FC = () => {
       fetchProblems(),
       fetchVcenterSummaries(),
       fetchTopTalkers(),
-      fetchConnectionStatuses(),
       fetchCriticalAlarms(),
       fetchPerformanceMetrics(),
       fetchAnnouncements(),
@@ -215,6 +214,45 @@ const Dashboard: React.FC = () => {
 
   useEffect(() => {
     fetchPerformanceMetrics();
+  }, [performanceHours]);
+
+  // Panel bazlı ve staggered refresh ownership (dashboard seviyesinde tek owner)
+  useEffect(() => {
+    const timers: number[] = [];
+    const intervals: number[] = [];
+    const schedule = (fn: () => void, delayMs: number, everyMs: number) => {
+      const t = window.setTimeout(() => {
+        fn();
+        const i = window.setInterval(fn, everyMs);
+        intervals.push(i);
+      }, delayMs);
+      timers.push(t);
+    };
+
+    schedule(fetchStats, 8000, 60000);               // 1 dk
+    schedule(fetchProblems, 12000, 120000);          // 2 dk
+    schedule(fetchAnnouncements, 16000, 120000);     // 2 dk
+    schedule(() => fetchVcenterSummaries(false), 20000, 300000); // 5 dk
+    schedule(() => fetchTopTalkers(false), 28000, 300000);       // 5 dk
+    schedule(fetchCriticalAlarms, 36000, 180000);    // 3 dk
+
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      intervals.forEach((i) => window.clearInterval(i));
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetchPerformanceMetrics(false);
+    }, 44000);
+    const interval = window.setInterval(() => {
+      fetchPerformanceMetrics(false);
+    }, 180000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
   }, [performanceHours]);
 
   // Dialog açık durumunu ref'te tut
@@ -253,46 +291,14 @@ const Dashboard: React.FC = () => {
 
   const fetchStats = async () => {
     try {
-      const [vmsRes, vcentersRes] = await Promise.all([
-        api.get('/vms'),
-        api.get('/vcenters'),
-      ]);
-      
-      const vms = vmsRes.data?.items || [];
-      const poweredOnVMs = vms.filter((vm: any) => vm.power_state === 'poweredOn').length;
-      const poweredOffVMs = vms.filter((vm: any) => vm.power_state === 'poweredOff').length;
-      
-      // vCenter bazlı sayım
-      const poweredOnByVcenter: { [vcenterName: string]: number } = {};
-      const poweredOffByVcenter: { [vcenterName: string]: number } = {};
-      const vmCountByVcenter: { [vcenterName: string]: number } = {};
-      
-      vms.forEach((vm: any) => {
-        const vcenterName = vm.vcenter_name || 'Unknown';
-        // Toplam VM sayısı (her vCenter için)
-        vmCountByVcenter[vcenterName] = (vmCountByVcenter[vcenterName] || 0) + 1;
-        
-        // Power state bazlı sayım
-        if (vm.power_state === 'poweredOn') {
-          poweredOnByVcenter[vcenterName] = (poweredOnByVcenter[vcenterName] || 0) + 1;
-        } else if (vm.power_state === 'poweredOff') {
-          poweredOffByVcenter[vcenterName] = (poweredOffByVcenter[vcenterName] || 0) + 1;
-        }
-      });
-      
+      const res = await api.get('/vcenters/dashboard-stats');
+      const data = res.data || {};
       setStats({
-        vms: vms.length,
-        vcenters: vcentersRes.data.length,
-        poweredOnVMs,
-        poweredOffVMs,
+        vms: data.total_vms || 0,
+        vcenters: data.vcenters_count || 0,
+        poweredOnVMs: data.powered_on_vms || 0,
+        poweredOffVMs: data.powered_off_vms || 0,
       });
-      
-      setVmPowerStateByVcenter({
-        poweredOn: poweredOnByVcenter,
-        poweredOff: poweredOffByVcenter,
-      });
-      
-      setVmCountByVcenter(vmCountByVcenter);
     } catch (error) {
       console.error('Stats fetch failed:', error);
     }
@@ -316,13 +322,27 @@ const Dashboard: React.FC = () => {
     setLoadingVcs(true);
     try {
       const res = await api.get(`/vcenters/summaries${forceRefresh ? '?force_refresh=true' : ''}`);
-      setVcSummaries(res.data || []);
+      const summaries = res.data || [];
+      setVcSummaries(summaries);
+      const poweredOnByVcenter: { [vcenterName: string]: number } = {};
+      const poweredOffByVcenter: { [vcenterName: string]: number } = {};
+      const vmCounts: { [vcenterName: string]: number } = {};
+      summaries.forEach((s: VCenterSummary) => {
+        const key = s.environment_name || s.hostname || 'Unknown';
+        const vms = s.summary?.vms || {};
+        vmCounts[key] = vms.total || 0;
+        poweredOnByVcenter[key] = vms.powered_on || 0;
+        poweredOffByVcenter[key] = vms.powered_off || 0;
+      });
+      setVmCountByVcenter(vmCounts);
+      setVmPowerStateByVcenter({ poweredOn: poweredOnByVcenter, poweredOff: poweredOffByVcenter });
       
       // İlk yüklemede veri yoksa ve force refresh yapılmadıysa, force refresh yap
       if (!forceRefresh && (res.data || []).length === 0) {
         console.log('[Dashboard] vCenter summaries boş, force refresh yapılıyor...');
         const refreshRes = await api.get('/vcenters/summaries?force_refresh=true');
-        setVcSummaries(refreshRes.data || []);
+        const refreshed = refreshRes.data || [];
+        setVcSummaries(refreshed);
       }
     } catch (error) {
       console.error('vCenter summaries fetch failed:', error);
@@ -411,7 +431,6 @@ const Dashboard: React.FC = () => {
         fetchProblems(),
         fetchVcenterSummaries(true), // Force refresh
         fetchTopTalkers(true), // Force refresh
-        fetchConnectionStatuses(),
         fetchCriticalAlarms(),
         fetchPerformanceMetrics(true), // Force refresh
         fetchAnnouncements(),
@@ -423,10 +442,12 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  // Connection status hook - health check 1 dakikada bir, full refresh 5 dakikada bir
-  const { disconnectedVcenters, disconnectedCount, refresh: refreshConnectionStatus } = useConnectionStatus(
-    handleDashboardRefresh // Full refresh callback
-  );
+  // Connection status hook - health check tek owner service tarafından yönetilir
+  const { statuses: healthStatuses, disconnectedVcenters, disconnectedCount, refresh: refreshConnectionStatus } = useConnectionStatus();
+
+  useEffect(() => {
+    setConnectionStatuses(healthStatuses || []);
+  }, [healthStatuses]);
 
 
   const getSeverityColor = (severity: string) => {

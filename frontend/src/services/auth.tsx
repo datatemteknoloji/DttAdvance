@@ -236,6 +236,21 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
     }
   };
 
+  const fetchUserFromProfile = async () => {
+    const response = await api.get('/profile/me');
+    const profile = response.data || {};
+    const mappedUser: User = {
+      id: profile.user_id ?? profile.id ?? 0,
+      username: profile.username ?? '',
+      email: profile.email ?? '',
+      role: profile.role ?? profile.user_role ?? 'customer',
+      session_id: profile.session_id,
+      license_status: profile.license_status,
+    };
+    setUser(mappedUser);
+    return mappedUser;
+  };
+
   const fetchUser = async () => {
     try {
       // Skip /auth/me call on MFA setup page (uses temporary token)
@@ -261,7 +276,13 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       devLog('[Auth] /auth/me response:', response.data);
       setUser(response.data);
     } catch (error: any) {
-      console.error('User fetch failed:', error);
+      console.warn('User fetch from /auth/me failed, trying /profile/me fallback');
+      try {
+        await fetchUserFromProfile();
+        return;
+      } catch (fallbackError) {
+        console.error('User fetch fallback (/profile/me) failed:', fallbackError);
+      }
       // Don't logout on initial fetch failure, just clear invalid token
       // But skip clearing on MFA setup page (uses temporary token)
       const currentPath = window.location.pathname;
@@ -310,9 +331,14 @@ const AuthProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }
       .then((userResponse) => {
         setUser(userResponse.data);
       })
-      .catch((error) => {
-        console.error('User fetch failed:', error);
-        // User fetch başarısız olsa bile login devam etsin
+      .catch(async (error) => {
+        console.warn('Post-login /auth/me failed, trying /profile/me fallback');
+        try {
+          await fetchUserFromProfile();
+        } catch (fallbackError) {
+          console.error('Post-login fallback user fetch failed:', fallbackError);
+        }
+        // Fallback de başarısız olsa bile login akışı devam etsin
       });
 
     // Root user always goes to admin panel, regardless of role

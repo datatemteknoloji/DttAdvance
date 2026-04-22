@@ -11,6 +11,7 @@ from app.services.dashboard_cache_service import DashboardCacheService
 from app.services.cache_service import get_json_cache, set_json_cache
 from app.services.prometheus_vmware_config_service import PrometheusVMwareConfigService
 from app.services.vmware_exporter_service import VMwareExporterService
+from app.services.vm_service import VMService
 from app.core.audit import AuditService
 from app.core.logging import get_logger
 import asyncio
@@ -59,6 +60,14 @@ class VCenterSummaryResponse(BaseModel):
     
     class Config:
         from_attributes = True
+
+
+class DashboardStatsResponse(BaseModel):
+    total_vms: int
+    powered_on_vms: int
+    powered_off_vms: int
+    suspended_vms: int
+    vcenters_count: int
 
 
 @router.post("", response_model=VCenterResponse, status_code=status.HTTP_201_CREATED)
@@ -438,6 +447,67 @@ async def list_vcenter_summaries(
         except Exception as e2:
             logger.error(f"Fallback vCenter list from DB failed: {e2}", exc_info=True)
             return []
+
+
+@router.get("/dashboard-stats", response_model=DashboardStatsResponse)
+async def get_dashboard_stats(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Dashboard üst kartları için hafif ve role-aware özet endpoint."""
+    role_value = str(getattr(current_user, "role", "")).lower()
+    is_root = str(getattr(current_user, "username", "")).lower() == "root"
+    is_admin_like = is_root or "admin" in role_value
+
+    # Admin/root: DB'de cache'lenmiş vCenter summaries'ten aggregate oku (çok hafif)
+    if is_admin_like:
+        cache_service = DashboardCacheService(db)
+        try:
+            summaries = cache_service.get_summaries_from_db(force_refresh=False)
+        except Exception:
+            summaries = []
+
+        total_vms = sum((s.get("summary", {}) or {}).get("vms", {}).get("total", 0) for s in summaries)
+        powered_on = sum((s.get("summary", {}) or {}).get("vms", {}).get("powered_on", 0) for s in summaries)
+        powered_off = sum((s.get("summary", {}) or {}).get("vms", {}).get("powered_off", 0) for s in summaries)
+        suspended = sum((s.get("summary", {}) or {}).get("vms", {}).get("suspended", 0) for s in summaries)
+        return DashboardStatsResponse(
+            total_vms=total_vms,
+            powered_on_vms=powered_on,
+            powered_off_vms=powered_off,
+            suspended_vms=suspended,
+            vcenters_count=len(summaries),
+        )
+
+    # Customer: RBAC filtreli hızlı count/group.
+    vm_service = VMService(db)
+    try:
+        _, total, power_counts = vm_service.get_vms_paginated(
+            user=current_user,
+            page=1,
+            page_size=1,
+            sort_field="name",
+            sort_order="asc",
+            search_term=None,
+            search_type=None,
+            show_all=True,
+        )
+        return DashboardStatsResponse(
+            total_vms=total,
+            powered_on_vms=power_counts.get("powered_on", 0),
+            powered_off_vms=power_counts.get("powered_off", 0),
+            suspended_vms=power_counts.get("suspended", 0),
+            vcenters_count=0,
+        )
+    except Exception as e:
+        logger.error(f"get_dashboard_stats failed: {e}", exc_info=True)
+        return DashboardStatsResponse(
+            total_vms=0,
+            powered_on_vms=0,
+            powered_off_vms=0,
+            suspended_vms=0,
+            vcenters_count=0,
+        )
 
 
 @router.put("/{vcenter_id}", response_model=VCenterResponse)

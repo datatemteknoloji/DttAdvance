@@ -188,15 +188,28 @@ const LoginPage: React.FC = () => {
             return;
           }
         } catch (err: any) {
-          // Token is invalid (401 or other error)
-          const status = err.response?.status || err.status;
-          console.log('Token is invalid, clearing and attempting SSO:', status || err.message);
-          // Clear invalid token from both localStorage and state
-          localStorage.removeItem('token');
-          setToken(null);
-          // Also clear user state
-          // Note: We can't access setUser here, but useAuth hook will handle it
-          // Continue with SSO attempt - token is now cleared
+          // /auth/me başarısızsa profile endpoint ile ikinci doğrulama dene
+          try {
+            const profileResponse = await api.get('/profile/me');
+            if (profileResponse.data) {
+              console.log('Token validated via /profile/me fallback');
+              setPageLoading(false);
+              const role = String(profileResponse.data.role || profileResponse.data.user_role || '').toLowerCase();
+              const username = String(profileResponse.data.username || '').toLowerCase();
+              if (role === 'admin' || username === 'root') {
+                navigate('/admin', { replace: true });
+              } else {
+                navigate('/customer', { replace: true });
+              }
+              return;
+            }
+          } catch (fallbackErr: any) {
+            // Token gerçekten geçersiz olabilir
+            const status = fallbackErr.response?.status || fallbackErr.status || err.response?.status || err.status;
+            console.log('Token is invalid, clearing and attempting SSO:', status || fallbackErr.message || err.message);
+            localStorage.removeItem('token');
+            setToken(null);
+          }
         }
       }
       
@@ -223,11 +236,19 @@ const LoginPage: React.FC = () => {
             return;
           }
         } catch (finalErr: any) {
-          // Token exists but is invalid - clear it and proceed with SSO
-          console.log('Token exists but is invalid, clearing and proceeding with SSO');
-          localStorage.removeItem('token');
-          setToken(null);
-          // Continue to SSO attempt
+          try {
+            const profileResponse = await api.get('/profile/me');
+            if (profileResponse.data) {
+              console.log('Final token validation via /profile/me fallback succeeded');
+              setPageLoading(false);
+              return;
+            }
+          } catch {
+            // Token exists but is invalid - clear it and proceed with SSO
+            console.log('Token exists but is invalid, clearing and proceeding with SSO');
+            localStorage.removeItem('token');
+            setToken(null);
+          }
         }
       }
 

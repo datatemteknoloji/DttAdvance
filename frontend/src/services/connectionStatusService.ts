@@ -15,63 +15,41 @@ type ConnectionChangeCallback = (disconnectedCount: number, previousCount: numbe
 
 class ConnectionStatusService {
   private healthCheckInterval: NodeJS.Timeout | null = null;
-  private fullRefreshInterval: NodeJS.Timeout | null = null;
   private statusListeners: Set<ConnectionStatusCallback> = new Set();
   private changeListeners: Set<ConnectionChangeCallback> = new Set();
   private currentStatuses: ConnectionStatus[] = [];
   private previousDisconnectedCount: number = 0;
   private isPolling = false;
+  private healthCheckConsumers = 0;
+  private readonly healthCheckMs = 60000;
 
   /**
    * Health check - sadece connection status kontrolü (hafif)
    * Her 1 dakikada bir çalışır
    */
   startHealthCheck(): void {
+    this.healthCheckConsumers += 1;
     if (this.healthCheckInterval) {
-      return; // Zaten çalışıyor
+      return;
     }
 
     // İlk kontrolü hemen yap
     this.performHealthCheck();
 
-    // Sonra her 1 dakikada bir kontrol et
+    // Sonra her 1 dakikada bir kontrol et (tek owner timer)
     this.healthCheckInterval = setInterval(() => {
       this.performHealthCheck();
-    }, 60000); // 1 dakika = 60000 ms
-  }
-
-  /**
-   * Tam yenileme - tüm dashboard verilerini yenile
-   * Her 5 dakikada bir çalışır
-   */
-  startFullRefresh(onRefresh: () => void): void {
-    if (this.fullRefreshInterval) {
-      return; // Zaten çalışıyor
-    }
-
-    // Her 5 dakikada bir tam yenileme
-    this.fullRefreshInterval = setInterval(() => {
-      onRefresh();
-    }, 300000); // 5 dakika = 300000 ms
+    }, this.healthCheckMs);
   }
 
   /**
    * Health check'i durdur
    */
   stopHealthCheck(): void {
-    if (this.healthCheckInterval) {
+    this.healthCheckConsumers = Math.max(0, this.healthCheckConsumers - 1);
+    if (this.healthCheckConsumers === 0 && this.healthCheckInterval) {
       clearInterval(this.healthCheckInterval);
       this.healthCheckInterval = null;
-    }
-  }
-
-  /**
-   * Tam yenilemeyi durdur
-   */
-  stopFullRefresh(): void {
-    if (this.fullRefreshInterval) {
-      clearInterval(this.fullRefreshInterval);
-      this.fullRefreshInterval = null;
     }
   }
 
@@ -79,8 +57,11 @@ class ConnectionStatusService {
    * Tüm polling'i durdur
    */
   stop(): void {
-    this.stopHealthCheck();
-    this.stopFullRefresh();
+    this.healthCheckConsumers = 0;
+    if (this.healthCheckInterval) {
+      clearInterval(this.healthCheckInterval);
+      this.healthCheckInterval = null;
+    }
     this.isPolling = false;
   }
 

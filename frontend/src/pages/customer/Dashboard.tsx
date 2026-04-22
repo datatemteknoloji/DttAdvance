@@ -16,6 +16,7 @@ import { Refresh as RefreshIcon } from '@mui/icons-material';
 import api from '../../services/api';
 import { websocketService } from '../../services/websocket';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { devLog } from '../../utils/devLog';
 
 
 interface Announcement {
@@ -42,20 +43,17 @@ const Dashboard: React.FC = () => {
 
   const fetchStats = useCallback(async () => {
       try {
-        const vmsRes = await api.get('/vms');
-        const vms = vmsRes.data?.items || [];
-        const poweredOn = vms.filter((vm: any) => vm.power_state === 'poweredOn').length;
-        const poweredOff = vms.filter((vm: any) => vm.power_state === 'poweredOff').length;
-        const suspended = vms.filter((vm: any) => vm.power_state === 'suspended').length;
+        const res = await api.get('/vcenters/dashboard-stats');
+        const data = res.data || {};
         setStats({
-          vms: vms.length,
-          poweredOn,
-          poweredOff,
-          suspended,
+          vms: data.total_vms || 0,
+          poweredOn: data.powered_on_vms || 0,
+          poweredOff: data.powered_off_vms || 0,
+          suspended: data.suspended_vms || 0,
         });
-      console.log('[Dashboard] 📊 Stats refreshed, VM count:', vms.length);
+      devLog('[Customer Dashboard] stats refreshed');
       } catch (error) {
-      console.error('[Dashboard] ❌ Stats fetch failed:', error);
+      console.error('[Customer Dashboard] stats fetch failed:', error);
       }
   }, []);
 
@@ -65,7 +63,7 @@ const Dashboard: React.FC = () => {
       const res = await api.get('/announcements?active_only=true');
       setAnnouncements(res.data || []);
     } catch (error) {
-      console.error('[Dashboard] ❌ Announcements fetch failed:', error);
+      console.error('[Customer Dashboard] announcements fetch failed:', error);
       setAnnouncements([]);
     } finally {
       setLoadingAnnouncements(false);
@@ -93,20 +91,33 @@ const Dashboard: React.FC = () => {
     fetchAnnouncements();
   }, [fetchStats, fetchAnnouncements]);
 
+  useEffect(() => {
+    const statsInterval = window.setInterval(() => {
+      fetchStats();
+    }, 60000);
+    const annInterval = window.setInterval(() => {
+      fetchAnnouncements();
+    }, 120000);
+    return () => {
+      window.clearInterval(statsInterval);
+      window.clearInterval(annInterval);
+    };
+  }, [fetchStats, fetchAnnouncements]);
+
   // WebSocket ile host target değişikliklerini ve duyuruları dinle
   useEffect(() => {
-    console.log('[Dashboard] 🔌 Setting up WebSocket message listener...');
+    devLog('[Customer Dashboard] setting up websocket listener');
 
     const handleWebSocketMessage = (message: { type: string; data: any }) => {
-      console.log('[Dashboard] 📨 WebSocket message received:', message);
+      devLog('[Customer Dashboard] websocket message', message.type);
       if (message.type === 'host_targets_updated' || message.type === 'role_updated') {
         // Host target veya rol değişikliği oldu, istatistikleri yenile
-        console.log('[Dashboard] 🔄 Host targets/role updated, refreshing stats...', message.data);
+        devLog('[Customer Dashboard] host targets/role updated, refreshing stats');
         fetchStats();
         fetchAnnouncements();
       } else if (message.type === 'announcement_created' || message.type === 'announcement_updated' || message.type === 'announcement_deleted') {
         // Duyuru değişikliği oldu, anında güncelle
-        console.log('[Dashboard] 🔄 Announcement changed, refreshing announcements...', message.data);
+        devLog('[Customer Dashboard] announcement changed, refreshing');
         fetchAnnouncements();
       }
     };
@@ -114,7 +125,7 @@ const Dashboard: React.FC = () => {
     websocketService.addListener(handleWebSocketMessage);
 
     return () => {
-      console.log('[Dashboard] 🧹 Cleaning up WebSocket listener');
+      devLog('[Customer Dashboard] cleaning websocket listener');
       websocketService.removeListener(handleWebSocketMessage);
     };
   }, [fetchStats, fetchAnnouncements]);
