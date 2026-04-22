@@ -38,7 +38,7 @@ class LicenseMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable):
         # Skip license check for whitelisted paths (exact match)
         if request.url.path in self.SKIP_LICENSE_CHECK_PATHS:
-            logger.info(f"License check skipped (whitelist exact): {request.url.path}")
+            logger.debug(f"License check skipped (whitelist exact): {request.url.path}")
             return await call_next(request)
         
         # Check if path starts with any skip path (but not "/" which matches everything)
@@ -47,7 +47,7 @@ class LicenseMiddleware(BaseHTTPMiddleware):
             if skip_path == "/":
                 continue
             if request.url.path.startswith(skip_path):
-                logger.info(f"License check skipped (whitelist prefix): {request.url.path} (matches {skip_path})")
+                logger.debug(f"License check skipped (whitelist prefix): {request.url.path} (matches {skip_path})")
                 return await call_next(request)
         
         # Get database session using SessionLocal directly (middleware pattern)
@@ -57,7 +57,7 @@ class LicenseMiddleware(BaseHTTPMiddleware):
         try:
             # Check license status
             license_status = LicenseService.check_license_status(db)
-            logger.info(f"License check for {request.url.path}: status={license_status['status']}, method={request.method}")
+            logger.debug(f"License check for {request.url.path}: status={license_status['status']}, method={request.method}")
             
             # Handle different license statuses
             if license_status["status"] == "locked":

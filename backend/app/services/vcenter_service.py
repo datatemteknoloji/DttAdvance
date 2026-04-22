@@ -16,6 +16,7 @@ class VCenterService:
     def __init__(self, db: Session):
         self.db = db
         self.vcenter_repo = VCenterRepository(db)
+        self._active_vcenters_cache: Optional[List[VCenter]] = None
     
     def _is_ip_address(self, hostname: str) -> bool:
         """Hostname IP adresi mi kontrol et"""
@@ -88,7 +89,13 @@ class VCenterService:
         Args:
             include_inactive: True ise aktif olmayan vCenter'lar da dahil edilir
         """
-        return self.vcenter_repo.get_all(include_inactive=include_inactive)
+        if not include_inactive and self._active_vcenters_cache is not None:
+            return self._active_vcenters_cache
+
+        vcenters = self.vcenter_repo.get_all(include_inactive=include_inactive)
+        if not include_inactive:
+            self._active_vcenters_cache = vcenters
+        return vcenters
     
     def get_vcenter_by_id(self, vcenter_id: int) -> Optional[VCenter]:
         """ID'ye göre vCenter getir"""

@@ -407,14 +407,14 @@ async def list_vcenter_summaries(
     """Tüm vCenter özetleri (Admin/Customer) - DB'den okur (cache ile)"""
     cache_service = DashboardCacheService(db)
     
-    # Force refresh isteniyorsa önce cache'i temizle, sonra refresh yap
+    # Force refresh: request-path'te blocking refresh yapma, async tetikle.
     if force_refresh:
         try:
             from app.services.cache_service import delete_json_cache
             delete_json_cache("dashboard:summaries:db")
-            cache_service.refresh_summaries_to_db()
+            cache_service.trigger_summaries_refresh()
         except Exception as e:
-            logger.error(f"refresh_summaries_to_db failed: {e}", exc_info=True)
+            logger.error(f"trigger_summaries_refresh failed: {e}", exc_info=True)
     
     try:
         summaries_data = cache_service.get_summaries_from_db(force_refresh=force_refresh)
@@ -1079,8 +1079,8 @@ async def get_alarms(
     cache_service = DashboardCacheService(db)
     try:
         if force_refresh:
-            # Force refresh: DB'ye yaz ve cache'i güncelle
-            cache_service.refresh_alarm_counts_to_db()
+            # Force refresh: blocking request yerine async refresh job tetikle
+            cache_service.trigger_alarm_counts_refresh()
         
         alarms = cache_service.get_alarm_counts_from_db()
         return alarms
@@ -1153,8 +1153,8 @@ async def get_vm_performance_metrics(
     cache_service = DashboardCacheService(db)
     try:
         if force_refresh:
-            # Force refresh: DB'ye yaz ve cache'i güncelle
-            cache_service.refresh_performance_metrics_to_db(hours=hours, limit=limit)
+            # Force refresh: blocking request yerine async refresh job tetikle
+            cache_service.trigger_performance_metrics_refresh(hours=hours, limit=limit)
         
         metrics = cache_service.get_performance_metrics_from_db(hours=hours, limit=limit)
         
@@ -1183,8 +1183,8 @@ async def get_top_talkers(
     cache_service = DashboardCacheService(db)
     try:
         if force_refresh:
-            # Force refresh: DB'ye yaz ve cache'i güncelle
-            cache_service.refresh_top_talkers_to_db(limit=limit)
+            # Force refresh: blocking request yerine async refresh job tetikle
+            cache_service.trigger_top_talkers_refresh(limit=limit)
         
         talkers = cache_service.get_top_talkers_from_db(limit=limit)
         

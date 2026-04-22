@@ -48,6 +48,25 @@ class DashboardCacheService:
     def _wrap(self, data: Any) -> Dict[str, Any]:
         return {"generated_at": _now_iso(), "data": data}
 
+    def _trigger_async_refresh_once(self, lock_key: str, target) -> bool:
+        """Trigger background refresh once using a short cache lock."""
+        if not try_set_lock(lock_key, "1", 60):
+            return False
+
+        def _run() -> None:
+            from app.core.database import SessionLocal
+            db = SessionLocal()
+            try:
+                target(db)
+            except Exception as e:
+                logger.error(f"Async dashboard refresh failed ({lock_key}): {e}", exc_info=True)
+            finally:
+                db.close()
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        return True
+
     # Top Talkers (Top 10)
     def refresh_top_talkers(self, limit: int = 10) -> Dict[str, Any]:
         payload = self._wrap(self.vcenter_service.get_top_talkers(limit=limit))
@@ -61,7 +80,8 @@ class DashboardCacheService:
             # Eğer data boş array ise refresh et
             if isinstance(data, list) and len(data) > 0:
                 return cached
-        return self.refresh_top_talkers(limit=limit)
+        self.trigger_top_talkers_refresh(limit=limit)
+        return self._wrap([])
 
     # Critical Alarms (Top 5)
     def refresh_critical_alarms(self, limit: int = 5) -> Dict[str, Any]:
@@ -73,7 +93,8 @@ class DashboardCacheService:
         cached = get_json_cache(self.KEY_CRITICAL_ALARMS)
         if cached and isinstance(cached, dict) and cached.get("data") is not None:
             return cached
-        return self.refresh_critical_alarms(limit=limit)
+        self.trigger_critical_alarms_refresh(limit=limit)
+        return self._wrap([])
 
     # Performance metrics (e.g., 1h / 24h)
     def refresh_performance_metrics(self, hours: int = 1, limit: int = 10) -> Dict[str, Any]:
@@ -90,7 +111,38 @@ class DashboardCacheService:
             # Eğer data boş array ise refresh et
             if isinstance(data, list) and len(data) > 0:
                 return cached
-        return self.refresh_performance_metrics(hours=hours, limit=limit)
+        self.trigger_performance_metrics_refresh(hours=hours, limit=limit)
+        return self._wrap([])
+
+    def trigger_summaries_refresh(self) -> bool:
+        return self._trigger_async_refresh_once(
+            "dashboard:summaries:refresh_lock",
+            lambda db: DashboardCacheService(db).refresh_summaries_to_db(),
+        )
+
+    def trigger_alarm_counts_refresh(self) -> bool:
+        return self._trigger_async_refresh_once(
+            "dashboard:alarms:refresh_lock",
+            lambda db: DashboardCacheService(db).refresh_alarm_counts_to_db(),
+        )
+
+    def trigger_critical_alarms_refresh(self, limit: int = 5) -> bool:
+        return self._trigger_async_refresh_once(
+            f"dashboard:critical_alarms:refresh_lock:{limit}",
+            lambda db: DashboardCacheService(db).refresh_critical_alarms(limit=limit),
+        )
+
+    def trigger_top_talkers_refresh(self, limit: int = 10) -> bool:
+        return self._trigger_async_refresh_once(
+            f"dashboard:top_talkers:refresh_lock:{limit}",
+            lambda db: DashboardCacheService(db).refresh_top_talkers_to_db(limit=limit),
+        )
+
+    def trigger_performance_metrics_refresh(self, hours: int = 1, limit: int = 10) -> bool:
+        return self._trigger_async_refresh_once(
+            f"dashboard:performance:refresh_lock:{hours}:{limit}",
+            lambda db: DashboardCacheService(db).refresh_performance_metrics_to_db(hours=hours, limit=limit),
+        )
 
     # ========== DB-based methods (for Dashboard) ==========
     

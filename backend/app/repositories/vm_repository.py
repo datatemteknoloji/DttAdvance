@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import String, cast, func, or_, asc, desc
 from typing import List, Optional, Dict, Tuple
-from app.models.vm import VM
+from app.models.vm import VM, PowerState
 from app.models.user import User, UserRole
 from app.models.vcenter import VCenter
 from app.core.security import encrypt_secret
@@ -198,35 +198,11 @@ class VMRepository:
         if not include_untagged_for_admin:
             query = query.filter(VM.tags.isnot(None))
 
-        # Eğer belirli host target isimleri verildiyse, JSON alanında bunları ararız.
-        # Tag'ler JSON formatında: [{"key": "...", "value": "..."}]
-        # HostTarget isimlerini tag'lerden çıkarıp eşleştirme yapıyoruz.
+        # RBAC target filtreleri (DB tarafında) - Python tarafı full-scan yerine SQL filter
         if host_target_names:
-            # Tüm tag'li VM'leri çekip Python tarafında filtreleme yapıyoruz
-            # Bu yaklaşım daha güvenilir ve HostTargetService'in _extract_target_names_from_tags
-            # mantığını kullanıyor
-            from app.services.host_target_service import HostTargetService
-            
-            all_vms = query.all()
-            host_target_set = set(host_target_names)
-            filtered_vms = []
-            
-            # HostTargetService instance'ı oluştur (sadece extract metodu için)
-            ht_service = HostTargetService(self.db)
-            
-            for vm in all_vms:
-                if not vm.tags:
-                    continue
-                
-                # HostTargetService'in extract metodunu kullanarak tag'lerden target isimlerini çıkar
-                extracted_targets = ht_service._extract_target_names_from_tags(vm.tags)
-                
-                # Eğer VM'in tag'lerinden çıkarılan target'lar ile kullanıcının target'ları
-                # arasında kesişim varsa, bu VM'i dahil et
-                if extracted_targets.intersection(host_target_set):
-                    filtered_vms.append(vm)
-            
-            return filtered_vms
+            tag_text = cast(VM.tags, String)
+            target_filters = [tag_text.ilike(f"%{target}%") for target in host_target_names]
+            query = query.filter(or_(*target_filters))
 
         return query.all()
 
@@ -243,56 +219,67 @@ class VMRepository:
         show_all: bool,
     ) -> Tuple[List[VM], int, Dict[str, int]]:
         """RBAC + filter + sort + pagination."""
-        query = self.db.query(VM).options(joinedload(VM.vcenter))
+        base_query = self.db.query(VM)
 
         if not include_untagged_for_admin:
-            query = query.filter(VM.tags.isnot(None))
+            base_query = base_query.filter(VM.tags.isnot(None))
 
         if host_target_names:
             tag_text = cast(VM.tags, String)
             target_filters = [tag_text.ilike(f"%{target}%") for target in host_target_names]
-            query = query.filter(or_(*target_filters))
+            base_query = base_query.filter(or_(*target_filters))
 
         if not show_all:
-            power_state_text = func.lower(cast(VM.power_state, String))
-            query = query.filter(
-                or_(
-                    power_state_text.like("%poweredon%"),
-                    power_state_text.like("%powered_on%"),
-                )
-            )
+            # Indexlenebilir equality filter (idx_vm_vcenter_power_state)
+            base_query = base_query.filter(VM.power_state == PowerState.POWERED_ON)
 
         if search_term:
             term = f"%{search_term.lower()}%"
             tag_text = cast(VM.tags, String)
             if search_type == "name":
-                query = query.filter(func.lower(VM.name).like(term))
+                base_query = base_query.filter(func.lower(VM.name).like(term))
             elif search_type == "tags":
-                query = query.filter(func.lower(tag_text).like(term))
+                base_query = base_query.filter(func.lower(tag_text).like(term))
             elif search_type == "vcenter":
-                query = query.join(VCenter, VM.vcenter_id == VCenter.id).filter(
+                base_query = base_query.join(VCenter, VM.vcenter_id == VCenter.id).filter(
                     func.lower(func.coalesce(VCenter.environment_name, "")).like(term)
                 )
             elif search_type == "ip_address":
-                query = query.filter(func.lower(func.coalesce(VM.ip_address, "")).like(term))
+                base_query = base_query.filter(func.lower(func.coalesce(VM.ip_address, "")).like(term))
             elif search_type == "power_state":
-                query = query.filter(func.lower(cast(VM.power_state, String)).like(term))
+                normalized = (search_term or "").strip().lower()
+                if normalized in {"poweredon", "powered_on", "on"}:
+                    base_query = base_query.filter(VM.power_state == PowerState.POWERED_ON)
+                elif normalized in {"poweredoff", "powered_off", "off"}:
+                    base_query = base_query.filter(VM.power_state == PowerState.POWERED_OFF)
+                elif normalized in {"suspended", "suspend"}:
+                    base_query = base_query.filter(VM.power_state == PowerState.SUSPENDED)
+                elif normalized in {"unknown"}:
+                    base_query = base_query.filter(VM.power_state == PowerState.UNKNOWN)
+                else:
+                    # Unknown search literal -> no match
+                    base_query = base_query.filter(VM.id == -1)
             elif search_type == "os_version":
-                query = query.filter(func.lower(func.coalesce(VM.os_version, "")).like(term))
+                base_query = base_query.filter(func.lower(func.coalesce(VM.os_version, "")).like(term))
             elif search_type == "vm_tools_version":
-                query = query.filter(func.lower(cast(VM.vm_metadata, String)).like(term))
+                # JSON text cast yerine doğrudan key extraction (PostgreSQL JSON operator)
+                base_query = base_query.filter(
+                    func.lower(func.coalesce(VM.vm_metadata["vm_tools_version"].astext, "")).like(term)
+                )
             else:
-                query = query.filter(
+                base_query = base_query.filter(
                     or_(
                         func.lower(VM.name).like(term),
                         func.lower(func.coalesce(VM.ip_address, "")).like(term),
                     )
                 )
 
-        total = query.count()
+        # Count/group için ayrı "lean" query: joinedload/order yok
+        count_query = base_query.order_by(None)
+        total = count_query.count()
 
         power_counts_raw = (
-            query.with_entities(VM.power_state, func.count(VM.id))
+            count_query.with_entities(VM.power_state, func.count(VM.id))
             .group_by(VM.power_state)
             .all()
         )
@@ -326,9 +313,10 @@ class VMRepository:
             "tags": VM.id,
         }
         sort_column = sort_map.get(sort_field, VM.name)
-        query = query.order_by(desc(sort_column) if sort_order == "desc" else asc(sort_column))
+        items_query = base_query.options(joinedload(VM.vcenter))
+        items_query = items_query.order_by(desc(sort_column) if sort_order == "desc" else asc(sort_column))
 
         offset = max(0, (page - 1) * page_size)
-        items = query.offset(offset).limit(page_size).all()
+        items = items_query.offset(offset).limit(page_size).all()
         return items, total, power_counts
 
