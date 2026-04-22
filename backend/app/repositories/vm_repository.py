@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import String, cast, func, or_, asc, desc
+from sqlalchemy import String, cast, func, or_, Float, case
 from typing import List, Optional, Dict, Tuple
+import ipaddress
 from app.models.vm import VM, PowerState
 from app.models.user import User, UserRole
 from app.models.vcenter import VCenter
@@ -233,6 +234,8 @@ class VMRepository:
             # Indexlenebilir equality filter (idx_vm_vcenter_power_state)
             base_query = base_query.filter(VM.power_state == PowerState.POWERED_ON)
 
+        joined_vcenter = False
+
         if search_term:
             term = f"%{search_term.lower()}%"
             tag_text = cast(VM.tags, String)
@@ -244,6 +247,7 @@ class VMRepository:
                 base_query = base_query.join(VCenter, VM.vcenter_id == VCenter.id).filter(
                     func.lower(func.coalesce(VCenter.environment_name, "")).like(term)
                 )
+                joined_vcenter = True
             elif search_type == "ip_address":
                 base_query = base_query.filter(func.lower(func.coalesce(VM.ip_address, "")).like(term))
             elif search_type == "power_state":
@@ -300,21 +304,58 @@ class VMRepository:
             else:
                 power_counts["unknown"] += count
 
-        sort_map = {
-            "name": VM.name,
-            "vcenter_name": VM.name,  # vCenter adı relationship bazlı olduğu için güvenli fallback
-            "ip_address": VM.ip_address,
-            "power_state": VM.power_state,
-            "cpu_count": VM.cpu_count,
-            "memory_mb": VM.memory_mb,
-            "disk_total_gb": VM.id,  # JSON alan sıralaması backend'de maliyetli; fallback
-            "os_version": VM.os_version,
-            "vm_tools_version": VM.id,  # JSON alan sıralaması backend'de maliyetli; fallback
-            "tags": VM.id,
-        }
-        sort_column = sort_map.get(sort_field, VM.name)
+        if sort_field == "vcenter_name":
+            if not joined_vcenter:
+                base_query = base_query.outerjoin(VCenter, VM.vcenter_id == VCenter.id)
+                joined_vcenter = True
+            sort_column = func.lower(func.coalesce(VCenter.environment_name, ""))
+        elif sort_field == "disk_total_gb":
+            sort_column = cast(func.coalesce(VM.vm_metadata["disk_total_gb"].astext, "0"), Float)
+        elif sort_field == "vm_tools_version":
+            sort_column = func.lower(func.coalesce(VM.vm_metadata["vm_tools_version"].astext, ""))
+        elif sort_field == "tags":
+            sort_column = func.lower(func.coalesce(cast(VM.tags, String), ""))
+        else:
+            sort_map = {
+                "name": func.lower(VM.name),
+                "power_state": VM.power_state,
+                "cpu_count": VM.cpu_count,
+                "memory_mb": VM.memory_mb,
+                "os_version": func.lower(func.coalesce(VM.os_version, "")),
+            }
+            sort_column = sort_map.get(sort_field, func.lower(VM.name))
+
+        # IP sort: UI'da görünen gerçek IP'ye göre (decrypt edilmiş değer) global sort uygula.
+        # Böylece "-" (boş/çözülemeyen IP) her zaman en altta kalır.
+        if sort_field == "ip_address":
+            all_items = base_query.options(joinedload(VM.vcenter)).all()
+
+            def _ip_key(vm: VM) -> str:
+                raw_ip = (vm.get_ip_address or "").strip() if hasattr(vm, "get_ip_address") else (vm.ip_address or "").strip()
+                if not raw_ip:
+                    return ""
+                try:
+                    parsed = ipaddress.ip_address(raw_ip)
+                    # Stable sortable key across IPv4/IPv6
+                    return f"{parsed.version}:{int(parsed):039d}"
+                except ValueError:
+                    return raw_ip.lower()
+
+            with_ip = [vm for vm in all_items if _ip_key(vm)]
+            without_ip = [vm for vm in all_items if not _ip_key(vm)]
+
+            with_ip.sort(key=lambda vm: (_ip_key(vm), vm.id), reverse=(sort_order == "desc"))
+            sorted_items = with_ip + without_ip
+
+            offset = max(0, (page - 1) * page_size)
+            items = sorted_items[offset : offset + page_size]
+            return items, total, power_counts
+
         items_query = base_query.options(joinedload(VM.vcenter))
-        items_query = items_query.order_by(desc(sort_column) if sort_order == "desc" else asc(sort_column))
+        if sort_order == "desc":
+            items_query = items_query.order_by(sort_column.desc().nulls_last(), VM.id.desc())
+        else:
+            items_query = items_query.order_by(sort_column.asc().nulls_last(), VM.id.asc())
 
         offset = max(0, (page - 1) * page_size)
         items = items_query.offset(offset).limit(page_size).all()

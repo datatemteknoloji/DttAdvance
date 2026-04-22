@@ -70,9 +70,10 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
 
     if "dc" in by_name:
         v = by_name["dc"]
+        v["multi"] = True
         v["includeAll"] = False
         v.pop("allValue", None)
-        v["current"] = dict(empty_single)
+        v["current"] = dict(empty_multi)
         q = 'label_values(vmware_host_connection_state{vcenter_name=~"$vcenter"}, dc_name)'
         v["query"] = q
         v["definition"] = q

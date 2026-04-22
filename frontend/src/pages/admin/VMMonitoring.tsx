@@ -247,13 +247,20 @@ const VMMonitoring: React.FC = () => {
   };
 
   const loadFilters = async () => {
+    // No vCenter selected => downstream filters must be empty
+    if (selectedVcenters.length === 0) {
+      setFilters((prev) => ({
+        datacenters: prev.datacenters,
+        hosts: [],
+        datastores: [],
+      }));
+      return;
+    }
+
     try {
       const params: Record<string, string> = {};
       if (vcenters.length > 0) {
-        const ids =
-          selectedVcenters.length > 0 && selectedVcenters.length < vcenters.length
-            ? selectedVcenters
-            : vcenters.map((vc) => vc.id);
+        const ids = selectedVcenters;
         params.vcenter_ids = ids.join(',');
       }
       const response = await api.get('/vms/monitoring/filters', { params });

@@ -41,6 +41,14 @@ def _host_names_from_vm_inventory(vms: list, vcenter_id_list: Optional[List[int]
     return sorted(names)[:FILTER_LABEL_CAP]
 
 
+def _normalize_host_name(name: str) -> str:
+    n = (name or "").strip().lower()
+    if not n:
+        return ""
+    # host01.domain.local -> host01 (shortname match tolerance)
+    return n.split(".")[0]
+
+
 def _escape_promql_label_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -66,6 +74,43 @@ async def fetch_vm_names_for_esxi_host(prometheus_url: str, host_name: str) -> L
             if names:
                 return names
     return []
+
+
+async def fetch_label_values_by_matchers(
+    prometheus_url: str,
+    label: str,
+    metric: str,
+    matcher_label: str,
+    matcher_values: List[str],
+) -> List[str]:
+    """Fetch Prometheus label values by multiple exact-match selectors (union)."""
+    values: set = set()
+    base = prometheus_url.rstrip("/")
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        for mv in matcher_values:
+            esc = _escape_promql_label_value((mv or "").strip())
+            if not esc:
+                continue
+            matcher = f'{metric}{{{matcher_label}="{esc}"}}'
+            resp = await client.get(
+                f"{base}/api/v1/label/{label}/values",
+                params=[("match[]", matcher)],
+            )
+            if resp.status_code != 200:
+                logger.warning(
+                    "Prometheus %s values by matcher failed: HTTP %s (%s)",
+                    label,
+                    resp.status_code,
+                    matcher,
+                )
+                continue
+            data = resp.json()
+            if data.get("status") != "success":
+                continue
+            for item in (data.get("data") or []):
+                if item:
+                    values.add(str(item).strip())
+    return sorted(values)
 
 
 @router.get("/monitoring/vcenters")
@@ -240,12 +285,41 @@ async def get_monitoring_filters(
                 vm_service = VMService(db)
                 authorized_vms = vm_service.get_all_vms(user=current_user)
                 scoped_hosts = _host_names_from_vm_inventory(authorized_vms, vcenter_id_list)
-                prom_hosts = cap_sorted(hosts)
-                if scoped_hosts:
-                    allowed = set(scoped_hosts)
-                    hosts = [h for h in prom_hosts if h in allowed]
+
+                # Prefer direct Prometheus host_name filtering by selected vCenter labels.
+                vcenter_label_candidates: set = set()
+                for vm in authorized_vms:
+                    if not vm.vcenter or vm.vcenter.id not in vcenter_id_list:
+                        continue
+                    for candidate in (
+                        getattr(vm.vcenter, "vcenter_name", None),
+                        getattr(vm.vcenter, "environment_name", None),
+                        getattr(vm.vcenter, "hostname", None),
+                    ):
+                        if candidate and str(candidate).strip():
+                            vcenter_label_candidates.add(str(candidate).strip())
+
+                prom_scoped_hosts: List[str] = []
+                if vcenter_label_candidates:
+                    try:
+                        prom_scoped_hosts = await fetch_label_values_by_matchers(
+                            prometheus_url=prometheus_url,
+                            label="host_name",
+                            metric="vmware_host_connection_state",
+                            matcher_label="vcenter_name",
+                            matcher_values=sorted(vcenter_label_candidates),
+                        )
+                    except Exception as e:
+                        logger.warning(f"Prometheus scoped host filter failed: {e}")
+
+                if prom_scoped_hosts:
+                    hosts = cap_sorted(prom_scoped_hosts)
+                elif scoped_hosts:
+                    # Fallback to inventory-derived host list if Prometheus labels are not yet in sync.
+                    hosts = cap_sorted(scoped_hosts)
                 else:
-                    hosts = prom_hosts
+                    # Seçili vCenter için host yoksa tüm hostları döndürme.
+                    hosts = []
 
             return {
                 "datacenters": cap_sorted(datacenters),
