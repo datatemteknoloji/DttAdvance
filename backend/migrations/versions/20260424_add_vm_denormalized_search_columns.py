@@ -28,6 +28,16 @@ def _has_index(insp: sa.Inspector, table: str, name: str) -> bool:
         return False
 
 
+def _exec_savepoint(conn, stmt: sa.TextClause) -> None:
+    """Run one statement in a savepoint so a failure does not abort the whole migration."""
+    conn.execute(sa.text("SAVEPOINT alembic_denorm_sp"))
+    try:
+        conn.execute(stmt)
+        conn.execute(sa.text("RELEASE SAVEPOINT alembic_denorm_sp"))
+    except Exception:
+        conn.execute(sa.text("ROLLBACK TO SAVEPOINT alembic_denorm_sp"))
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     insp = sa.inspect(bind)
@@ -41,112 +51,92 @@ def upgrade() -> None:
     if not _has_column(insp, "vms", "vm_tools_version_cached"):
         op.add_column("vms", sa.Column("vm_tools_version_cached", sa.String(length=512), nullable=True))
 
-    # Backfill from JSON (PostgreSQL)
-    try:
-        op.execute(
-            sa.text(
-                """
-                UPDATE vms SET disk_total_gb_cached = NULLIF(
-                    regexp_replace(COALESCE(vm_metadata->>'disk_total_gb', ''), '[^0-9eE.+-]', '', 'g'),
-                    ''
-                )::double precision
-                WHERE vm_metadata IS NOT NULL AND vm_metadata ? 'disk_total_gb'
-                """
+    # Backfill from JSON (use ::jsonb for ? key checks; Column is JSON not jsonb)
+    conn = bind
+    _exec_savepoint(
+        conn,
+        sa.text(
+            """
+            UPDATE vms SET disk_total_gb_cached = NULLIF(
+                regexp_replace(COALESCE(vm_metadata->>'disk_total_gb', ''), '[^0-9eE.+-]', '', 'g'),
+                ''
+            )::double precision
+            WHERE vm_metadata IS NOT NULL AND (vm_metadata::jsonb) ? 'disk_total_gb'
+            """
+        ),
+    )
+    _exec_savepoint(
+        conn,
+        sa.text(
+            """
+            UPDATE vms SET vm_tools_version_cached = LEFT(
+                NULLIF(trim(vm_metadata->>'vm_tools_version'), ''),
+                512
             )
-        )
-    except Exception:
-        pass
-    try:
-        op.execute(
-            sa.text(
-                """
-                UPDATE vms SET vm_tools_version_cached = LEFT(
-                    NULLIF(trim(vm_metadata->>'vm_tools_version'), ''),
-                    512
-                )
-                WHERE vm_metadata IS NOT NULL AND vm_metadata ? 'vm_tools_version'
-                """
-            )
-        )
-    except Exception:
-        pass
-    try:
-        op.execute(
-            sa.text(
-                """
-                UPDATE vms SET tags_search_text = sub.q
-                FROM (
-                    SELECT v.id AS vid,
-                           NULLIF(trim(lower(string_agg(
-                               COALESCE(e->>'value', e->>'tag_value', '') || ' ' ||
-                               COALESCE(e->>'key', e->>'tag_name', ''),
-                               ' '
-                           ))), '') AS q
-                    FROM vms v
-                    LEFT JOIN LATERAL jsonb_array_elements(COALESCE(v.tags::jsonb, '[]'::jsonb)) AS e ON true
-                    WHERE v.tags IS NOT NULL
-                    GROUP BY v.id
-                ) AS sub
-                WHERE vms.id = sub.vid AND sub.q IS NOT NULL
-                """
-            )
-        )
-    except Exception:
-        pass
+            WHERE vm_metadata IS NOT NULL AND (vm_metadata::jsonb) ? 'vm_tools_version'
+            """
+        ),
+    )
+    _exec_savepoint(
+        conn,
+        sa.text(
+            """
+            UPDATE vms SET tags_search_text = sub.q
+            FROM (
+                SELECT v.id AS vid,
+                       NULLIF(trim(lower(string_agg(
+                           COALESCE(e->>'value', e->>'tag_value', '') || ' ' ||
+                           COALESCE(e->>'key', e->>'tag_name', ''),
+                           ' '
+                       ))), '') AS q
+                FROM vms v
+                LEFT JOIN LATERAL jsonb_array_elements(COALESCE(v.tags::jsonb, '[]'::jsonb)) AS e ON true
+                WHERE v.tags IS NOT NULL
+                GROUP BY v.id
+            ) AS sub
+            WHERE vms.id = sub.vid AND sub.q IS NOT NULL
+            """
+        ),
+    )
 
-    try:
-        op.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-    except Exception:
-        pass
+    _exec_savepoint(conn, sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
 
     insp = sa.inspect(bind)
     if not _has_index(insp, "vms", "idx_vms_tags_search_trgm"):
-        try:
-            op.execute(
-                sa.text(
-                    "CREATE INDEX idx_vms_tags_search_trgm ON vms USING gin (tags_search_text gin_trgm_ops)"
-                )
-            )
-        except Exception:
-            pass
+        _exec_savepoint(
+            conn,
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS idx_vms_tags_search_trgm ON vms USING gin (tags_search_text gin_trgm_ops)"
+            ),
+        )
     if not _has_index(insp, "vms", "idx_vms_name_trgm"):
-        try:
-            op.execute(
-                sa.text(
-                    "CREATE INDEX idx_vms_name_trgm ON vms USING gin (lower(name) gin_trgm_ops)"
-                )
-            )
-        except Exception:
-            pass
+        _exec_savepoint(
+            conn,
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS idx_vms_name_trgm ON vms USING gin (lower(name) gin_trgm_ops)"
+            ),
+        )
     if not _has_index(insp, "vms", "idx_vms_os_version_trgm"):
-        try:
-            op.execute(
-                sa.text(
-                    "CREATE INDEX idx_vms_os_version_trgm ON vms USING gin (lower(COALESCE(os_version, '')) gin_trgm_ops)"
-                )
-            )
-        except Exception:
-            pass
+        _exec_savepoint(
+            conn,
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS idx_vms_os_version_trgm ON vms USING gin (lower(COALESCE(os_version, '')) gin_trgm_ops)"
+            ),
+        )
     if not _has_index(insp, "vms", "idx_vms_disk_total_gb_cached"):
-        try:
-            op.create_index(
-                "idx_vms_disk_total_gb_cached",
-                "vms",
-                ["disk_total_gb_cached"],
-                unique=False,
-            )
-        except Exception:
-            pass
+        _exec_savepoint(
+            conn,
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS idx_vms_disk_total_gb_cached ON vms (disk_total_gb_cached)"
+            ),
+        )
     if not _has_index(insp, "vms", "idx_vms_vm_tools_version_cached"):
-        try:
-            op.create_index(
-                "idx_vms_vm_tools_version_cached",
-                "vms",
-                ["vm_tools_version_cached"],
-                unique=False,
-            )
-        except Exception:
-            pass
+        _exec_savepoint(
+            conn,
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS idx_vms_vm_tools_version_cached ON vms (vm_tools_version_cached)"
+            ),
+        )
 
 
 def downgrade() -> None:
