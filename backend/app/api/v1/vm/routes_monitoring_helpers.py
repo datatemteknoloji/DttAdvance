@@ -1,6 +1,7 @@
 """Shared helpers for VM Prometheus monitoring queries."""
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from datetime import datetime, timedelta
@@ -8,10 +9,20 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.vm import VM
 
 logger = get_logger(__name__)
+
+_prom_query_sem: Optional[asyncio.Semaphore] = None
+
+
+def _prometheus_query_semaphore() -> asyncio.Semaphore:
+    global _prom_query_sem
+    if _prom_query_sem is None:
+        _prom_query_sem = asyncio.Semaphore(settings.PROMETHEUS_QUERY_MAX_CONCURRENCY)
+    return _prom_query_sem
 
 
 def get_metric_unit(metric_type: str) -> str:
@@ -186,15 +197,16 @@ async def fetch_vm_metric_series(
         }
     try:
         async def query_range(promql: str) -> Dict[str, Any]:
-            response = await client.get(
-                f"{prometheus_url}/api/v1/query_range",
-                params={
-                    "query": promql,
-                    "start": start_time.timestamp(),
-                    "end": end_time.timestamp(),
-                    "step": step,
-                },
-            )
+            async with _prometheus_query_semaphore():
+                response = await client.get(
+                    f"{prometheus_url}/api/v1/query_range",
+                    params={
+                        "query": promql,
+                        "start": start_time.timestamp(),
+                        "end": end_time.timestamp(),
+                        "step": step,
+                    },
+                )
             if response.status_code != 200:
                 return {
                     "metric_type": metric_type,

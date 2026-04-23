@@ -93,6 +93,18 @@ class Settings(BaseSettings):
     REDIS_PASSWORD: Optional[str] = Field(default=None, description="Redis password (optional)")
     ENCRYPTED_REDIS_PASSWORD: Optional[str] = Field(default=None, description="Encrypted Redis password")
     
+    # ========== VM MONITORING (Prometheus VMware) ==========
+    MONITORING_STRICT_PROMETHEUS_HOSTS: bool = Field(
+        default=True,
+        description="If true, vCenter-scoped host filter uses only Prometheus-derived hosts (no DB summary_data fallback). Set false if exporter lacks vcenter_name on host metrics.",
+    )
+    PROMETHEUS_QUERY_MAX_CONCURRENCY: int = Field(
+        default=8,
+        ge=1,
+        le=64,
+        description="Max concurrent Prometheus query_range calls shared by VM monitoring metrics endpoints.",
+    )
+    
     # ========== MASTER KEY MANAGEMENT ==========
     # Master encryption key for decrypting other secrets
     # Priority: Environment variable → Key file (/etc/datacop/master.key) → Error

@@ -9,6 +9,7 @@ import os
 import logging
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.dependencies import get_current_admin
 from app.models.user import User
 from app.services.vm_service import VMService
@@ -314,11 +315,11 @@ async def get_monitoring_filters(
 
                 if prom_scoped_hosts:
                     hosts = cap_sorted(prom_scoped_hosts)
-                elif scoped_hosts:
-                    # Fallback to inventory-derived host list if Prometheus labels are not yet in sync.
+                elif not settings.MONITORING_STRICT_PROMETHEUS_HOSTS and scoped_hosts:
+                    # Legacy: DB summary_data host names when Prometheus has no vcenter_name match yet.
                     hosts = cap_sorted(scoped_hosts)
                 else:
-                    # Seçili vCenter için host yoksa tüm hostları döndürme.
+                    # Single source: Prometheus-only when strict; empty if labels not aligned.
                     hosts = []
 
             return {
@@ -407,17 +408,14 @@ async def post_vm_metrics_batch(
     except httpx.TimeoutException:
         raise HTTPException(status_code=503, detail="Prometheus-vmware health timeout")
 
-    sem = asyncio.Semaphore(16)
-
     async def run_batch(client: httpx.AsyncClient):
         async def one(vm_name: str, mtype: str):
             vm = by_name.get(vm_name.strip().lower())
             if not vm:
                 return (vm_name, mtype, None)
-            async with sem:
-                r = await fetch_vm_metric_series(
-                    vm, mtype, body.time_range, body.datastores, client, prometheus_url
-                )
+            r = await fetch_vm_metric_series(
+                vm, mtype, body.time_range, body.datastores, client, prometheus_url
+            )
             return (vm_name, mtype, r)
 
         tasks = [one(vn.strip(), mt) for vn in body.vm_names for mt in body.metric_types]

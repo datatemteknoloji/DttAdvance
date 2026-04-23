@@ -48,20 +48,22 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
     RATE_LIMIT_REQUESTS = 100  # requests per window
     RATE_LIMIT_WINDOW = 60  # seconds
     
-    # Endpoint-specific rate limits (more restrictive for sensitive endpoints)
+    # Endpoint-specific rate limits (more restrictive for sensitive endpoints).
+    # Longer paths first: startswith matches first hit.
     ENDPOINT_LIMITS = {
         "/api/v1/auth/login": {"requests": 5, "window": 60},  # 5 requests per minute
         "/api/v1/auth/login/mfa": {"requests": 10, "window": 60},  # 10 requests per minute
         "/api/v1/auth/sso/login": {"requests": 10, "window": 60},  # 10 requests per minute
         "/api/v1/vcenters": {"requests": 50, "window": 60},  # 50 requests per minute
         "/api/v1/vms": {"requests": 200, "window": 60},  # 200 requests per minute
-        "/api/v1/vms/monitoring": {"requests": 500, "window": 60},  # 500 requests per minute (VM Monitoring needs many requests)
+        "/api/v1/vms/monitoring/metrics/batch": {"requests": 120, "window": 60},
+        "/api/v1/vms/monitoring/metrics": {"requests": 300, "window": 60},
+        "/api/v1/vms/monitoring": {"requests": 400, "window": 60},
         "/api/v1/dev-tools": {"requests": 300, "window": 60},  # 300 requests per minute (log viewing needs)
     }
     
     # Endpoints to skip rate limiting (whitelist)
     SKIP_RATE_LIMIT_PATHS = [
-        "/api/v1/vms/monitoring/metrics",  # VM Monitoring metrics (single + batch)
         "/api/v1/vms/snapshot/status",  # Snapshot status endpoint (progress polling için çok fazla request)
     ]
     
