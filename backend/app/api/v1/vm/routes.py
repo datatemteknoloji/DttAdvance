@@ -321,6 +321,27 @@ class VMPaginatedResponse(BaseModel):
     unknown: int = 0
 
 
+def _disk_total_gb_for_api(vm) -> Optional[float]:
+    """Prefer denormalized column; fallback to vm_metadata during transition."""
+    cached = getattr(vm, "disk_total_gb_cached", None)
+    if cached is not None:
+        return cached
+    meta = (vm.vm_metadata or {}) if hasattr(vm, "vm_metadata") else {}
+    return meta.get("disk_total_gb")
+
+
+def _vm_tools_version_for_api(vm) -> Optional[str]:
+    """Prefer denormalized column; fallback to vm_metadata during transition."""
+    cached = getattr(vm, "vm_tools_version_cached", None)
+    if cached is not None and str(cached).strip():
+        return str(cached).strip()
+    meta = (vm.vm_metadata or {}) if hasattr(vm, "vm_metadata") else {}
+    tv = meta.get("vm_tools_version")
+    if tv is None or (isinstance(tv, str) and not tv.strip()):
+        return None
+    return str(tv).strip()
+
+
 class PowerOnRequest(BaseModel):
     vm_id: int
 
@@ -451,7 +472,6 @@ async def list_vms(
     items: List[VMResponse] = []
     for v in vms:
         vm_metadata = (v.vm_metadata or {}) if hasattr(v, "vm_metadata") else {}
-        vm_tools_version = vm_metadata.get("vm_tools_version")
         items.append(VMResponse(
             id=v.id,
             name=v.name,
@@ -465,8 +485,8 @@ async def list_vms(
             iso_mounted=v.iso_mounted if hasattr(v, 'iso_mounted') else False,
             iso_mounted_path=v.iso_mounted_path if hasattr(v, 'iso_mounted_path') else None,
             disk_count=vm_metadata.get("disk_count"),
-            disk_total_gb=vm_metadata.get("disk_total_gb"),
-            vm_tools_version=vm_tools_version if vm_tools_version else None,
+            disk_total_gb=_disk_total_gb_for_api(v),
+            vm_tools_version=_vm_tools_version_for_api(v),
         ))
     
     response = VMPaginatedResponse(
@@ -623,15 +643,22 @@ async def get_vm(
             detail="VM bulunamadı",
     )
     
+    vm_metadata = (vm.vm_metadata or {}) if hasattr(vm, "vm_metadata") else {}
     return VMResponse(
         id=vm.id,
         name=vm.name,
+        vcenter_name=vm.vcenter.environment_name if vm.vcenter else None,
         ip_address=vm.get_ip_address,
         power_state=vm.power_state.value,
         cpu_count=vm.cpu_count,
         memory_mb=vm.memory_mb,
         os_version=vm.os_version,
         tags=vm.tags or [],
+        iso_mounted=vm.iso_mounted if hasattr(vm, "iso_mounted") else False,
+        iso_mounted_path=vm.iso_mounted_path if hasattr(vm, "iso_mounted_path") else None,
+        disk_count=vm_metadata.get("disk_count"),
+        disk_total_gb=_disk_total_gb_for_api(vm),
+        vm_tools_version=_vm_tools_version_for_api(vm),
     )
 
 
@@ -692,9 +719,7 @@ async def refresh_vm(
             detail="Güncellenmiş VM bulunamadı",
         )
     
-    # VM metadata'dan ek bilgileri al
     vm_metadata = (updated_vm.vm_metadata or {}) if hasattr(updated_vm, "vm_metadata") else {}
-    vm_tools_version = vm_metadata.get("vm_tools_version")
     _invalidate_vm_list_cache_namespace()
 
     return VMResponse(
@@ -710,8 +735,8 @@ async def refresh_vm(
         iso_mounted=updated_vm.iso_mounted or False,
         iso_mounted_path=updated_vm.iso_mounted_path,
         disk_count=vm_metadata.get("disk_count"),
-        disk_total_gb=vm_metadata.get("disk_total_gb"),
-        vm_tools_version=vm_tools_version if vm_tools_version else None,
+        disk_total_gb=_disk_total_gb_for_api(updated_vm),
+        vm_tools_version=_vm_tools_version_for_api(updated_vm),
     )
 
 
