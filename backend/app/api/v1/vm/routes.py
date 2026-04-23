@@ -384,6 +384,8 @@ class ISOFileResponse(BaseModel):
     name: str
     datastore_path: str
     size: Optional[int] = None
+    modified: Optional[str] = None  # ISO 8601 from vCenter DatastoreBrowser
+    file_type: Optional[str] = None  # e.g. ISO
 
 
 class ISOMountedStatus(BaseModel):

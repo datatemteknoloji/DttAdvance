@@ -30,6 +30,22 @@ interface ISOFile {
   name: string;
   datastore_path: string;
   size?: number | null;
+  modified?: string | null;
+  file_type?: string | null;
+}
+
+function formatIsoSize(bytes: number | null | undefined): string {
+  if (bytes == null || bytes <= 0) return '—';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  return `${mb.toFixed(2)} MB`;
+}
+
+function formatIsoModified(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString();
 }
 
 const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
@@ -190,11 +206,8 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
                     >
                       <ListItemText
                         primary={iso.name}
-                        secondary={
-                          iso.size
-                            ? `${(iso.size / (1024 * 1024)).toFixed(2)} MB • ${iso.datastore_path}`
-                            : iso.datastore_path
-                        }
+                        secondary={`Boyut: ${formatIsoSize(iso.size ?? null)} · Güncellenme: ${formatIsoModified(iso.modified ?? null)} · Tür: ${iso.file_type || 'ISO'}`}
+                        secondaryTypographyProps={{ variant: 'caption', color: 'text.secondary' }}
                       />
                     </ListItemButton>
                   ))}

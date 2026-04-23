@@ -2504,11 +2504,24 @@ class PyVmomiAdapter(VCenterAdapter):
 
                     datastore_path_full = f"[{datastore_name}] {relative_path}"
 
+                    mod_raw = getattr(f, "modification", None)
+                    modified_iso: Optional[str] = None
+                    if mod_raw is not None:
+                        try:
+                            if hasattr(mod_raw, "isoformat"):
+                                modified_iso = mod_raw.isoformat()
+                            else:
+                                modified_iso = str(mod_raw)
+                        except Exception:
+                            modified_iso = None
+
                     iso_files.append(
                         {
                             "name": filename,
                             "datastore_path": datastore_path_full,
                             "size": getattr(f, "fileSize", None),
+                            "modified": modified_iso,
+                            "file_type": "ISO",
                         }
                     )
 
