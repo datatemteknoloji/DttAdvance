@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_, Float, case
-from typing import List, Optional, Dict, Tuple
+from typing import List, Optional, Dict, Tuple, Any
 import ipaddress
 from app.models.vm import VM, PowerState
 from app.models.user import User, UserRole
@@ -222,19 +222,15 @@ class VMRepository:
 
         return query.all()
 
-    def get_paginated_for_rbac(
+    def _rbac_vm_list_base_query(
         self,
         host_target_names: Optional[List[str]],
         include_untagged_for_admin: bool,
-        page: int,
-        page_size: int,
-        sort_field: str,
-        sort_order: str,
+        show_all: bool,
         search_term: Optional[str],
         search_type: Optional[str],
-        show_all: bool,
-    ) -> Tuple[List[VM], int, Dict[str, int]]:
-        """RBAC + filter + sort + pagination."""
+    ) -> Tuple[Any, bool]:
+        """RBAC + show_all + search filters (VM list / export ortak)."""
         base_query = self.db.query(VM)
 
         if not include_untagged_for_admin:
@@ -245,7 +241,6 @@ class VMRepository:
             base_query = base_query.filter(or_(*target_filters))
 
         if not show_all:
-            # Indexlenebilir equality filter (idx_vm_vcenter_power_state)
             base_query = base_query.filter(VM.power_state == PowerState.POWERED_ON)
 
         joined_vcenter = False
@@ -276,7 +271,6 @@ class VMRepository:
                 elif normalized in {"unknown"}:
                     base_query = base_query.filter(VM.power_state == PowerState.UNKNOWN)
                 else:
-                    # Unknown search literal -> no match
                     base_query = base_query.filter(VM.id == -1)
             elif search_type == "os_version":
                 base_query = base_query.filter(func.lower(func.coalesce(VM.os_version, "")).like(term))
@@ -292,7 +286,97 @@ class VMRepository:
                     )
                 )
 
-        # Count/group için ayrı "lean" query: joinedload/order yok
+        return base_query, joined_vcenter
+
+    def _rbac_vm_list_ordered_slice(
+        self,
+        base_query: Any,
+        joined_vcenter: bool,
+        sort_field: str,
+        sort_order: str,
+        page: Optional[int],
+        page_size: Optional[int],
+    ) -> List[VM]:
+        """Aynı sıralama kuralları; page/page_size None ise tüm eşleşen satırlar (export)."""
+        sf = sort_field or "name"
+        so = sort_order or "asc"
+
+        if sf == "vcenter_name":
+            if not joined_vcenter:
+                base_query = base_query.outerjoin(VCenter, VM.vcenter_id == VCenter.id)
+            sort_column = func.lower(func.coalesce(VCenter.environment_name, ""))
+        elif sf == "disk_total_gb":
+            sort_column = VM.disk_total_gb_cached
+        elif sf == "vm_tools_version":
+            sort_column = func.lower(func.coalesce(VM.vm_tools_version_cached, ""))
+        elif sf == "tags":
+            sort_column = func.lower(func.coalesce(VM.tags_search_text, ""))
+        else:
+            sort_map = {
+                "name": func.lower(VM.name),
+                "power_state": VM.power_state,
+                "cpu_count": VM.cpu_count,
+                "memory_mb": VM.memory_mb,
+                "os_version": func.lower(func.coalesce(VM.os_version, "")),
+            }
+            sort_column = sort_map.get(sf, func.lower(VM.name))
+
+        if sf == "ip_address":
+            all_items = base_query.options(joinedload(VM.vcenter)).all()
+
+            def _ip_key(vm: VM) -> str:
+                raw_ip = (vm.get_ip_address or "").strip() if hasattr(vm, "get_ip_address") else (vm.ip_address or "").strip()
+                if not raw_ip:
+                    return ""
+                try:
+                    parsed = ipaddress.ip_address(raw_ip)
+                    return f"{parsed.version}:{int(parsed):039d}"
+                except ValueError:
+                    return raw_ip.lower()
+
+            with_ip = [vm for vm in all_items if _ip_key(vm)]
+            without_ip = [vm for vm in all_items if not _ip_key(vm)]
+
+            with_ip.sort(key=lambda vm: (_ip_key(vm), vm.id), reverse=(so == "desc"))
+            sorted_items = with_ip + without_ip
+
+            if page is not None and page_size is not None:
+                offset = max(0, (page - 1) * page_size)
+                return sorted_items[offset : offset + page_size]
+            return sorted_items
+
+        items_query = base_query.options(joinedload(VM.vcenter))
+        if so == "desc":
+            items_query = items_query.order_by(sort_column.desc().nulls_last(), VM.id.desc())
+        else:
+            items_query = items_query.order_by(sort_column.asc().nulls_last(), VM.id.asc())
+
+        if page is not None and page_size is not None:
+            offset = max(0, (page - 1) * page_size)
+            return items_query.offset(offset).limit(page_size).all()
+        return items_query.all()
+
+    def get_paginated_for_rbac(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        page: int,
+        page_size: int,
+        sort_field: str,
+        sort_order: str,
+        search_term: Optional[str],
+        search_type: Optional[str],
+        show_all: bool,
+    ) -> Tuple[List[VM], int, Dict[str, int]]:
+        """RBAC + filter + sort + pagination."""
+        base_query, joined_vcenter = self._rbac_vm_list_base_query(
+            host_target_names,
+            include_untagged_for_admin,
+            show_all,
+            search_term,
+            search_type,
+        )
+
         count_query = base_query.order_by(None)
         total = count_query.count()
 
@@ -318,60 +402,40 @@ class VMRepository:
             else:
                 power_counts["unknown"] += count
 
-        if sort_field == "vcenter_name":
-            if not joined_vcenter:
-                base_query = base_query.outerjoin(VCenter, VM.vcenter_id == VCenter.id)
-                joined_vcenter = True
-            sort_column = func.lower(func.coalesce(VCenter.environment_name, ""))
-        elif sort_field == "disk_total_gb":
-            sort_column = VM.disk_total_gb_cached
-        elif sort_field == "vm_tools_version":
-            sort_column = func.lower(func.coalesce(VM.vm_tools_version_cached, ""))
-        elif sort_field == "tags":
-            sort_column = func.lower(func.coalesce(VM.tags_search_text, ""))
-        else:
-            sort_map = {
-                "name": func.lower(VM.name),
-                "power_state": VM.power_state,
-                "cpu_count": VM.cpu_count,
-                "memory_mb": VM.memory_mb,
-                "os_version": func.lower(func.coalesce(VM.os_version, "")),
-            }
-            sort_column = sort_map.get(sort_field, func.lower(VM.name))
-
-        # IP sort: UI'da görünen gerçek IP'ye göre (decrypt edilmiş değer) global sort uygula.
-        # Böylece "-" (boş/çözülemeyen IP) her zaman en altta kalır.
-        if sort_field == "ip_address":
-            all_items = base_query.options(joinedload(VM.vcenter)).all()
-
-            def _ip_key(vm: VM) -> str:
-                raw_ip = (vm.get_ip_address or "").strip() if hasattr(vm, "get_ip_address") else (vm.ip_address or "").strip()
-                if not raw_ip:
-                    return ""
-                try:
-                    parsed = ipaddress.ip_address(raw_ip)
-                    # Stable sortable key across IPv4/IPv6
-                    return f"{parsed.version}:{int(parsed):039d}"
-                except ValueError:
-                    return raw_ip.lower()
-
-            with_ip = [vm for vm in all_items if _ip_key(vm)]
-            without_ip = [vm for vm in all_items if not _ip_key(vm)]
-
-            with_ip.sort(key=lambda vm: (_ip_key(vm), vm.id), reverse=(sort_order == "desc"))
-            sorted_items = with_ip + without_ip
-
-            offset = max(0, (page - 1) * page_size)
-            items = sorted_items[offset : offset + page_size]
-            return items, total, power_counts
-
-        items_query = base_query.options(joinedload(VM.vcenter))
-        if sort_order == "desc":
-            items_query = items_query.order_by(sort_column.desc().nulls_last(), VM.id.desc())
-        else:
-            items_query = items_query.order_by(sort_column.asc().nulls_last(), VM.id.asc())
-
-        offset = max(0, (page - 1) * page_size)
-        items = items_query.offset(offset).limit(page_size).all()
+        items = self._rbac_vm_list_ordered_slice(
+            base_query,
+            joined_vcenter,
+            sort_field,
+            sort_order,
+            page,
+            page_size,
+        )
         return items, total, power_counts
+
+    def get_all_for_rbac_export(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        show_all: bool,
+        search_term: Optional[str],
+        search_type: Optional[str],
+        sort_field: str,
+        sort_order: str,
+    ) -> List[VM]:
+        """RBAC + liste filtreleri ile tüm VM'ler (sayfalama yok; export)."""
+        base_query, joined_vcenter = self._rbac_vm_list_base_query(
+            host_target_names,
+            include_untagged_for_admin,
+            show_all,
+            search_term,
+            search_type,
+        )
+        return self._rbac_vm_list_ordered_slice(
+            base_query,
+            joined_vcenter,
+            sort_field,
+            sort_order,
+            None,
+            None,
+        )
 

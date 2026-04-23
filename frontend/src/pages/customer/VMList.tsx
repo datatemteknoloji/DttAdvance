@@ -401,16 +401,17 @@ const VMList: React.FC = () => {
 
   const handleExport = async (format: string) => {
     try {
-      const vmIds = filteredVms.map(vm => vm.id);
       const visibleColumns = Object.entries(columnVisibility)
         .filter(([_, visible]) => visible)
         .map(([key, _]) => key);
-      
+
       const response = await api.post(`/export/${format === 'excel' ? 'excel' : format === 'word' ? 'word' : format}`, {
-        vm_ids: vmIds,
         columns: visibleColumns,
         sort_field: sortField,
         sort_order: sortOrder,
+        search_term: debouncedSearchTerm || undefined,
+        search_type: searchType,
+        show_all: showAll,
       }, {
         responseType: 'blob',
       });

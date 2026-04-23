@@ -97,7 +97,28 @@ class VMService:
             search_type=search_type,
             show_all=show_all,
         )
-    
+
+    def get_vms_for_export(
+        self,
+        user: Optional[User],
+        sort_field: str,
+        sort_order: str,
+        search_term: Optional[str],
+        search_type: Optional[str],
+        show_all: bool,
+    ) -> List[VM]:
+        """VM listesi ile aynı RBAC/filtre/sıralama; sayfalama yok (CSV/PDF vb. export)."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_all_for_rbac_export(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            show_all=show_all,
+            search_term=search_term,
+            search_type=search_type,
+            sort_field=sort_field,
+            sort_order=sort_order,
+        )
+
     def get_vm_by_id(self, vm_id: int, user: Optional[User] = None) -> Optional[VM]:
         """ID'ye göre VM getir (RBAC kontrolü ile)"""
         vm = self.vm_repo.get_by_id(vm_id)

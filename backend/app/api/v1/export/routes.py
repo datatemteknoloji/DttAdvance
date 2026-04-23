@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends, Response, HTTPException
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.models.user import User
@@ -13,11 +13,31 @@ router = APIRouter()
 
 
 class ExportRequest(BaseModel):
+    """VM listesi ile aynı RBAC + arama + show_all + sıralama ile tüm eşleşen satırlar.
+
+    vm_ids alanı geriye dönük uyumluluk için istekte kalır; export artık bu alanı yok sayar
+    (eski arayüzler yalnızca o anki sayfanın id'lerini gönderdiği için PDF tek sayfada kalıyordu).
+    """
+
     vm_ids: Optional[List[int]] = None
     columns: Optional[List[str]] = None
     sort_field: Optional[str] = None
     sort_order: Optional[str] = None
     search_term: Optional[str] = None
+    search_type: Optional[str] = Field(default="name_or_ip")
+    show_all: bool = Field(default=True)
+
+
+def _vms_for_export(vm_service: VMService, request: ExportRequest, user: User) -> List:
+    # vm_ids kullanma: önbellekli/eski frontend yalnızca görünen sayfanın id'lerini gönderiyordu.
+    return vm_service.get_vms_for_export(
+        user=user,
+        sort_field=request.sort_field or "name",
+        sort_order=request.sort_order or "asc",
+        search_term=request.search_term,
+        search_type=request.search_type or "name_or_ip",
+        show_all=request.show_all,
+    )
 
 
 @router.post("/csv")
@@ -28,16 +48,8 @@ async def export_csv(
 ):
     """CSV export with filters"""
     vm_service = VMService(db)
-    
-    # Get VMs based on IDs or all VMs
-    if request.vm_ids:
-        vms = [vm for vm in vm_service.get_all_vms(user=current_user) if vm.id in request.vm_ids]
-        # Maintain sort order from frontend
-        vm_dict = {vm.id: vm for vm in vms}
-        vms = [vm_dict[vm_id] for vm_id in request.vm_ids if vm_id in vm_dict]
-    else:
-        vms = vm_service.get_all_vms(user=current_user)
-    
+    vms = _vms_for_export(vm_service, request, current_user)
+
     export_service = ExportService(db)
     csv_data = export_service.export_to_csv(vms, request.columns)
     
@@ -57,6 +69,8 @@ async def export_csv(
                 "sort_field": request.sort_field,
                 "sort_order": request.sort_order,
                 "search_term": request.search_term,
+                "search_type": request.search_type,
+                "show_all": request.show_all,
             }
         },
     )
@@ -79,16 +93,8 @@ async def export_excel(
 ):
     """Excel export with filters"""
     vm_service = VMService(db)
-    
-    # Get VMs based on IDs or all VMs
-    if request.vm_ids:
-        vms = [vm for vm in vm_service.get_all_vms(user=current_user) if vm.id in request.vm_ids]
-        # Maintain sort order from frontend
-        vm_dict = {vm.id: vm for vm in vms}
-        vms = [vm_dict[vm_id] for vm_id in request.vm_ids if vm_id in vm_dict]
-    else:
-        vms = vm_service.get_all_vms(user=current_user)
-    
+    vms = _vms_for_export(vm_service, request, current_user)
+
     export_service = ExportService(db)
     excel_data = export_service.export_to_excel(vms, request.columns)
     
@@ -108,6 +114,8 @@ async def export_excel(
                 "sort_field": request.sort_field,
                 "sort_order": request.sort_order,
                 "search_term": request.search_term,
+                "search_type": request.search_type,
+                "show_all": request.show_all,
             }
         },
     )
@@ -130,16 +138,8 @@ async def export_pdf(
 ):
     """PDF export with filters"""
     vm_service = VMService(db)
-    
-    # Get VMs based on IDs or all VMs
-    if request.vm_ids:
-        vms = [vm for vm in vm_service.get_all_vms(user=current_user) if vm.id in request.vm_ids]
-        # Maintain sort order from frontend
-        vm_dict = {vm.id: vm for vm in vms}
-        vms = [vm_dict[vm_id] for vm_id in request.vm_ids if vm_id in vm_dict]
-    else:
-        vms = vm_service.get_all_vms(user=current_user)
-    
+    vms = _vms_for_export(vm_service, request, current_user)
+
     export_service = ExportService(db)
     pdf_data = export_service.export_to_pdf(vms, request.columns)
     
@@ -159,6 +159,8 @@ async def export_pdf(
                 "sort_field": request.sort_field,
                 "sort_order": request.sort_order,
                 "search_term": request.search_term,
+                "search_type": request.search_type,
+                "show_all": request.show_all,
             }
         },
     )
@@ -181,16 +183,8 @@ async def export_word(
 ):
     """Word export with filters"""
     vm_service = VMService(db)
-    
-    # Get VMs based on IDs or all VMs
-    if request.vm_ids:
-        vms = [vm for vm in vm_service.get_all_vms(user=current_user) if vm.id in request.vm_ids]
-        # Maintain sort order from frontend
-        vm_dict = {vm.id: vm for vm in vms}
-        vms = [vm_dict[vm_id] for vm_id in request.vm_ids if vm_id in vm_dict]
-    else:
-        vms = vm_service.get_all_vms(user=current_user)
-    
+    vms = _vms_for_export(vm_service, request, current_user)
+
     export_service = ExportService(db)
     word_data = export_service.export_to_word(vms, request.columns)
     
@@ -210,6 +204,8 @@ async def export_word(
                 "sort_field": request.sort_field,
                 "sort_order": request.sort_order,
                 "search_term": request.search_term,
+                "search_type": request.search_type,
+                "show_all": request.show_all,
             }
         },
     )
