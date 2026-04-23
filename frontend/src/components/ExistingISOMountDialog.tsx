@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -15,6 +15,7 @@ import {
 } from '@mui/material';
 import { InsertDriveFile as ISOMountIcon } from '@mui/icons-material';
 import api from '../services/api';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface ExistingISOMountDialogProps {
   open: boolean;
@@ -34,20 +35,6 @@ interface ISOFile {
   file_type?: string | null;
 }
 
-function formatIsoSize(bytes: number | null | undefined): string {
-  if (bytes == null || bytes <= 0) return '—';
-  const mb = bytes / (1024 * 1024);
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-  return `${mb.toFixed(2)} MB`;
-}
-
-function formatIsoModified(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString();
-}
-
 const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
   open,
   onClose,
@@ -57,6 +44,7 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
   onMountSuccess,
   onMountError,
 }) => {
+  const { t, language } = useLanguage();
   const [isos, setIsos] = useState<ISOFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [mounting, setMounting] = useState(false);
@@ -64,21 +52,36 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
   const [success, setSuccess] = useState<string | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (open && vmId) {
-      loadIsos();
-    }
-    if (!open) {
-      setIsos([]);
-      setError(null);
-      setSuccess(null);
-      setSelectedPath(null);
-      setLoading(false);
-      setMounting(false);
-    }
-  }, [open, vmId]);
+  const emptyMeta = t('vmList.isoMetaEmpty');
+  const dateLocale = language === 'en' ? 'en-US' : 'tr-TR';
 
-  const loadIsos = async () => {
+  const formatIsoSize = useCallback(
+    (bytes: number | null | undefined): string => {
+      if (bytes == null || bytes <= 0) return emptyMeta;
+      const mb = bytes / (1024 * 1024);
+      if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+      return `${mb.toFixed(2)} MB`;
+    },
+    [emptyMeta]
+  );
+
+  const formatIsoModified = useCallback(
+    (iso: string | null | undefined): string => {
+      if (!iso) return emptyMeta;
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return emptyMeta;
+      return d.toLocaleString(dateLocale);
+    },
+    [emptyMeta, dateLocale]
+  );
+
+  const isoListSecondary = useCallback(
+    (iso: ISOFile) =>
+      `${t('vmList.isoMetaSize')}: ${formatIsoSize(iso.size ?? null)} · ${t('vmList.isoMetaModified')}: ${formatIsoModified(iso.modified ?? null)} · ${t('vmList.isoMetaType')}: ${iso.file_type || t('vmList.iso')}`,
+    [t, formatIsoSize, formatIsoModified]
+  );
+
+  const loadIsos = useCallback(async () => {
     setLoading(true);
     setError(null);
     setSuccess(null);
@@ -90,28 +93,35 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
       }
     } catch (err: any) {
       console.error('ISO listesi alınamadı:', err);
-      setError(
-        err?.response?.data?.detail ||
-          'ISO listesi alınamadı. Lütfen vCenter ISO path ayarlarını kontrol edin.'
-      );
+      setError(err?.response?.data?.detail || t('vmList.existingIsoListLoadFailed'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [vmId, t]);
+
+  useEffect(() => {
+    if (!open) {
+      setIsos([]);
+      setError(null);
+      setSuccess(null);
+      setSelectedPath(null);
+      setLoading(false);
+      setMounting(false);
+      return;
+    }
+    if (vmId) {
+      void loadIsos();
+    }
+  }, [open, vmId, loadIsos]);
 
   const handleMount = async () => {
     if (!selectedPath) {
-      setError('Lütfen listeden bir ISO seçin');
+      setError(t('vmList.existingIsoSelectIso'));
       return;
     }
 
-    // VM açıksa kullanıcıya uyarı göster
     if (vmPowerState === 'poweredOn') {
-      const confirmMount = window.confirm(
-        'ISO mount işlemi VM power on durumda iken yavaş olabilir ve ya timeout hatası alabilir. ' +
-        'Bu nedenle VM power off duruma getirilmesi önerilir.\n\n' +
-        'Yine de devam etmek istiyor musunuz?'
-      );
+      const confirmMount = window.confirm(t('vmList.existingIsoMountPowerOnConfirm'));
       if (!confirmMount) {
         return;
       }
@@ -126,19 +136,18 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
         vm_id: vmId,
         datastore_path: selectedPath,
       }, {
-        timeout: 360000, // 6 dakika timeout (vCenter VM reconfig işlemleri uzun sürebilir)
+        timeout: 360000,
       });
-      setSuccess('ISO başarıyla mount edildi');
+      setSuccess(t('vmList.isoMounted'));
       if (onMountSuccess) {
         onMountSuccess();
       }
-      // Başarılı mount sonrası dialog'u kapat
       setTimeout(() => {
         onClose();
       }, 1500);
     } catch (err: any) {
       console.error('ISO mount edilemedi:', err);
-      const errorMessage = err?.response?.data?.detail || 'ISO mount edilemedi';
+      const errorMessage = err?.response?.data?.detail || t('vmList.isoMountError');
       setError(errorMessage);
       if (onMountError) {
         onMountError(errorMessage);
@@ -150,7 +159,6 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
 
   const handleClose = () => {
     if (mounting) {
-      // Aktif işlem varken pencereyi kapatma
       return;
     }
     onClose();
@@ -161,7 +169,7 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
       <DialogTitle>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <ISOMountIcon />
-          <Typography variant="h6">ISO Mount (vCenter) - {vmName}</Typography>
+          <Typography variant="h6">{t('vmList.existingIsoDialogTitle', { vmName })}</Typography>
         </Box>
       </DialogTitle>
       <DialogContent>
@@ -173,8 +181,7 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
           <Box sx={{ mt: 2 }}>
             {vmPowerState === 'poweredOn' && (
               <Alert severity="warning" sx={{ mb: 2 }}>
-                <strong>Uyarı:</strong> ISO mount işlemi VM power on durumda iken yavaş olabilir ve ya timeout hatası alabilir. 
-                Bu nedenle VM power off duruma getirilmesi önerilir.
+                <strong>{t('common.warning')}:</strong> {t('vmList.existingIsoMountWarning')}
               </Alert>
             )}
             {error && (
@@ -189,13 +196,13 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
             )}
             {isos.length === 0 && !error && (
               <Alert severity="info">
-                Tanımlı ISO path altında ISO dosyası bulunamadı. Lütfen vCenter üzerindeki ISO klasörünü kontrol edin.
+                {t('vmList.existingIsoNoFiles')}
               </Alert>
             )}
             {isos.length > 0 && (
               <>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                  vCenter ISO path altında bulunan ISO dosyaları:
+                  {t('vmList.existingIsoListCaption')}
                 </Typography>
                 <List dense sx={{ maxHeight: 260, overflow: 'auto', border: '1px solid #eee', borderRadius: 1 }}>
                   {isos.map((iso) => (
@@ -206,7 +213,7 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
                     >
                       <ListItemText
                         primary={iso.name}
-                        secondary={`Boyut: ${formatIsoSize(iso.size ?? null)} · Güncellenme: ${formatIsoModified(iso.modified ?? null)} · Tür: ${iso.file_type || 'ISO'}`}
+                        secondary={isoListSecondary(iso)}
                         secondaryTypographyProps={{ variant: 'caption', color: 'text.secondary' }}
                       />
                     </ListItemButton>
@@ -219,7 +226,7 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
       </DialogContent>
       <DialogActions>
         <Button onClick={handleClose} disabled={mounting}>
-          Kapat
+          {t('common.close')}
         </Button>
         <Button
           onClick={handleMount}
@@ -227,7 +234,7 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
           startIcon={<ISOMountIcon />}
           disabled={!selectedPath || mounting || isos.length === 0}
         >
-          {mounting ? 'Mount ediliyor...' : 'Mount Et'}
+          {mounting ? t('vmList.existingIsoMounting') : t('vmList.existingIsoMountButton')}
         </Button>
       </DialogActions>
     </Dialog>
@@ -235,5 +242,3 @@ const ExistingISOMountDialog: React.FC<ExistingISOMountDialogProps> = ({
 };
 
 export default ExistingISOMountDialog;
-
-

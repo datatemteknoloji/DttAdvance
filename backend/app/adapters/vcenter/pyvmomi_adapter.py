@@ -2486,6 +2486,11 @@ class PyVmomiAdapter(VCenterAdapter):
 
             search_spec = vim.host.DatastoreBrowser.SearchSpec()
             search_spec.query = [vim.host.DatastoreBrowser.IsoImageQuery()]
+            # Without FileQueryFlags, Search often returns path-only rows (no fileSize/modification).
+            details = vim.FileQueryFlags()
+            details.fileSize = True
+            details.modification = True
+            search_spec.details = details
 
             task = browser.Search(datastore_path, search_spec)
             result = self._wait_for_task(task)

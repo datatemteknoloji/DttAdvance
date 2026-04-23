@@ -300,6 +300,23 @@ const translations: Record<Language, Record<string, string>> = {
     'vmList.memoryMbHardware': 'Memory: {value} MB',
     'vmList.version': 'Version',
     'vmList.iso': 'ISO',
+    'vmList.isoMetaSize': 'Boyut',
+    'vmList.isoMetaModified': 'Güncellenme',
+    'vmList.isoMetaType': 'Tür',
+    'vmList.isoMetaEmpty': '—',
+    'vmList.existingIsoDialogTitle': 'ISO Mount (vCenter) - {vmName}',
+    'vmList.existingIsoMountWarning':
+      'ISO mount işlemi VM açıkken yavaş olabilir veya zaman aşımı hatası oluşabilir. VM\'in kapatılması önerilir.',
+    'vmList.existingIsoListCaption': 'vCenter ISO yolu altındaki ISO dosyaları:',
+    'vmList.existingIsoListLoadFailed':
+      'ISO listesi alınamadı. Lütfen vCenter ISO path ayarlarını kontrol edin.',
+    'vmList.existingIsoSelectIso': 'Lütfen listeden bir ISO seçin',
+    'vmList.existingIsoMounting': 'Mount ediliyor...',
+    'vmList.existingIsoMountButton': 'Mount Et',
+    'vmList.existingIsoNoFiles':
+      'Tanımlı ISO path altında ISO dosyası bulunamadı. Lütfen vCenter üzerindeki ISO klasörünü kontrol edin.',
+    'vmList.existingIsoMountPowerOnConfirm':
+      'ISO mount işlemi VM açıkken yavaş olabilir veya zaman aşımı hatası oluşabilir. VM\'in kapatılması önerilir.\n\nYine de devam etmek istiyor musunuz?',
     'vmList.datastores': 'Datastores',
     'vmList.disks': 'Disks',
     'vmList.nics': 'NICs',
@@ -1513,6 +1530,23 @@ const translations: Record<Language, Record<string, string>> = {
     'vmList.memoryMbHardware': 'Memory: {value} MB',
     'vmList.version': 'Version',
     'vmList.iso': 'ISO',
+    'vmList.isoMetaSize': 'Size',
+    'vmList.isoMetaModified': 'Updated',
+    'vmList.isoMetaType': 'Type',
+    'vmList.isoMetaEmpty': '—',
+    'vmList.existingIsoDialogTitle': 'ISO Mount (vCenter) - {vmName}',
+    'vmList.existingIsoMountWarning':
+      'Mounting an ISO while the VM is powered on can be slow or time out. Powering off the VM is recommended.',
+    'vmList.existingIsoListCaption': 'ISO files under the vCenter ISO path:',
+    'vmList.existingIsoListLoadFailed':
+      'Could not load the ISO list. Check the vCenter ISO path settings.',
+    'vmList.existingIsoSelectIso': 'Please select an ISO from the list',
+    'vmList.existingIsoMounting': 'Mounting...',
+    'vmList.existingIsoMountButton': 'Mount',
+    'vmList.existingIsoNoFiles':
+      'No ISO files were found under the configured ISO path. Check the ISO folder on vCenter.',
+    'vmList.existingIsoMountPowerOnConfirm':
+      'Mounting an ISO while the VM is powered on can be slow or time out. Powering off the VM is recommended.\n\nDo you want to continue anyway?',
     'vmList.datastores': 'Datastores',
     'vmList.disks': 'Disks',
     'vmList.nics': 'NICs',
