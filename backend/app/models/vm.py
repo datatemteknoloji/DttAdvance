@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, JSON, Enum, Boolean, Index
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, JSON, Enum, Boolean, Index, Float, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from typing import Optional
@@ -28,7 +28,11 @@ class VM(Base):
     memory_mb = Column(Integer, default=0)
     os_version = Column(String, nullable=True)
     tags = Column(JSON, default=list)  # VMware tags
+    # Denormalized for indexed search (lowercase tag key/value tokens); kept in sync on write.
+    tags_search_text = Column(Text, nullable=True)
     vm_metadata = Column(JSON, default=dict)  # Ek metadata (metadata is reserved in SQLAlchemy)
+    disk_total_gb_cached = Column(Float, nullable=True)
+    vm_tools_version_cached = Column(String(512), nullable=True)
     summary_data = Column(JSON, nullable=True)  # VM özet bilgileri (summary page data)
     summary_data_generated_at = Column(DateTime(timezone=True), nullable=True)  # Summary data oluşturulma zamanı
     iso_mounted = Column(Boolean, default=False, nullable=False)  # ISO mount durumu

@@ -760,6 +760,7 @@ def update_all_vm_disk_sizes_task():
     from app.services.vm_service import VMService
     from app.services.vcenter_service import VCenterService
     from app.repositories.vcenter_repository import VCenterRepository
+    from app.repositories.vm_repository import VMRepository
     from app.core.audit import AuditService
     from datetime import datetime
     
@@ -936,6 +937,7 @@ def update_all_vm_disk_sizes_task():
                                 vm_fresh.summary_data = summary_data
                                 vm_fresh.summary_data_generated_at = datetime.utcnow()
                                 flag_modified(vm_fresh, "summary_data")  # summary_data için de gerekli
+                                VMRepository._apply_denorm_to_vm(vm_fresh)
                                 vm_db.commit()
                                 vcenter_vms_updated += 1
                                 logger.info(f"VM {vm_fresh.id} ({vm_fresh.name}): Disk size updated to {total_disk_gb:.2f} GB")

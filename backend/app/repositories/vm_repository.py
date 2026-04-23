@@ -1,16 +1,24 @@
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import String, cast, func, or_, Float, case
+from sqlalchemy import func, or_, Float, case
 from typing import List, Optional, Dict, Tuple
 import ipaddress
 from app.models.vm import VM, PowerState
 from app.models.user import User, UserRole
 from app.models.vcenter import VCenter
 from app.core.security import encrypt_secret
+from app.utils.vm_denorm import compute_vm_denormalized
 
 
 class VMRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    @staticmethod
+    def _apply_denorm_to_vm(vm: VM) -> None:
+        t, d, v = compute_vm_denormalized(vm.tags, vm.vm_metadata)
+        vm.tags_search_text = t
+        vm.disk_total_gb_cached = d
+        vm.vm_tools_version_cached = v
     
     def get_all(self, user: Optional[User] = None) -> List[VM]:
         """Eski API ile uyumluluk için basit get_all.
@@ -52,12 +60,14 @@ class VMRepository:
             existing.os_version = vm.os_version
             existing.tags = vm.tags
             existing.vm_metadata = vm.vm_metadata
+            VMRepository._apply_denorm_to_vm(existing)
             self.db.commit()
             self.db.refresh(existing)
             return existing
         else:
             # Create new
             self.db.add(vm)
+            VMRepository._apply_denorm_to_vm(vm)
             self.db.commit()
             self.db.refresh(vm)
             return vm
@@ -111,6 +121,7 @@ class VMRepository:
                         existing.vm_metadata = {**existing.vm_metadata, **vm.vm_metadata}
                     else:
                         existing.vm_metadata = vm.vm_metadata
+                VMRepository._apply_denorm_to_vm(existing)
                 # ISO mount bilgileri (PropertyCollector'dan geliyor) - her zaman güncelle
                 existing.iso_mounted = vm.iso_mounted if hasattr(vm, 'iso_mounted') else False
                 existing.iso_mounted_path = vm.iso_mounted_path if hasattr(vm, 'iso_mounted_path') else None
@@ -123,8 +134,9 @@ class VMRepository:
         
         # Bulk insert yeni VM'ler
         if vms_to_create:
-            self.db.bulk_insert_mappings(VM, [
-                {
+            insert_rows = []
+            for vm in vms_to_create:
+                row = {
                     'vcenter_id': vm.vcenter_id,
                     'vm_id': vm.vm_id,
                     'name': vm.name,
@@ -135,13 +147,16 @@ class VMRepository:
                     'os_version': vm.os_version,
                     'tags': vm.tags,
                     'vm_metadata': vm.vm_metadata,
-                    # ISO mount bilgileri (PropertyCollector'dan geliyor)
                     'iso_mounted': getattr(vm, 'iso_mounted', False) if hasattr(vm, 'iso_mounted') and getattr(vm, 'iso_mounted', None) is not None else False,
                     'iso_mounted_path': getattr(vm, 'iso_mounted_path', None),
                     'iso_mounted_last_check': getattr(vm, 'iso_mounted_last_check', None),
                 }
-                for vm in vms_to_create
-            ])
+                t, d, v = compute_vm_denormalized(vm.tags, vm.vm_metadata)
+                row['tags_search_text'] = t
+                row['disk_total_gb_cached'] = d
+                row['vm_tools_version_cached'] = v
+                insert_rows.append(row)
+            self.db.bulk_insert_mappings(VM, insert_rows)
         
         # Update'ler zaten session'da, sadece commit yeter
         try:
@@ -156,6 +171,7 @@ class VMRepository:
         if vm.ip_address and not vm.encrypted_ip_address:
             vm.encrypted_ip_address = encrypt_secret(vm.ip_address)
             vm.ip_address = None
+        VMRepository._apply_denorm_to_vm(vm)
         self.db.commit()
         self.db.refresh(vm)
         return vm
@@ -201,8 +217,7 @@ class VMRepository:
 
         # RBAC target filtreleri (DB tarafında) - Python tarafı full-scan yerine SQL filter
         if host_target_names:
-            tag_text = cast(VM.tags, String)
-            target_filters = [tag_text.ilike(f"%{target}%") for target in host_target_names]
+            target_filters = [VM.tags_search_text.ilike(f"%{target}%") for target in host_target_names]
             query = query.filter(or_(*target_filters))
 
         return query.all()
@@ -226,8 +241,7 @@ class VMRepository:
             base_query = base_query.filter(VM.tags.isnot(None))
 
         if host_target_names:
-            tag_text = cast(VM.tags, String)
-            target_filters = [tag_text.ilike(f"%{target}%") for target in host_target_names]
+            target_filters = [VM.tags_search_text.ilike(f"%{target}%") for target in host_target_names]
             base_query = base_query.filter(or_(*target_filters))
 
         if not show_all:
@@ -238,11 +252,12 @@ class VMRepository:
 
         if search_term:
             term = f"%{search_term.lower()}%"
-            tag_text = cast(VM.tags, String)
             if search_type == "name":
                 base_query = base_query.filter(func.lower(VM.name).like(term))
             elif search_type == "tags":
-                base_query = base_query.filter(func.lower(tag_text).like(term))
+                base_query = base_query.filter(
+                    func.lower(func.coalesce(VM.tags_search_text, "")).like(term)
+                )
             elif search_type == "vcenter":
                 base_query = base_query.join(VCenter, VM.vcenter_id == VCenter.id).filter(
                     func.lower(func.coalesce(VCenter.environment_name, "")).like(term)
@@ -266,9 +281,8 @@ class VMRepository:
             elif search_type == "os_version":
                 base_query = base_query.filter(func.lower(func.coalesce(VM.os_version, "")).like(term))
             elif search_type == "vm_tools_version":
-                # JSON text cast yerine doğrudan key extraction (PostgreSQL JSON operator)
                 base_query = base_query.filter(
-                    func.lower(func.coalesce(VM.vm_metadata["vm_tools_version"].astext, "")).like(term)
+                    func.lower(func.coalesce(VM.vm_tools_version_cached, "")).like(term)
                 )
             else:
                 base_query = base_query.filter(
@@ -310,11 +324,11 @@ class VMRepository:
                 joined_vcenter = True
             sort_column = func.lower(func.coalesce(VCenter.environment_name, ""))
         elif sort_field == "disk_total_gb":
-            sort_column = cast(func.coalesce(VM.vm_metadata["disk_total_gb"].astext, "0"), Float)
+            sort_column = VM.disk_total_gb_cached
         elif sort_field == "vm_tools_version":
-            sort_column = func.lower(func.coalesce(VM.vm_metadata["vm_tools_version"].astext, ""))
+            sort_column = func.lower(func.coalesce(VM.vm_tools_version_cached, ""))
         elif sort_field == "tags":
-            sort_column = func.lower(func.coalesce(cast(VM.tags, String), ""))
+            sort_column = func.lower(func.coalesce(VM.tags_search_text, ""))
         else:
             sort_map = {
                 "name": func.lower(VM.name),
