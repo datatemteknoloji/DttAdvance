@@ -31,6 +31,8 @@ import httpx
 import redis
 from app.core.config import settings
 from app.services.cache_service import get_json_cache, set_json_cache
+from app.repositories.vm_repository import VMRepository
+from app.utils.vm_list_cursor import decode_vm_list_cursor, validate_cursor_matches_request
 import websockets
 
 router = APIRouter()
@@ -319,6 +321,8 @@ class VMPaginatedResponse(BaseModel):
     powered_off: int = 0
     suspended: int = 0
     unknown: int = 0
+    next_cursor: Optional[str] = None
+    has_more: bool = False
 
 
 def _disk_total_gb_for_api(vm) -> Optional[float]:
@@ -398,6 +402,8 @@ class ISOMountedStatus(BaseModel):
 async def list_vms(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=200),
+    pagination: str = Query(default="offset", description="offset (page) veya keyset (cursor)"),
+    cursor: Optional[str] = Query(default=None, description="Keyset: önceki yanıtın next_cursor değeri"),
     sort_field: str = Query(default="name"),
     sort_order: str = Query(default="asc"),
     search_term: Optional[str] = Query(default=None),
@@ -452,24 +458,60 @@ async def list_vms(
     """
     vm_service = VMService(db)
 
+    if pagination not in ("offset", "keyset"):
+        raise HTTPException(status_code=400, detail="Invalid pagination mode")
+
+    use_keyset = pagination == "keyset" and VMRepository.supports_keyset_pagination(sort_field)
+
     cache_key = (
-        f"vms:list:{current_user.id}:{page}:{page_size}:{sort_field}:{sort_order}:"
+        f"vms:list:{current_user.id}:{pagination}:{cursor or ''}:{page}:{page_size}:{sort_field}:{sort_order}:"
         f"{search_type}:{search_term or ''}:{show_all}:{_get_vm_list_cache_buster()}"
     )
     cached = get_json_cache(cache_key)
     if cached and isinstance(cached, dict) and isinstance(cached.get("items"), list):
         return cached
 
-    vms, total, power_counts = vm_service.get_vms_paginated(
-        user=current_user,
-        page=page,
-        page_size=page_size,
-        sort_field=sort_field,
-        sort_order=sort_order,
-        search_term=search_term,
-        search_type=search_type,
-        show_all=show_all,
-    )
+    next_cursor_val: Optional[str] = None
+    has_more_val = False
+
+    if use_keyset:
+        cursor_payload = None
+        if cursor:
+            try:
+                raw = decode_vm_list_cursor(cursor)
+                validate_cursor_matches_request(
+                    raw,
+                    sort_field,
+                    sort_order,
+                    search_term,
+                    search_type,
+                    show_all,
+                )
+                cursor_payload = raw
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc) or "Invalid cursor") from exc
+        vms, total, power_counts, next_cursor_val, has_more_val = vm_service.get_vms_paginated_keyset(
+            user=current_user,
+            page_size=page_size,
+            sort_field=sort_field,
+            sort_order=sort_order,
+            search_term=search_term,
+            search_type=search_type,
+            show_all=show_all,
+            cursor_payload=cursor_payload,
+        )
+    else:
+        vms, total, power_counts = vm_service.get_vms_paginated(
+            user=current_user,
+            page=page,
+            page_size=page_size,
+            sort_field=sort_field,
+            sort_order=sort_order,
+            search_term=search_term,
+            search_type=search_type,
+            show_all=show_all,
+        )
+        has_more_val = page * page_size < total
 
     items: List[VMResponse] = []
     for v in vms:
@@ -490,7 +532,7 @@ async def list_vms(
             disk_total_gb=_disk_total_gb_for_api(v),
             vm_tools_version=_vm_tools_version_for_api(v),
         ))
-    
+
     response = VMPaginatedResponse(
         items=items,
         total=total,
@@ -500,6 +542,8 @@ async def list_vms(
         powered_off=power_counts.get("powered_off", 0),
         suspended=power_counts.get("suspended", 0),
         unknown=power_counts.get("unknown", 0),
+        next_cursor=next_cursor_val,
+        has_more=has_more_val,
     )
     set_json_cache(cache_key, response.model_dump(), ttl_seconds=30)
     return response

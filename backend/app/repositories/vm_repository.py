@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func, or_, Float, case
+from sqlalchemy import func, or_, and_, literal, Float, case
 from typing import List, Optional, Dict, Tuple, Any
 import ipaddress
 from app.models.vm import VM, PowerState
@@ -7,6 +7,7 @@ from app.models.user import User, UserRole
 from app.models.vcenter import VCenter
 from app.core.security import encrypt_secret
 from app.utils.vm_denorm import compute_vm_denormalized
+from app.utils.vm_list_cursor import cursor_from_last_row
 
 
 class VMRepository:
@@ -411,6 +412,185 @@ class VMRepository:
             page_size,
         )
         return items, total, power_counts
+
+    KEYSET_SORT_FIELDS = frozenset(
+        {
+            "name",
+            "vcenter_name",
+            "power_state",
+            "cpu_count",
+            "memory_mb",
+            "tags",
+            "os_version",
+            "vm_tools_version",
+        }
+    )
+
+    @classmethod
+    def supports_keyset_pagination(cls, sort_field: str) -> bool:
+        return (sort_field or "name") in cls.KEYSET_SORT_FIELDS
+
+    def _resolve_sort_column_vm_list(
+        self, base_query: Any, joined_vcenter: bool, sf: str
+    ) -> Tuple[Any, bool, Any]:
+        """ip_address hariç sıralama ifadesi (keyset + SQL order için ortak)."""
+        if sf == "vcenter_name":
+            if not joined_vcenter:
+                base_query = base_query.outerjoin(VCenter, VM.vcenter_id == VCenter.id)
+                joined_vcenter = True
+            sort_column = func.lower(func.coalesce(VCenter.environment_name, ""))
+        elif sf == "disk_total_gb":
+            sort_column = VM.disk_total_gb_cached
+        elif sf == "vm_tools_version":
+            sort_column = func.lower(func.coalesce(VM.vm_tools_version_cached, ""))
+        elif sf == "tags":
+            sort_column = func.lower(func.coalesce(VM.tags_search_text, ""))
+        else:
+            sort_map = {
+                "name": func.lower(VM.name),
+                "power_state": VM.power_state,
+                "cpu_count": VM.cpu_count,
+                "memory_mb": VM.memory_mb,
+                "os_version": func.lower(func.coalesce(VM.os_version, "")),
+            }
+            sort_column = sort_map.get(sf, func.lower(VM.name))
+        return base_query, joined_vcenter, sort_column
+
+    @staticmethod
+    def _sort_key_from_vm_for_cursor(vm: VM, sf: str) -> Any:
+        if sf == "name":
+            return (vm.name or "").lower()
+        if sf == "vcenter_name":
+            if vm.vcenter:
+                return (vm.vcenter.environment_name or vm.vcenter.hostname or "").lower()
+            return ""
+        if sf == "power_state":
+            return vm.power_state.value if vm.power_state else "unknown"
+        if sf == "cpu_count":
+            return int(vm.cpu_count or 0)
+        if sf == "memory_mb":
+            return int(vm.memory_mb or 0)
+        if sf == "tags":
+            return (vm.tags_search_text or "").lower()
+        if sf == "os_version":
+            return (vm.os_version or "").lower()
+        if sf == "vm_tools_version":
+            return (getattr(vm, "vm_tools_version_cached", None) or "").lower()
+        return (vm.name or "").lower()
+
+    def _apply_keyset_after(
+        self,
+        q: Any,
+        sort_column: Any,
+        sort_order: str,
+        last_k: Any,
+        last_id: int,
+    ) -> Any:
+        """Son satırdan sonraki sayfa (ASC: büyük; DESC: küçük)."""
+        lk = literal(last_k)
+        lid = literal(last_id)
+        if sort_order == "desc":
+            return q.filter(
+                or_(
+                    sort_column < lk,
+                    and_(sort_column == lk, VM.id < lid),
+                )
+            )
+        return q.filter(
+            or_(
+                sort_column > lk,
+                and_(sort_column == lk, VM.id > lid),
+            )
+        )
+
+    def get_paginated_keyset_for_rbac(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        page_size: int,
+        sort_field: str,
+        sort_order: str,
+        search_term: Optional[str],
+        search_type: Optional[str],
+        show_all: bool,
+        cursor_payload: Optional[dict],
+    ) -> Tuple[List[VM], int, Dict[str, int], Optional[str], bool]:
+        """Keyset sayfalama (PostgreSQL). ip_address / disk_total_gb için kullanmayın."""
+        sf = sort_field or "name"
+        so = sort_order or "asc"
+        if not self.supports_keyset_pagination(sf):
+            raise ValueError("sort_field_not_keyset_capable")
+
+        base_query, joined_vcenter = self._rbac_vm_list_base_query(
+            host_target_names,
+            include_untagged_for_admin,
+            show_all,
+            search_term,
+            search_type,
+        )
+
+        count_query = base_query.order_by(None)
+        total = count_query.count()
+
+        power_counts_raw = (
+            count_query.with_entities(VM.power_state, func.count(VM.id))
+            .group_by(VM.power_state)
+            .all()
+        )
+        power_counts = {
+            "powered_on": 0,
+            "powered_off": 0,
+            "suspended": 0,
+            "unknown": 0,
+        }
+        for state, count in power_counts_raw:
+            key = str(state).lower() if state is not None else "unknown"
+            if "poweredon" in key:
+                power_counts["powered_on"] = count
+            elif "poweredoff" in key:
+                power_counts["powered_off"] = count
+            elif "suspended" in key:
+                power_counts["suspended"] = count
+            else:
+                power_counts["unknown"] += count
+
+        bq, jc, sort_column = self._resolve_sort_column_vm_list(base_query, joined_vcenter, sf)
+        if cursor_payload:
+            last_id = int(cursor_payload["id"])
+            last_k = cursor_payload.get("k")
+            if sf == "power_state" and isinstance(last_k, str):
+                try:
+                    last_k = PowerState(last_k)
+                except ValueError:
+                    last_k = PowerState.UNKNOWN
+            bq = self._apply_keyset_after(bq, sort_column, so, last_k, last_id)
+
+        items_query = bq.options(joinedload(VM.vcenter))
+        if so == "desc":
+            items_query = items_query.order_by(sort_column.desc().nulls_last(), VM.id.desc())
+        else:
+            items_query = items_query.order_by(sort_column.asc().nulls_last(), VM.id.asc())
+
+        over = page_size + 1
+        rows = items_query.limit(over).all()
+        has_more = len(rows) > page_size
+        items = rows[:page_size]
+
+        next_cursor_token: Optional[str] = None
+        if has_more and items:
+            last_vm = items[-1]
+            sk = self._sort_key_from_vm_for_cursor(last_vm, sf)
+            next_cursor_token = cursor_from_last_row(
+                sort_field=sf,
+                sort_order=so,
+                search_term=search_term,
+                search_type=search_type or "name_or_ip",
+                show_all=show_all,
+                vm_id=last_vm.id,
+                sort_value=sk,
+            )
+
+        return items, total, power_counts, next_cursor_token, has_more
 
     def get_all_for_rbac_export(
         self,

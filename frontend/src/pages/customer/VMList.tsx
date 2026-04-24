@@ -68,6 +68,9 @@ import {
   Visibility as VisibilityIcon,
   ShowChart as ShowChartIcon,
   GetApp as ExportIcon,
+  FirstPage as FirstPageIcon,
+  NavigateBefore as NavigateBeforeIcon,
+  NavigateNext as NavigateNextIcon,
 } from '@mui/icons-material';
 import api from '../../services/api';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -249,8 +252,10 @@ const VMList: React.FC = () => {
   const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [snapshotItems, setSnapshotItems] = useState<any[]>([]);
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
+  const [listHasMore, setListHasMore] = useState(false);
   const vmRequestAbortRef = useRef<AbortController | null>(null);
   const lastVmRequestKeyRef = useRef<string>('');
+  const nextCursorByPageRef = useRef<Record<number, string>>({});
   const itemsPerPage = 50;
   // Checkbox işaretli DEĞİLKEN sadece poweredOn VM'ler, işaretliyken tümü
   // Load from localStorage or default to false
@@ -324,7 +329,10 @@ const VMList: React.FC = () => {
 
   const fetchVMs = useCallback(async (options?: { force?: boolean }) => {
     const force = options?.force === true;
-    const requestParams = {
+    const useKeyset = sortField !== 'ip_address' && sortField !== 'disk_total_gb';
+    const cursorToken = useKeyset && page > 1 ? nextCursorByPageRef.current[page - 1] : undefined;
+    const requestParams: Record<string, unknown> = {
+      pagination: useKeyset ? 'keyset' : 'offset',
       page,
       page_size: itemsPerPage,
       sort_field: sortField,
@@ -333,6 +341,9 @@ const VMList: React.FC = () => {
       search_type: searchType,
       show_all: showAll,
     };
+    if (useKeyset && cursorToken) {
+      requestParams.cursor = cursorToken;
+    }
     const requestKey = JSON.stringify(requestParams);
     if (!force && requestKey === lastVmRequestKeyRef.current) {
       return;
@@ -356,7 +367,16 @@ const VMList: React.FC = () => {
         ? payload.items
         : (Array.isArray(response.data) ? response.data : []);
       setVms(vmItems);
-      setTotalVmCount(typeof payload?.total === 'number' ? payload.total : vmItems.length);
+      const total = typeof payload?.total === 'number' ? payload.total : vmItems.length;
+      setTotalVmCount(total);
+      if (useKeyset) {
+        if (typeof payload?.next_cursor === 'string' && payload.next_cursor) {
+          nextCursorByPageRef.current[page] = payload.next_cursor;
+        }
+        setListHasMore(!!payload?.has_more);
+      } else {
+        setListHasMore(page * itemsPerPage < total);
+      }
       lastVmRequestKeyRef.current = requestKey;
       console.log('VM list refreshed, count:', payload.total || 0);
     } catch (error: any) {
@@ -376,6 +396,7 @@ const VMList: React.FC = () => {
         setError('VM listesi yüklenemedi: ' + (error.response?.data?.detail || 'Bilinmeyen hata'));
         setVms([]);
         setTotalVmCount(0);
+        setListHasMore(false);
       }
     } finally {
       if (vmRequestAbortRef.current === abortController) {
@@ -566,6 +587,10 @@ const VMList: React.FC = () => {
   const filteredVms = useMemo(() => (Array.isArray(vms) ? vms : []), [vms]);
   const paginatedVms = useMemo(() => (Array.isArray(vms) ? vms : []), [vms]);
   const totalPages = Math.max(1, Math.ceil(totalVmCount / itemsPerPage));
+  const useKeysetPagination = useMemo(
+    () => sortField !== 'ip_address' && sortField !== 'disk_total_gb',
+    [sortField],
+  );
 
   useEffect(() => {
     setPageInput(page.toString());
@@ -573,7 +598,8 @@ const VMList: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [searchTerm, searchType, showAll]);
+    nextCursorByPageRef.current = {};
+  }, [searchTerm, searchType, showAll, sortField, sortOrder]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -1676,7 +1702,6 @@ const VMList: React.FC = () => {
                     <VMContextMenu
                       key={vm.id}
                       vm={vm}
-                      open={openContextMenuId === vm.id}
                       onOpenChange={(isOpen: boolean) => {
                         if (isOpen) {
                           setOpenContextMenuId(vm.id);
@@ -1923,27 +1948,64 @@ const VMList: React.FC = () => {
             </Table>
           </TableContainer>
 
-          {totalPages > 1 && (
-            <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 2, mt: 2 }}>
-              <Pagination
-                count={totalPages}
-                page={page}
-                onChange={(_, value) => setPage(value)}
-                color="primary"
-              />
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Typography variant="body2">{t('vmList.goToPage')}</Typography>
-                <PageNumberField
-                  size="small"
-                  type="number"
-                  value={pageInput}
-                  onChange={handlePageInputChange}
-                  onKeyPress={handlePageInputKeyPress}
-                  onBlur={handlePageInputBlur}
-                  inputProps={{ min: 1, max: totalPages, style: { width: '60px', textAlign: 'center' } }}
-                />
-                <Typography variant="body2">/ {totalPages}</Typography>
-              </Box>
+          {(totalPages > 1 || (useKeysetPagination && (page > 1 || listHasMore))) && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 2, mt: 2, flexWrap: 'wrap' }}>
+              {useKeysetPagination ? (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <IconButton
+                    aria-label={t('vmList.paginationFirst')}
+                    onClick={() => {
+                      nextCursorByPageRef.current = {};
+                      setPage(1);
+                    }}
+                    disabled={page <= 1 || loading}
+                    size="small"
+                  >
+                    <FirstPageIcon />
+                  </IconButton>
+                  <IconButton
+                    aria-label={t('vmList.paginationPrev')}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1 || loading}
+                    size="small"
+                  >
+                    <NavigateBeforeIcon />
+                  </IconButton>
+                  <Typography variant="body2" sx={{ minWidth: 100, textAlign: 'center' }}>
+                    {page} / {totalPages}
+                  </Typography>
+                  <IconButton
+                    aria-label={t('vmList.paginationNext')}
+                    onClick={() => setPage((p) => p + 1)}
+                    disabled={!listHasMore || loading}
+                    size="small"
+                  >
+                    <NavigateNextIcon />
+                  </IconButton>
+                </Box>
+              ) : (
+                <>
+                  <Pagination
+                    count={totalPages}
+                    page={page}
+                    onChange={(_, value) => setPage(value)}
+                    color="primary"
+                  />
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Typography variant="body2">{t('vmList.goToPage')}</Typography>
+                    <PageNumberField
+                      size="small"
+                      type="number"
+                      value={pageInput}
+                      onChange={handlePageInputChange}
+                      onKeyPress={handlePageInputKeyPress}
+                      onBlur={handlePageInputBlur}
+                      inputProps={{ min: 1, max: totalPages, style: { width: '60px', textAlign: 'center' } }}
+                    />
+                    <Typography variant="body2">/ {totalPages}</Typography>
+                  </Box>
+                </>
+              )}
             </Box>
           )}
 

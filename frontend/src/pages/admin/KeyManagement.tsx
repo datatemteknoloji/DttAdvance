@@ -470,7 +470,7 @@ const KeyManagement: React.FC = () => {
                   <TableCell>{t('keyManagement.deprecatedAt')}</TableCell>
                   <TableCell>{t('keyManagement.usageCount')}</TableCell>
                   <TableCell>{t('keyManagement.lastUsedAt')}</TableCell>
-                  <TableCell>{t('keyManagement.description')}</TableCell>
+                  <TableCell>{t('keyManagement.columnDescription')}</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>

@@ -98,6 +98,30 @@ class VMService:
             show_all=show_all,
         )
 
+    def get_vms_paginated_keyset(
+        self,
+        user: Optional[User],
+        page_size: int,
+        sort_field: str,
+        sort_order: str,
+        search_term: Optional[str],
+        search_type: Optional[str],
+        show_all: bool,
+        cursor_payload: Optional[dict],
+    ):
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_paginated_keyset_for_rbac(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            page_size=page_size,
+            sort_field=sort_field,
+            sort_order=sort_order,
+            search_term=search_term,
+            search_type=search_type,
+            show_all=show_all,
+            cursor_payload=cursor_payload,
+        )
+
     def get_vms_for_export(
         self,
         user: Optional[User],
