@@ -1,12 +1,11 @@
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_, and_, literal, Float, case
 from typing import List, Optional, Dict, Tuple, Any
-import ipaddress
 from app.models.vm import VM, PowerState
 from app.models.user import User, UserRole
 from app.models.vcenter import VCenter
 from app.core.security import encrypt_secret
-from app.utils.vm_denorm import compute_vm_denormalized
+from app.utils.vm_denorm import compute_vm_denormalized, compute_ip_denormalized
 from app.utils.vm_list_cursor import cursor_from_last_row
 
 
@@ -20,7 +19,13 @@ class VMRepository:
         vm.tags_search_text = t
         vm.disk_total_gb_cached = d
         vm.vm_tools_version_cached = v
-    
+
+    @staticmethod
+    def _apply_ip_denorm_from_plain(vm: VM, plain_ip: Optional[str]) -> None:
+        s, k = compute_ip_denormalized(plain_ip)
+        vm.ip_search_text = s
+        vm.ip_sort_key = k
+
     def get_all(self, user: Optional[User] = None) -> List[VM]:
         """Eski API ile uyumluluk için basit get_all.
 
@@ -39,11 +44,15 @@ class VMRepository:
         ).first()
     
     def create_or_update(self, vm: VM) -> VM:
-        # IP adresini şifrele
+        ip_s: Optional[str] = None
+        ip_k: Optional[str] = None
+        had_plain_encrypt = False
         if vm.ip_address and not vm.encrypted_ip_address:
+            ip_s, ip_k = compute_ip_denormalized(vm.ip_address)
             vm.encrypted_ip_address = encrypt_secret(vm.ip_address)
             vm.ip_address = None
-        
+            had_plain_encrypt = True
+
         # vcenter_id ile birlikte kontrol et (composite unique için)
         existing = self.get_by_vmware_id(vm.vm_id, vm.vcenter_id)
         if existing:
@@ -52,9 +61,15 @@ class VMRepository:
             if vm.encrypted_ip_address:
                 existing.encrypted_ip_address = vm.encrypted_ip_address
                 existing.ip_address = None
+                if had_plain_encrypt:
+                    existing.ip_search_text = ip_s
+                    existing.ip_sort_key = ip_k
             elif vm.ip_address:
+                ip_s2, ip_k2 = compute_ip_denormalized(vm.ip_address)
                 existing.encrypted_ip_address = encrypt_secret(vm.ip_address)
                 existing.ip_address = None
+                existing.ip_search_text = ip_s2
+                existing.ip_sort_key = ip_k2
             existing.power_state = vm.power_state
             existing.cpu_count = vm.cpu_count
             existing.memory_mb = vm.memory_mb
@@ -67,6 +82,8 @@ class VMRepository:
             return existing
         else:
             # Create new
+            vm.ip_search_text = ip_s
+            vm.ip_sort_key = ip_k
             self.db.add(vm)
             VMRepository._apply_denorm_to_vm(vm)
             self.db.commit()
@@ -99,11 +116,14 @@ class VMRepository:
         vms_to_create = []
         
         for vm in vm_list:
-            # IP adresini şifrele
-            if vm.ip_address and not vm.encrypted_ip_address:
+            encrypt_happened = bool(vm.ip_address and not vm.encrypted_ip_address)
+            ip_s: Optional[str] = None
+            ip_k: Optional[str] = None
+            if encrypt_happened:
+                ip_s, ip_k = compute_ip_denormalized(vm.ip_address)
                 vm.encrypted_ip_address = encrypt_secret(vm.ip_address)
                 vm.ip_address = None
-            
+
             if vm.vm_id in existing_vms:
                 # Update existing
                 existing = existing_vms[vm.vm_id]
@@ -111,6 +131,9 @@ class VMRepository:
                 if vm.encrypted_ip_address:
                     existing.encrypted_ip_address = vm.encrypted_ip_address
                     existing.ip_address = None
+                    if encrypt_happened:
+                        existing.ip_search_text = ip_s
+                        existing.ip_sort_key = ip_k
                 existing.power_state = vm.power_state
                 existing.cpu_count = vm.cpu_count
                 existing.memory_mb = vm.memory_mb
@@ -130,7 +153,9 @@ class VMRepository:
                     existing.iso_mounted_last_check = vm.iso_mounted_last_check
                 vms_to_update.append(existing)
             else:
-                # Create new
+                # Create new (ip denorm from this sync iteration)
+                vm.ip_search_text = ip_s
+                vm.ip_sort_key = ip_k
                 vms_to_create.append(vm)
         
         # Bulk insert yeni VM'ler
@@ -156,6 +181,8 @@ class VMRepository:
                 row['tags_search_text'] = t
                 row['disk_total_gb_cached'] = d
                 row['vm_tools_version_cached'] = v
+                row['ip_search_text'] = vm.ip_search_text
+                row['ip_sort_key'] = vm.ip_sort_key
                 insert_rows.append(row)
             self.db.bulk_insert_mappings(VM, insert_rows)
         
@@ -170,6 +197,7 @@ class VMRepository:
     def update(self, vm: VM) -> VM:
         # IP adresini şifrele (güncellenmişse)
         if vm.ip_address and not vm.encrypted_ip_address:
+            VMRepository._apply_ip_denorm_from_plain(vm, vm.ip_address)
             vm.encrypted_ip_address = encrypt_secret(vm.ip_address)
             vm.ip_address = None
         VMRepository._apply_denorm_to_vm(vm)
@@ -260,7 +288,9 @@ class VMRepository:
                 )
                 joined_vcenter = True
             elif search_type == "ip_address":
-                base_query = base_query.filter(func.lower(func.coalesce(VM.ip_address, "")).like(term))
+                denorm = func.lower(func.coalesce(VM.ip_search_text, "")).like(term)
+                legacy = func.lower(func.coalesce(VM.ip_address, "")).like(term)
+                base_query = base_query.filter(or_(denorm, legacy))
             elif search_type == "power_state":
                 normalized = (search_term or "").strip().lower()
                 if normalized in {"poweredon", "powered_on", "on"}:
@@ -280,9 +310,11 @@ class VMRepository:
                     func.lower(func.coalesce(VM.vm_tools_version_cached, "")).like(term)
                 )
             else:
+                # name_or_ip (default) and unknown search_type
                 base_query = base_query.filter(
                     or_(
                         func.lower(VM.name).like(term),
+                        func.lower(func.coalesce(VM.ip_search_text, "")).like(term),
                         func.lower(func.coalesce(VM.ip_address, "")).like(term),
                     )
                 )
@@ -323,28 +355,34 @@ class VMRepository:
             sort_column = sort_map.get(sf, func.lower(VM.name))
 
         if sf == "ip_address":
-            all_items = base_query.options(joinedload(VM.vcenter)).all()
-
-            def _ip_key(vm: VM) -> str:
-                raw_ip = (vm.get_ip_address or "").strip() if hasattr(vm, "get_ip_address") else (vm.ip_address or "").strip()
-                if not raw_ip:
-                    return ""
-                try:
-                    parsed = ipaddress.ip_address(raw_ip)
-                    return f"{parsed.version}:{int(parsed):039d}"
-                except ValueError:
-                    return raw_ip.lower()
-
-            with_ip = [vm for vm in all_items if _ip_key(vm)]
-            without_ip = [vm for vm in all_items if not _ip_key(vm)]
-
-            with_ip.sort(key=lambda vm: (_ip_key(vm), vm.id), reverse=(so == "desc"))
-            sorted_items = with_ip + without_ip
-
+            # Match legacy ordering: rows with a sort key first, empty/unknown last (both asc/desc).
+            empty_partition = case(
+                (
+                    or_(
+                        VM.ip_sort_key.is_(None),
+                        VM.ip_sort_key == "",
+                    ),
+                    1,
+                ),
+                else_=0,
+            )
+            items_query = base_query.options(joinedload(VM.vcenter))
+            if so == "desc":
+                items_query = items_query.order_by(
+                    empty_partition.asc(),
+                    VM.ip_sort_key.desc().nulls_last(),
+                    VM.id.desc(),
+                )
+            else:
+                items_query = items_query.order_by(
+                    empty_partition.asc(),
+                    VM.ip_sort_key.asc().nulls_last(),
+                    VM.id.asc(),
+                )
             if page is not None and page_size is not None:
                 offset = max(0, (page - 1) * page_size)
-                return sorted_items[offset : offset + page_size]
-            return sorted_items
+                return items_query.offset(offset).limit(page_size).all()
+            return items_query.all()
 
         items_query = base_query.options(joinedload(VM.vcenter))
         if so == "desc":

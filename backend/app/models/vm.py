@@ -33,6 +33,9 @@ class VM(Base):
     vm_metadata = Column(JSON, default=dict)  # Ek metadata (metadata is reserved in SQLAlchemy)
     disk_total_gb_cached = Column(Float, nullable=True)
     vm_tools_version_cached = Column(String(512), nullable=True)
+    # Plaintext IP search/sort helpers (sync path); encrypted column remains source of truth.
+    ip_search_text = Column(Text, nullable=True)
+    ip_sort_key = Column(Text, nullable=True)
     summary_data = Column(JSON, nullable=True)  # VM özet bilgileri (summary page data)
     summary_data_generated_at = Column(DateTime(timezone=True), nullable=True)  # Summary data oluşturulma zamanı
     iso_mounted = Column(Boolean, default=False, nullable=False)  # ISO mount durumu

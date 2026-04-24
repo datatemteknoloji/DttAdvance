@@ -1,6 +1,7 @@
 """Denormalized VM fields for search/sort (tags text, disk, vm tools)."""
 from __future__ import annotations
 
+import ipaddress
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -41,6 +42,20 @@ def compute_vm_denormalized(
                 tools = s[:512]
 
     return tags_search_text, disk, tools
+
+
+def compute_ip_denormalized(plain_ip: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Plaintext IP (or host string) from vCenter → indexed search + lexicographic sort key."""
+    raw = (plain_ip or "").strip()
+    if not raw:
+        return None, None
+    lower = raw.lower()
+    try:
+        parsed = ipaddress.ip_address(raw)
+        sort_key = f"{parsed.version}:{int(parsed):039d}"
+    except ValueError:
+        sort_key = lower
+    return lower, sort_key
 
 
 def apply_denorm_to_vm_dict(row: Dict[str, Any]) -> None:
