@@ -170,10 +170,37 @@ const VMMonitoring: React.FC = () => {
     loadVCenters();
   }, []);
 
+  const loadFilters = useCallback(async () => {
+    // vCenter listesi gecikse bile seçili ID'lerle /filters çağrılabilmeli; aksi halde host listesi boş kalır.
+    if (selectedVcenters.length === 0) {
+      setFilters((prev) => ({
+        datacenters: prev.datacenters,
+        hosts: [],
+        datastores: [],
+      }));
+      return;
+    }
+
+    try {
+      const params = {
+        vcenter_ids: [...selectedVcenters].sort((a, b) => a - b).join(','),
+      };
+      const response = await api.get('/vms/monitoring/filters', { params });
+      setFilters(response.data);
+    } catch (error: any) {
+      console.error('Filter listesi yüklenemedi:', error);
+    }
+  }, [selectedVcenters]);
+
+  /** vCenter seçimi değişince host/VM seçimlerini sıfırla ve filtreleri yeniden yükle (sıra sabit). */
   useEffect(() => {
-    if (vcenters.length === 0) return;
-    loadFilters();
-  }, [vcenters, selectedVcenters]);
+    setSelectedHosts([]);
+    setSelectedVms([]);
+    setVmOptions([]);
+    setVmTotal(0);
+    setVmSearchInput('');
+    void loadFilters();
+  }, [selectedVcenters, loadFilters]);
 
   const fetchVmPage = useCallback(
     async (search: string) => {
@@ -217,14 +244,6 @@ const VMMonitoring: React.FC = () => {
   }, [vmSearchInput, selectedVcenters, vcenters.length, selectedHosts, fetchVmPage]);
 
   useEffect(() => {
-    setSelectedHosts([]);
-    setSelectedVms([]);
-    setVmOptions([]);
-    setVmTotal(0);
-    setVmSearchInput('');
-  }, [selectedVcenters]);
-
-  useEffect(() => {
     setSelectedVms([]);
     setVmOptions([]);
     setVmTotal(0);
@@ -243,30 +262,6 @@ const VMMonitoring: React.FC = () => {
       setVcenters(response.data.vcenters);
     } catch (error: any) {
       console.error('vCenter listesi yüklenemedi:', error);
-    }
-  };
-
-  const loadFilters = async () => {
-    // No vCenter selected => downstream filters must be empty
-    if (selectedVcenters.length === 0) {
-      setFilters((prev) => ({
-        datacenters: prev.datacenters,
-        hosts: [],
-        datastores: [],
-      }));
-      return;
-    }
-
-    try {
-      const params: Record<string, string> = {};
-      if (vcenters.length > 0) {
-        const ids = selectedVcenters;
-        params.vcenter_ids = ids.join(',');
-      }
-      const response = await api.get('/vms/monitoring/filters', { params });
-      setFilters(response.data);
-    } catch (error: any) {
-      console.error('Filter listesi yüklenemedi:', error);
     }
   };
 

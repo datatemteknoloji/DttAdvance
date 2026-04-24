@@ -4,6 +4,7 @@ from typing import List, Optional, Dict, Tuple, Any
 from app.models.vm import VM, PowerState
 from app.models.user import User, UserRole
 from app.models.vcenter import VCenter
+from app.models.dashboard import VCenterSummary
 from app.core.security import encrypt_secret
 from app.utils.vm_denorm import compute_vm_denormalized, compute_ip_denormalized
 from app.utils.vm_list_cursor import cursor_from_last_row
@@ -818,7 +819,7 @@ class VMRepository:
         vcenter_ids: List[int],
         cap: int,
     ) -> List[str]:
-        """Seçili vCenter'lar için summary_data.host_name değerlerini döndür."""
+        """Seçili vCenter'lar için host adları: VM summary_data + vCenter özet hosts_inventory."""
         if not vcenter_ids:
             return []
         base_query, _ = self._rbac_vm_list_base_query(
@@ -830,12 +831,42 @@ class VMRepository:
         )
         rows = (
             base_query.filter(VM.vcenter_id.in_(vcenter_ids))
-            .with_entities(VM.summary_data["host_name"].astext.label("host_name"))
-            .filter(VM.summary_data["host_name"].astext.isnot(None))
+            .with_entities(VM.summary_data["host_name"].as_string().label("host_name"))
+            .filter(VM.summary_data["host_name"].as_string().isnot(None))
             .distinct()
-            .order_by(VM.summary_data["host_name"].astext.asc())
+            .order_by(VM.summary_data["host_name"].as_string().asc())
             .limit(cap)
             .all()
         )
-        return [str(row.host_name).strip() for row in rows if row.host_name and str(row.host_name).strip()]
+        names: set[str] = {
+            str(row.host_name).strip()
+            for row in rows
+            if row.host_name and str(row.host_name).strip()
+        }
+        # Sync sırasında summary_data doldurulmamış ortamlarda dashboard cache'teki ESXi listesi
+        for summ in (
+            self.db.query(VCenterSummary)
+            .filter(VCenterSummary.vcenter_id.in_(vcenter_ids))
+            .all()
+        ):
+            inv = summ.hosts_inventory or {}
+            for it in inv.get("items") or []:
+                if isinstance(it, dict):
+                    n = it.get("name")
+                    if n and str(n).strip():
+                        names.add(str(n).strip())
+        # Sync path (PropertyCollector) — vm_metadata.esxi_host_name
+        for row in (
+            base_query.filter(VM.vcenter_id.in_(vcenter_ids))
+            .with_entities(VM.vm_metadata["esxi_host_name"].as_string().label("esxi"))
+            .filter(VM.vm_metadata["esxi_host_name"].as_string().isnot(None))
+            .distinct()
+            .order_by(VM.vm_metadata["esxi_host_name"].as_string().asc())
+            .limit(cap)
+            .all()
+        ):
+            if row.esxi and str(row.esxi).strip():
+                names.add(str(row.esxi).strip())
+        out = sorted(names)
+        return out[:cap] if cap else out
 

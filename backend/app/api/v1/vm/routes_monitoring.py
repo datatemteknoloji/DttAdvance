@@ -37,6 +37,39 @@ def _normalize_host_name(name: str) -> str:
     return n.split(".")[0]
 
 
+def _hosts_intersect_prometheus_catalog_and_inventory(
+    prom_host_names: List[str],
+    inventory_host_names: List[str],
+) -> List[str]:
+    """Inventory (DB summary) host adları ile Prometheus label değerlerini eşleştir (FQDN/kısa ad toleransı)."""
+    if not prom_host_names or not inventory_host_names:
+        return []
+    inv_norm = {_normalize_host_name(h) for h in inventory_host_names if h and str(h).strip()}
+    inv_lower = {str(h).strip().lower() for h in inventory_host_names if h and str(h).strip()}
+    out: List[str] = []
+    for ph in prom_host_names:
+        if not ph or not str(ph).strip():
+            continue
+        s = str(ph).strip()
+        sl = s.lower()
+        sn = _normalize_host_name(s)
+        if sl in inv_lower or sn in inv_norm:
+            out.append(s)
+            continue
+        for inv in inventory_host_names:
+            if not inv or not str(inv).strip():
+                continue
+            il = str(inv).strip().lower()
+            inorm = _normalize_host_name(inv)
+            if il == sl or inorm == sn:
+                out.append(s)
+                break
+            if il.startswith(sl + ".") or il.startswith(sn + "."):
+                out.append(s)
+                break
+    return out
+
+
 def _escape_promql_label_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -253,6 +286,9 @@ async def get_monitoring_filters(
                 s = sorted(set(lst))
                 return s[:FILTER_LABEL_CAP]
 
+            # Tüm Prometheus host_name değerleri (vcenter süzümünden önce saklanır)
+            prom_catalog_hosts: List[str] = list(hosts) if hosts else []
+
             if vcenter_id_list:
                 vm_service = VMService(db)
                 scoped_hosts = vm_service.get_monitoring_host_names_for_vcenters(
@@ -270,26 +306,75 @@ async def get_monitoring_filters(
                 )
 
                 prom_scoped_hosts: List[str] = []
-                if vcenter_label_candidates:
+                # vcenter_id: UI seçimi ile birebir; metric_relabel ile tutarlı. Bazı ortamlarda host
+                # metrikleri farklı isimde olabilir — sırayla dene.
+                id_matchers = [str(vid) for vid in vcenter_id_list]
+                for metric_name in (
+                    "vmware_host_connection_state",
+                    "vmware_vm_power_state",
+                    "vmware_vm_cpu_usage_average",
+                ):
                     try:
                         prom_scoped_hosts = await fetch_label_values_by_matchers(
                             prometheus_url=prometheus_url,
                             label="host_name",
-                            metric="vmware_host_connection_state",
-                            matcher_label="vcenter_name",
-                            matcher_values=sorted(vcenter_label_candidates),
+                            metric=metric_name,
+                            matcher_label="vcenter_id",
+                            matcher_values=id_matchers,
                         )
                     except Exception as e:
-                        logger.warning(f"Prometheus scoped host filter failed: {e}")
+                        logger.warning(
+                            "Prometheus scoped host by vcenter_id (%s): %s",
+                            metric_name,
+                            e,
+                        )
+                        prom_scoped_hosts = []
+                    if prom_scoped_hosts:
+                        break
+
+                if not prom_scoped_hosts and vcenter_label_candidates:
+                    cand = sorted(vcenter_label_candidates)
+                    for metric_name in (
+                        "vmware_host_connection_state",
+                        "vmware_vm_power_state",
+                        "vmware_vm_cpu_usage_average",
+                    ):
+                        try:
+                            prom_scoped_hosts = await fetch_label_values_by_matchers(
+                                prometheus_url=prometheus_url,
+                                label="host_name",
+                                metric=metric_name,
+                                matcher_label="vcenter_name",
+                                matcher_values=cand,
+                            )
+                        except Exception as e:
+                            logger.warning(
+                                "Prometheus scoped host by vcenter_name (%s): %s",
+                                metric_name,
+                                e,
+                            )
+                            prom_scoped_hosts = []
+                        if prom_scoped_hosts:
+                            break
 
                 if prom_scoped_hosts:
                     hosts = cap_sorted(prom_scoped_hosts)
-                elif not settings.MONITORING_STRICT_PROMETHEUS_HOSTS and scoped_hosts:
-                    # Legacy: DB summary_data host names when Prometheus has no vcenter_name match yet.
-                    hosts = cap_sorted(scoped_hosts)
                 else:
-                    # Single source: Prometheus-only when strict; empty if labels not aligned.
-                    hosts = []
+                    # Prom erişilemiyor veya etiket eşleşmiyor: katalog ∩ envanter; yoksa summary host'ları.
+                    intersected = (
+                        _hosts_intersect_prometheus_catalog_and_inventory(
+                            prom_catalog_hosts,
+                            scoped_hosts,
+                        )
+                        if prom_catalog_hosts and scoped_hosts
+                        else []
+                    )
+                    if intersected:
+                        hosts = cap_sorted(intersected)
+                    elif scoped_hosts:
+                        hosts = cap_sorted(scoped_hosts)
+                    else:
+                        hosts = []
 
             return {
                 "datacenters": cap_sorted(datacenters),

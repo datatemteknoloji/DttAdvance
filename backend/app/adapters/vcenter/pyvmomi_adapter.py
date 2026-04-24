@@ -302,6 +302,22 @@ class PyVmomiAdapter(VCenterAdapter):
             
             # PropertyCollector API ile TEK API çağrısında TÜM VM'lerin bilgilerini çek
             vm_properties = self._collect_properties_optimized(container_view)
+
+            # runtime.host çoğu zaman MoRef; HostSystem adlarını tek ContainerView ile eşle (VM Monitoring host filtresi).
+            host_moid_to_name: dict[str, str] = {}
+            try:
+                host_view = self.content.viewManager.CreateContainerView(
+                    self.content.rootFolder, [vim.HostSystem], recursive=True
+                )
+                for h in host_view.view:
+                    try:
+                        if getattr(h, "name", None):
+                            host_moid_to_name[str(h._moId)] = str(h.name).strip()
+                    except Exception:
+                        continue
+                host_view.Destroy()
+            except Exception as e:
+                logger.warning("get_all_vms: host name map failed: %s", e)
             
             # PERFORMANS OPTİMİZASYONU: Tüm VM'lerin tag'lerini batch olarak çek
             import time
@@ -372,6 +388,21 @@ class PyVmomiAdapter(VCenterAdapter):
                     if tools_version is not None and isinstance(tools_version, int):
                         tools_version = str(tools_version)
 
+                    esxi_host_name: Optional[str] = None
+                    rh = vm_props.get("runtime.host")
+                    if rh is not None:
+                        try:
+                            if isinstance(rh, vim.ManagedObjectReference) and getattr(rh, "type", None) == "HostSystem":
+                                esxi_host_name = host_moid_to_name.get(str(rh.value))
+                            elif hasattr(rh, "name") and getattr(rh, "name", None):
+                                esxi_host_name = str(rh.name).strip()
+                        except Exception:
+                            esxi_host_name = None
+
+                    meta: Dict[str, Any] = {"vm_tools_version": tools_version}
+                    if esxi_host_name:
+                        meta["esxi_host_name"] = esxi_host_name
+
                     vm_info = VMInfo(
                         vm_id=vm_props.get("obj")._moId,
                         name=vm_props.get("name", "Unknown"),
@@ -381,9 +412,7 @@ class PyVmomiAdapter(VCenterAdapter):
                         memory_mb=vm_props.get("config.hardware.memoryMB", 0) or 0,
                         os_version=vm_props.get("guest.guestFullName"),
                         tags=tags or [],
-                        metadata={
-                            "vm_tools_version": tools_version,
-                        },
+                        metadata=meta,
                         disk_count=None,  # Disk size hesaplaması kaldırıldı - sadece VM Detay sayfasından alınacak
                         disk_total_gb=None,  # Disk size hesaplaması kaldırıldı - sadece VM Detay sayfasından alınacak
                         iso_mounted=iso_mounted,  # False veya True (her zaman set edilir)
@@ -421,6 +450,7 @@ class PyVmomiAdapter(VCenterAdapter):
                 "guest.guestFullName",
                 "guest.toolsVersion",
                 "config.tools.toolsVersion",
+                "runtime.host",
                 # ISO mount durumu için cihaz listesi (disk size hesaplaması kaldırıldı - sadece VM Detay sayfasından alınacak)
                 "config.hardware.device",
             ]
@@ -1236,7 +1266,18 @@ class PyVmomiAdapter(VCenterAdapter):
             # If toolsVersion is an integer, convert to string
             if tools_version is not None and isinstance(tools_version, int):
                 tools_version = str(tools_version)
-            
+
+            esxi_single: Optional[str] = None
+            try:
+                rt = getattr(vm, "runtime", None)
+                if rt and getattr(rt, "host", None) and getattr(rt.host, "name", None):
+                    esxi_single = str(rt.host.name).strip()
+            except Exception:
+                esxi_single = None
+            meta_single: Dict[str, Any] = {"vm_tools_version": tools_version}
+            if esxi_single:
+                meta_single["esxi_host_name"] = esxi_single
+
             return VMInfo(
                 vm_id=vm._moId,
                 name=vm.name,
@@ -1246,9 +1287,7 @@ class PyVmomiAdapter(VCenterAdapter):
                 memory_mb=vm.config.hardware.memoryMB if vm.config else 0,
                 os_version=os_version,
                 tags=tags,
-                metadata={
-                    "vm_tools_version": tools_version,
-                },
+                metadata=meta_single,
                 disk_count=None,  # Disk size hesaplaması kaldırıldı - sadece VM Detay sayfasından alınacak
                 disk_total_gb=None,  # Disk size hesaplaması kaldırıldı - sadece VM Detay sayfasından alınacak
                 iso_mounted=iso_mounted,  # False veya True (her zaman set edilir)
