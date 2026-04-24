@@ -104,6 +104,10 @@ class Settings(BaseSettings):
         le=64,
         description="Max concurrent Prometheus query_range calls shared by VM monitoring metrics endpoints.",
     )
+    RATE_LIMIT_FAIL_CLOSED: bool = Field(
+        default=False,
+        description="If true, Redis/rate-limit errors reject requests with 503 instead of allowing them.",
+    )
     
     # ========== MASTER KEY MANAGEMENT ==========
     # Master encryption key for decrypting other secrets

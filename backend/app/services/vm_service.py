@@ -74,6 +74,93 @@ class VMService:
             include_untagged_for_admin=include_untagged_for_admin,
         )
 
+    def get_monitoring_vcenters(self, user: Optional[User] = None) -> List[Dict]:
+        """Monitoring için RBAC kapsamındaki vCenter listesi."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_monitoring_vcenters_for_rbac(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+        )
+
+    def get_monitoring_vms_paginated(
+        self,
+        user: Optional[User],
+        page: int,
+        page_size: int,
+        vcenter_ids: Optional[List[int]] = None,
+        power_state: Optional[PowerState] = None,
+        vm_names: Optional[List[str]] = None,
+        query_text: Optional[str] = None,
+    ) -> Tuple[List[VM], int]:
+        """Monitoring VM listesi için hedefli/sayfalı RBAC sorgusu."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_monitoring_vms_paginated_for_rbac(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            page=page,
+            page_size=page_size,
+            vcenter_ids=vcenter_ids,
+            power_state=power_state,
+            vm_names=vm_names,
+            query_text=query_text,
+        )
+
+    def get_authorized_vm_by_name_for_monitoring(
+        self,
+        user: Optional[User],
+        vm_name: str,
+        vcenter_id: Optional[int] = None,
+    ) -> Optional[VM]:
+        """Monitoring için tek VM adı üzerinden RBAC kontrollü VM getir."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_authorized_vm_by_name_for_monitoring(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            vm_name=vm_name,
+            vcenter_id=vcenter_id,
+        )
+
+    def get_authorized_vms_by_names_for_monitoring(
+        self,
+        user: Optional[User],
+        vm_names: List[str],
+    ) -> List[VM]:
+        """Monitoring batch istekleri için hedefli RBAC VM listesi."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_authorized_vms_by_names_for_monitoring(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            vm_names=vm_names,
+        )
+
+    def get_monitoring_vcenter_label_candidates(
+        self,
+        user: Optional[User],
+        vcenter_ids: List[int],
+    ) -> List[str]:
+        """Monitoring host filtreleri için vCenter label adaylarını döndür."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_monitoring_vcenter_label_candidates_for_rbac(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            vcenter_ids=vcenter_ids,
+        )
+
+    def get_monitoring_host_names_for_vcenters(
+        self,
+        user: Optional[User],
+        vcenter_ids: List[int],
+        cap: int,
+    ) -> List[str]:
+        """Monitoring filtreleri için vCenter bazlı host_name listesi."""
+        host_target_names, include_untagged_for_admin = self._resolve_host_target_names(user)
+        return self.vm_repo.get_monitoring_host_names_for_vcenters_for_rbac(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            vcenter_ids=vcenter_ids,
+            cap=cap,
+        )
+
     def get_vms_paginated(
         self,
         user: Optional[User],

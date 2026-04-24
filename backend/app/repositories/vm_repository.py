@@ -657,3 +657,185 @@ class VMRepository:
             None,
         )
 
+    def get_monitoring_vcenters_for_rbac(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+    ) -> List[Dict[str, Any]]:
+        """Monitoring için RBAC kapsamındaki vCenter listesini getir."""
+        base_query, _ = self._rbac_vm_list_base_query(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            show_all=True,
+            search_term=None,
+            search_type=None,
+        )
+        rows = (
+            base_query.join(VCenter, VM.vcenter_id == VCenter.id)
+            .with_entities(
+                VCenter.id.label("id"),
+                VCenter.vcenter_name.label("vcenter_name"),
+                VCenter.environment_name.label("environment_name"),
+            )
+            .distinct()
+            .order_by(VCenter.id.asc())
+            .all()
+        )
+        return [
+            {
+                "id": row.id,
+                "name": row.vcenter_name or row.environment_name,
+                "environment_name": row.environment_name,
+            }
+            for row in rows
+        ]
+
+    def get_monitoring_vms_paginated_for_rbac(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        page: int,
+        page_size: int,
+        vcenter_ids: Optional[List[int]] = None,
+        power_state: Optional[PowerState] = None,
+        vm_names: Optional[List[str]] = None,
+        query_text: Optional[str] = None,
+    ) -> Tuple[List[VM], int]:
+        """Monitoring listesi için hedefli ve sayfalı RBAC VM sorgusu."""
+        base_query, _ = self._rbac_vm_list_base_query(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            show_all=True,
+            search_term=None,
+            search_type=None,
+        )
+
+        if vcenter_ids:
+            base_query = base_query.filter(VM.vcenter_id.in_(vcenter_ids))
+        if power_state is not None:
+            base_query = base_query.filter(VM.power_state == power_state)
+        if vm_names is not None:
+            lowered = [n.strip().lower() for n in vm_names if n and n.strip()]
+            if not lowered:
+                return [], 0
+            base_query = base_query.filter(func.lower(VM.name).in_(lowered))
+        if query_text and query_text.strip():
+            term = f"%{query_text.strip().lower()}%"
+            base_query = base_query.filter(func.lower(VM.name).like(term))
+
+        total = base_query.order_by(None).count()
+        offset = max(0, (page - 1) * page_size)
+        items = (
+            base_query.options(joinedload(VM.vcenter))
+            .order_by(func.lower(VM.name).asc(), VM.id.asc())
+            .offset(offset)
+            .limit(page_size)
+            .all()
+        )
+        return items, total
+
+    def get_authorized_vm_by_name_for_monitoring(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        vm_name: str,
+        vcenter_id: Optional[int] = None,
+    ) -> Optional[VM]:
+        """Tek bir VM adına göre RBAC kontrolüyle VM getir."""
+        base_query, _ = self._rbac_vm_list_base_query(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            show_all=True,
+            search_term=None,
+            search_type=None,
+        )
+        base_query = base_query.filter(func.lower(VM.name) == vm_name.strip().lower())
+        if vcenter_id is not None:
+            base_query = base_query.filter(VM.vcenter_id == vcenter_id)
+        return base_query.options(joinedload(VM.vcenter)).first()
+
+    def get_authorized_vms_by_names_for_monitoring(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        vm_names: List[str],
+    ) -> List[VM]:
+        """Birden fazla VM adına göre RBAC kontrollü hedefli VM listesi."""
+        lowered = [n.strip().lower() for n in vm_names if n and n.strip()]
+        if not lowered:
+            return []
+        base_query, _ = self._rbac_vm_list_base_query(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            show_all=True,
+            search_term=None,
+            search_type=None,
+        )
+        return (
+            base_query.filter(func.lower(VM.name).in_(lowered))
+            .options(joinedload(VM.vcenter))
+            .all()
+        )
+
+    def get_monitoring_vcenter_label_candidates_for_rbac(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        vcenter_ids: List[int],
+    ) -> List[str]:
+        """Seçili vCenter'lar için label adayı olabilecek isimleri döndür."""
+        if not vcenter_ids:
+            return []
+        base_query, _ = self._rbac_vm_list_base_query(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            show_all=True,
+            search_term=None,
+            search_type=None,
+        )
+        rows = (
+            base_query.join(VCenter, VM.vcenter_id == VCenter.id)
+            .filter(VCenter.id.in_(vcenter_ids))
+            .with_entities(
+                VCenter.vcenter_name,
+                VCenter.environment_name,
+                VCenter.hostname,
+            )
+            .distinct()
+            .all()
+        )
+        out: set[str] = set()
+        for row in rows:
+            for candidate in row:
+                if candidate and str(candidate).strip():
+                    out.add(str(candidate).strip())
+        return sorted(out)
+
+    def get_monitoring_host_names_for_vcenters_for_rbac(
+        self,
+        host_target_names: Optional[List[str]],
+        include_untagged_for_admin: bool,
+        vcenter_ids: List[int],
+        cap: int,
+    ) -> List[str]:
+        """Seçili vCenter'lar için summary_data.host_name değerlerini döndür."""
+        if not vcenter_ids:
+            return []
+        base_query, _ = self._rbac_vm_list_base_query(
+            host_target_names=host_target_names,
+            include_untagged_for_admin=include_untagged_for_admin,
+            show_all=True,
+            search_term=None,
+            search_type=None,
+        )
+        rows = (
+            base_query.filter(VM.vcenter_id.in_(vcenter_ids))
+            .with_entities(VM.summary_data["host_name"].astext.label("host_name"))
+            .filter(VM.summary_data["host_name"].astext.isnot(None))
+            .distinct()
+            .order_by(VM.summary_data["host_name"].astext.asc())
+            .limit(cap)
+            .all()
+        )
+        return [str(row.host_name).strip() for row in rows if row.host_name and str(row.host_name).strip()]
+

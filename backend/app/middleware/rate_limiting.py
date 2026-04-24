@@ -56,9 +56,9 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
         "/api/v1/auth/sso/login": {"requests": 10, "window": 60},  # 10 requests per minute
         "/api/v1/vcenters": {"requests": 50, "window": 60},  # 50 requests per minute
         "/api/v1/vms": {"requests": 200, "window": 60},  # 200 requests per minute
-        "/api/v1/vms/monitoring/metrics/batch": {"requests": 120, "window": 60},
-        "/api/v1/vms/monitoring/metrics": {"requests": 300, "window": 60},
-        "/api/v1/vms/monitoring": {"requests": 400, "window": 60},
+        "/api/v1/vms/monitoring/metrics/batch": {"requests": 30, "window": 60},
+        "/api/v1/vms/monitoring/metrics": {"requests": 180, "window": 60},
+        "/api/v1/vms/monitoring": {"requests": 240, "window": 60},
         "/api/v1/dev-tools": {"requests": 300, "window": 60},  # 300 requests per minute (log viewing needs)
     }
     
@@ -70,14 +70,20 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: ASGIApp):
         super().__init__(app)
         self.redis_client = get_redis_client()
+        self.fail_closed = settings.RATE_LIMIT_FAIL_CLOSED
     
     async def dispatch(self, request: Request, call_next: Callable):
-        # Skip rate limiting if Redis is not available
-        if not self.redis_client:
-            return await call_next(request)
-        
         # Skip rate limiting for health check and public endpoints
         if request.url.path in ["/health", "/", "/api/v1/auth/sso/status"]:
+            return await call_next(request)
+
+        # Redis yoksa fail-open/fail-closed davranışı ayara bağlıdır.
+        if not self.redis_client:
+            if self.fail_closed:
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={"detail": "Rate limiting backend unavailable"},
+                )
             return await call_next(request)
         
         # Skip rate limiting for whitelisted paths
@@ -96,10 +102,15 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
             client_id,
             f"{request.method}:{request.url.path}",
             rate_limit_config["requests"],
-            rate_limit_config["window"]
+            rate_limit_config["window"],
         )
         
         if not is_allowed:
+            if reset_time == -1:
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={"detail": "Rate limiting check failed"},
+                )
             logger.warning(f"Rate limit exceeded for {client_id} on {request.url.path}")
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -165,7 +176,13 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
             "window": self.RATE_LIMIT_WINDOW
         }
     
-    def _check_rate_limit(self, client_id: str, path: str, max_requests: int, window: int) -> tuple[bool, int, int]:
+    def _check_rate_limit(
+        self,
+        client_id: str,
+        path: str,
+        max_requests: int,
+        window: int,
+    ) -> tuple[bool, int, int]:
         """
         Check rate limit using Redis sliding window
         
@@ -199,5 +216,7 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
             return (True, remaining, reset_time)
         except Exception as e:
             logger.error(f"Rate limit check failed: {e}")
+            if self.fail_closed:
+                return (False, 0, -1)
             # On error, allow request (fail open)
             return (True, max_requests, window)

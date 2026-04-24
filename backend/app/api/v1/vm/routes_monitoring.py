@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
+import asyncio
 import httpx
 import os
 import logging
@@ -26,20 +27,6 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 FILTER_LABEL_CAP = 500
-
-
-def _host_names_from_vm_inventory(vms: list, vcenter_id_list: Optional[List[int]]) -> List[str]:
-    """summary_data.host_name üzerinden ESXi adları (seçili vCenter'lara göre)."""
-    names: set = set()
-    for vm in vms:
-        if vcenter_id_list is not None and vm.vcenter and vm.vcenter.id not in vcenter_id_list:
-            continue
-        sd = getattr(vm, "summary_data", None)
-        if isinstance(sd, dict):
-            hn = sd.get("host_name")
-            if hn:
-                names.add(str(hn).strip())
-    return sorted(names)[:FILTER_LABEL_CAP]
 
 
 def _normalize_host_name(name: str) -> str:
@@ -122,21 +109,7 @@ async def get_authorized_vcenters_for_monitoring(
     """Admin: yetkili VM'lerden türetilen vCenter listesi."""
     try:
         vm_service = VMService(db)
-        authorized_vms = vm_service.get_all_vms(user=current_user)
-
-        vcenters: Dict[int, Dict[str, Any]] = {}
-        for vm in authorized_vms:
-            if vm.vcenter:
-                vcenter_id = vm.vcenter.id
-                vcenter_name = vm.vcenter.vcenter_name if vm.vcenter.vcenter_name else vm.vcenter.environment_name
-                if vcenter_id not in vcenters:
-                    vcenters[vcenter_id] = {
-                        "id": vcenter_id,
-                        "name": vcenter_name,
-                        "environment_name": vm.vcenter.environment_name,
-                    }
-
-        return {"vcenters": list(vcenters.values())}
+        return {"vcenters": vm_service.get_monitoring_vcenters(user=current_user)}
     except Exception as e:
         logger.error(f"Yetkili vCenter listesi alınırken hata: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -168,24 +141,22 @@ async def get_authorized_vms_for_monitoring(
         from app.models.vm import PowerState
 
         vm_service = VMService(db)
-        authorized_vms = vm_service.get_all_vms(user=current_user)
 
+        vcenter_id_list: Optional[List[int]] = None
         if vcenter_ids:
             try:
-                vcenter_id_list = [int(x.strip()) for x in vcenter_ids.split(",") if x.strip()]
-                if vcenter_id_list:
-                    authorized_vms = [vm for vm in authorized_vms if vm.vcenter and vm.vcenter.id in vcenter_id_list]
+                parsed = [int(x.strip()) for x in vcenter_ids.split(",") if x.strip()]
+                if parsed:
+                    vcenter_id_list = parsed
             except ValueError:
                 pass
 
+        target_state: Optional[PowerState] = None
         if power_state:
             try:
                 target_state = PowerState(power_state)
-                authorized_vms = [vm for vm in authorized_vms if vm.power_state == target_state]
             except ValueError:
                 pass
-
-        vm_list = [vm for vm in authorized_vms if vm.name]
 
         prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
         allowed: set = set()
@@ -197,19 +168,19 @@ async def get_authorized_vms_for_monitoring(
                         allowed.add(n.lower())
             except Exception as e:
                 logger.warning("Host filter Prometheus error (%s): %s", hn, e)
-        if allowed:
-            vm_list = [vm for vm in vm_list if vm.name and vm.name.lower() in allowed]
-        else:
-            vm_list = []
+        vm_names_filter = sorted(allowed) if allowed else []
+        if not vm_names_filter:
+            return {"total": 0, "page": page, "page_size": page_size, "vms": []}
 
-        if q and q.strip():
-            ql = q.strip().lower()
-            vm_list = [vm for vm in vm_list if vm.name and ql in vm.name.lower()]
-
-        vm_list.sort(key=lambda x: (x.name or "").lower())
-        total = len(vm_list)
-        start = (page - 1) * page_size
-        page_vms = vm_list[start : start + page_size]
+        page_vms, total = vm_service.get_monitoring_vms_paginated(
+            user=current_user,
+            page=page,
+            page_size=page_size,
+            vcenter_ids=vcenter_id_list,
+            power_state=target_state,
+            vm_names=vm_names_filter,
+            query_text=q,
+        )
 
         return {
             "total": total,
@@ -284,21 +255,19 @@ async def get_monitoring_filters(
 
             if vcenter_id_list:
                 vm_service = VMService(db)
-                authorized_vms = vm_service.get_all_vms(user=current_user)
-                scoped_hosts = _host_names_from_vm_inventory(authorized_vms, vcenter_id_list)
+                scoped_hosts = vm_service.get_monitoring_host_names_for_vcenters(
+                    user=current_user,
+                    vcenter_ids=vcenter_id_list,
+                    cap=FILTER_LABEL_CAP,
+                )
 
                 # Prefer direct Prometheus host_name filtering by selected vCenter labels.
-                vcenter_label_candidates: set = set()
-                for vm in authorized_vms:
-                    if not vm.vcenter or vm.vcenter.id not in vcenter_id_list:
-                        continue
-                    for candidate in (
-                        getattr(vm.vcenter, "vcenter_name", None),
-                        getattr(vm.vcenter, "environment_name", None),
-                        getattr(vm.vcenter, "hostname", None),
-                    ):
-                        if candidate and str(candidate).strip():
-                            vcenter_label_candidates.add(str(candidate).strip())
+                vcenter_label_candidates = set(
+                    vm_service.get_monitoring_vcenter_label_candidates(
+                        user=current_user,
+                        vcenter_ids=vcenter_id_list,
+                    )
+                )
 
                 prom_scoped_hosts: List[str] = []
                 if vcenter_label_candidates:
@@ -347,19 +316,19 @@ async def get_vm_metrics_for_monitoring(
 ):
     """Tek VM tek metrik (geriye dönük uyumluluk)."""
     vm_service = VMService(db)
-    authorized_vms = vm_service.get_all_vms(user=current_user)
-    vm = next((v for v in authorized_vms if v.name and v.name.lower() == vm_name.lower()), None)
+    vm = vm_service.get_authorized_vm_by_name_for_monitoring(
+        user=current_user,
+        vm_name=vm_name,
+        vcenter_id=vcenter_id,
+    )
     if not vm:
         raise HTTPException(status_code=404, detail="VM bulunamadı veya erişim yetkiniz yok")
 
-    if vcenter_id is not None:
-        if not vm.vcenter:
-            raise HTTPException(status_code=400, detail="VM'nin vCenter bilgisi bulunamadı")
-        if vm.vcenter.id != vcenter_id:
-            raise HTTPException(
-                status_code=400,
-                detail=f"VM seçilen vCenter'a ({vcenter_id}) ait değil.",
-            )
+    if vcenter_id is not None and (not vm.vcenter or vm.vcenter.id != vcenter_id):
+        raise HTTPException(
+            status_code=400,
+            detail=f"VM seçilen vCenter'a ({vcenter_id}) ait değil.",
+        )
 
     prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
     try:
@@ -392,10 +361,11 @@ async def post_vm_metrics_batch(
     current_user: User = Depends(get_current_admin),
 ):
     """Birden fazla VM ve metrik tipi için tek istekte sonuçlar."""
-    import asyncio
-
     vm_service = VMService(db)
-    authorized_vms = vm_service.get_all_vms(user=current_user)
+    authorized_vms = vm_service.get_authorized_vms_by_names_for_monitoring(
+        user=current_user,
+        vm_names=body.vm_names,
+    )
     by_name = {v.name.lower(): v for v in authorized_vms if v.name}
 
     prometheus_url = os.getenv("PROMETHEUS_VMWARE_URL", "http://prometheus-vmware:9090")
@@ -408,18 +378,27 @@ async def post_vm_metrics_batch(
     except httpx.TimeoutException:
         raise HTTPException(status_code=503, detail="Prometheus-vmware health timeout")
 
+    max_concurrency = max(1, min(settings.PROMETHEUS_QUERY_MAX_CONCURRENCY, 32))
+    chunk_size = max(1, max_concurrency * 2)
+    semaphore = asyncio.Semaphore(max_concurrency)
+
     async def run_batch(client: httpx.AsyncClient):
         async def one(vm_name: str, mtype: str):
             vm = by_name.get(vm_name.strip().lower())
             if not vm:
                 return (vm_name, mtype, None)
-            r = await fetch_vm_metric_series(
-                vm, mtype, body.time_range, body.datastores, client, prometheus_url
-            )
+            async with semaphore:
+                r = await fetch_vm_metric_series(
+                    vm, mtype, body.time_range, body.datastores, client, prometheus_url
+                )
             return (vm_name, mtype, r)
 
         tasks = [one(vn.strip(), mt) for vn in body.vm_names for mt in body.metric_types]
-        return await asyncio.gather(*tasks)
+        results: List[Any] = []
+        for idx in range(0, len(tasks), chunk_size):
+            chunk = tasks[idx : idx + chunk_size]
+            results.extend(await asyncio.gather(*chunk))
+        return results
 
     async with httpx.AsyncClient(timeout=20.0) as client:
         results = await run_batch(client)
