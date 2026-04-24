@@ -51,7 +51,7 @@ Container-native, modüler monolit yapıda (microservice-ready), VMware/vCenter 
 
 - Docker 24.0+
 - Docker Compose 2.0+ (V2 plugin)
-- RHEL 9.4 için: `RHEL9_SETUP.md` dosyasına bakın
+- RHEL 9.4 için: `md-documents/RHEL9_SETUP.md` dosyasına bakın
 
 ### Otomatik Kurulum (Önerilen)
 
@@ -69,7 +69,7 @@ Script:
 - Gerekli dizinleri oluşturur
 - Syslog/rsyslog yapılandırmasını yapar
 
-Daha detaylı bilgi için: `INSTALLATION.md` ve `SETUP.md`
+Daha detaylı bilgi için: `md-documents/INSTALLATION.md` ve `md-documents/SETUP.md`
 
 ### Manuel Kurulum
 
@@ -289,16 +289,16 @@ Lisans sistemi hakkında: `docs/license-generation-guide.md`
 
 ## 📚 Dokümantasyon
 
-- **Kurulum**: `SETUP.md` - Yeni sunucu kurulum kılavuzu
+- **Kurulum**: `md-documents/SETUP.md` - Yeni sunucu kurulum kılavuzu
 - **Offline Kurulum**: `docs/OFFLINE_INSTALLATION.md` - Offline installation ve upgrade kılavuzu
 - **Production Deployment**: `docs/PRODUCTION_INSTALLATION_GUIDE.md` - Production deployment kılavuzu
 - **License Generation**: `docs/license-generation-guide.md` - License oluşturma kılavuzu
 
 ## 🔗 İlgili Dokümantasyon
 
-- [Installation Guide](INSTALLATION.md)
-- [Setup Guide](SETUP.md)
-- [Production Deployment](PRODUCTION_DEPLOYMENT.md)
+- [Installation Guide](md-documents/INSTALLATION.md)
+- [Setup Guide](md-documents/SETUP.md)
+- [Production Deployment](md-documents/PRODUCTION_DEPLOYMENT.md)
 - [Contributing Guidelines](CONTRIBUTING.md)
 - [License Generation Guide](docs/license-generation-guide.md)
 - [Offline Installation Guide](docs/OFFLINE_INSTALLATION.md)

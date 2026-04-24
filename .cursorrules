@@ -1609,7 +1609,7 @@
   - Dizin yapısını ve dosya izinlerini ayarlar
   - Syslog/rsyslog konfigürasyonu yapar
   - **Nginx Startup**: İlk kurulumda Nginx başlatılmaz (sertifikalar yok), kullanıcıya HTTP erişim ve sertifika yükleme adımları gösterilir
-- **Setup Documentation**: `SETUP.md` - Yeni sunucu kurulum kılavuzu
+- **Setup Documentation**: `md-documents/SETUP.md` - Yeni sunucu kurulum kılavuzu
   - Ön gereksinimler
   - Adım adım kurulum talimatları
   - HTTP → Certificate Upload → Nginx Start → HTTPS workflow'u
@@ -1618,7 +1618,7 @@
 - **Deployment Package**: Production deployment için `.tar.gz` paketi hazırlanabilir
   - Volume'ler ve build artifact'lar hariç tutulmalı
   - `.gitignore` kurallarına uyulmalı
-  - `SETUP.md` ve `DEPLOYMENT_PACKAGE_INFO.txt` dahil edilmeli
+  - `md-documents/SETUP.md` (paket köküne SETUP.md olarak kopyalanır) ve `DEPLOYMENT_PACKAGE_INFO.txt` dahil edilmeli
 
 ### Nginx Configuration
 - SSL termination

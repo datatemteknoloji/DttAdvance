@@ -265,7 +265,7 @@ Aşağıdaki dosyalar yeni sunucuya taşınmamalıdır:
 
 ### 4.3. Opsiyonel Dosyalar (Taşınması Önerilir)
 
-- `README.md`, `INSTALLATION.md`, `PRODUCTION_DEPLOYMENT.md` - Dokümantasyon
+- `README.md`, `md-documents/INSTALLATION.md`, `md-documents/PRODUCTION_DEPLOYMENT.md` - Dokümantasyon
 - `docs/` - Dokümantasyon dizini
 - `.cursorrules` - Proje kuralları (geliştirme için)
 
@@ -658,7 +658,7 @@ tar --exclude='.env' \
     -czf datacop-deployment.tar.gz \
     docker-compose.yml .env.example .gitignore \
     backend/ frontend/ docker/ scripts/ backup/*.sh backup/README.md \
-    README.md INSTALLATION.md docs/
+    README.md md-documents/INSTALLATION.md docs/
 
 # Yeni sunucuya kopyala
 scp datacop-deployment.tar.gz user@new-server:/APP/
@@ -726,7 +726,7 @@ Hata olup olmadığını kontrol edin.
 
 ### 8.2. Manuel Kurulum (Alternatif)
 
-Manuel kurulum için `INSTALLATION.md` dosyasına bakın.
+Manuel kurulum için `md-documents/INSTALLATION.md` dosyasına bakın.
 
 ---
 

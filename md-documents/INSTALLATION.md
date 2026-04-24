@@ -573,11 +573,11 @@ docker compose exec fastapi-backend alembic upgrade head
 
 ## 17. Destek ve Dokümantasyon
 
-- **README.md**: Genel proje dokümantasyonu
-- **START.md**: Başlangıç kılavuzu
-- **RHEL9_SETUP.md**: RHEL 9.4 özel kurulum talimatları
-- **NGINX.md**: Nginx yapılandırması
-- **FRONTEND_TROUBLESHOOTING.md**: Frontend sorun giderme
+- **README.md**: Genel proje dokümantasyonu (depo kökünde: `../README.md`)
+- **START.md**: Başlangıç kılavuzu (bu klasörde)
+- **RHEL9_SETUP.md**: RHEL 9.4 özel kurulum talimatları (bu klasörde)
+- **NGINX.md**: Nginx yapılandırması (bu klasörde)
+- **FRONTEND_TROUBLESHOOTING.md**: Frontend sorun giderme (bu klasörde)
 
 ## Notlar
 

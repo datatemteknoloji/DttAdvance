@@ -120,9 +120,9 @@ fi
 # Dokümantasyon (müşteri için gerekli olanlar)
 echo "  → Dokümantasyon..."
 cp README.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp INSTALLATION.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp SETUP.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp PRODUCTION_DEPLOYMENT.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
+cp md-documents/INSTALLATION.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
+cp md-documents/SETUP.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
+cp md-documents/PRODUCTION_DEPLOYMENT.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
 if [ -f CHANGELOG.md ]; then
     cp CHANGELOG.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
 fi

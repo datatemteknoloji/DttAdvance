@@ -193,14 +193,14 @@ copy_deployment_content() {
     if [ -f "${PROJECT_ROOT}/README.md" ]; then
         cp "${PROJECT_ROOT}/README.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy README.md"
     fi
-    if [ -f "${PROJECT_ROOT}/INSTALLATION.md" ]; then
-        cp "${PROJECT_ROOT}/INSTALLATION.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy INSTALLATION.md"
+    if [ -f "${PROJECT_ROOT}/md-documents/INSTALLATION.md" ]; then
+        cp "${PROJECT_ROOT}/md-documents/INSTALLATION.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy INSTALLATION.md"
     fi
-    if [ -f "${PROJECT_ROOT}/SETUP.md" ]; then
-        cp "${PROJECT_ROOT}/SETUP.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy SETUP.md"
+    if [ -f "${PROJECT_ROOT}/md-documents/SETUP.md" ]; then
+        cp "${PROJECT_ROOT}/md-documents/SETUP.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy SETUP.md"
     fi
-    if [ -f "${PROJECT_ROOT}/PRODUCTION_DEPLOYMENT.md" ]; then
-        cp "${PROJECT_ROOT}/PRODUCTION_DEPLOYMENT.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy PRODUCTION_DEPLOYMENT.md"
+    if [ -f "${PROJECT_ROOT}/md-documents/PRODUCTION_DEPLOYMENT.md" ]; then
+        cp "${PROJECT_ROOT}/md-documents/PRODUCTION_DEPLOYMENT.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy PRODUCTION_DEPLOYMENT.md"
     fi
     if [ -f "${PROJECT_ROOT}/CHANGELOG.md" ]; then
         cp "${PROJECT_ROOT}/CHANGELOG.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy CHANGELOG.md"

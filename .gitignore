@@ -108,35 +108,36 @@ celerybeat.pid
 # Deployment packages (müşteri ortamına gönderilecek paketler)
 deployment_packages/
 
-# Development/Test Files (GitHub'da tutulmamalı)
-# Note: tests/ directory is tracked, only root-level test files are ignored
+# Development/Test Files (GitHub'da tutulmamalı) — yalnızca depo kökü
+# Note: tests/ directory is tracked; md-documents/ ve test-scripts/ içeriği sürüme dahildir
 /test_*.py
 /test_*.sh
-TEST_*.md
-TEST_RESULTS*.md
+/TEST_*.md
+/TEST_RESULTS*.md
 test-*.ps1
 vms.json
 
 # Cursor IDE Files
 .cursorignore
 .cursorrules
-cursor_*.md
+/cursor_*.md
 docs/cursor_*.md
+md-documents/cursor_*.md
 
-# Development Documentation (müşteri için gerekli değil)
-CHROME_EXTENSION_ERRORS.md
-FRONTEND_TROUBLESHOOTING.md
-WEBSOCKET_FIX_PLAN.md
-TEST_CORS_HARDENING.md
-TEST_CSRF_*.md
-TEST_WEBSOCKET_SECURITY.md
-DEPENDENCIES.md
-NGINX.md
-START.md
-RHEL9_SETUP.md
+# Development Documentation — yalnızca kök (md-documents/ sürüme dahil)
+/CHROME_EXTENSION_ERRORS.md
+/FRONTEND_TROUBLESHOOTING.md
+/WEBSOCKET_FIX_PLAN.md
+/TEST_CORS_HARDENING.md
+/TEST_CSRF_*.md
+/TEST_WEBSOCKET_SECURITY.md
+/DEPENDENCIES.md
+/NGINX.md
+/START.md
+/RHEL9_SETUP.md
 
-# Restore Scripts (development için)
-restore_*.sh
+# Restore Scripts — yalnızca kök (test-scripts/ sürüme dahil)
+/restore_*.sh
 
 # HTML/PDF Guides (opsiyonel, eğer sadece development için ise)
 PRODUCTION_INSTALLATION_GUIDE.html
