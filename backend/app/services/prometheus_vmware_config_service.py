@@ -24,18 +24,21 @@ DATACOP_CATALOG_REV_VALUE = "1"
 
 def grafana_vcenter_variable_query() -> str:
     """
-    Grafana vCenter şablon değişkeni — instant vector (yalnızca o anda canlı TSDB serileri).
+    Grafana vCenter şablon değişkeni — query_result() ile /api/v1/query (instant).
 
-    label_values(metric{{...}}, vcenter_name) Prometheus'un label index API'sine gider; rename sonrası
-    silinmiş seriler için hayalet vcenter_name değerleri listede kalabiliyor. Instant query bu hayaletleri döndürmez.
+    - label_values(...): label index'te hayalet vcenter_name bırakabilir.
+    - Düz metric seçici string: Grafana bazı sürümlerde yine label/index yoluna düşebilir.
+    - Series query tipinde sum by(...) kullanılamaz (/api/v1/series yalnızca seçici alır).
+    query_result(inner) Grafana makrosu; inner PromQL'i Prometheus instant olarak çalıştırır.
     """
-    return (
+    inner = (
         f'datacop_configured_vcenter{{{DATACOP_CATALOG_REV_LABEL}="{DATACOP_CATALOG_REV_VALUE}"}}'
     )
+    return f"query_result({inner})"
 
 
 def grafana_vcenter_variable_regex() -> str:
-    """Grafana değişkeni — metric satırından vcenter_name (ilk yakalama grubu = değer)."""
+    """query_result satırından vcenter_name (ilk yakalama grubu = değer)."""
     return '/vcenter_name="([^"]+)"/'
 
 
