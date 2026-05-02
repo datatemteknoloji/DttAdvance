@@ -4,6 +4,10 @@ import json
 import os
 import time
 from app.core.config import settings
+from app.services.prometheus_vmware_config_service import (
+    grafana_vcenter_variable_query,
+    grafana_vcenter_variable_regex,
+)
 
 # Grafana-VMware URL (internal Docker network)
 GRAFANA_VMWARE_URL = os.getenv("GRAFANA_VMWARE_URL", "http://grafana-vmware:3000")
@@ -48,6 +52,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
     """
     Sıra: vcenter → dc → host → vm → ds. Üst seçimlere bağlı label_values.
 
+    dc: includeAll + allValue=.* — varsayılan All; boş dc ile host sorgusu kırılmaz.
     vm: includeAll + allValue=^$ — varsayılan All; PromQL vm_name=~"^$" hiç VM eşleştirmez.
     Geri al: dashboards/vmware-vsphere-overview.json.before-regex-all-value-vm
     """
@@ -64,20 +69,29 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         v["includeAll"] = False
         v.pop("allValue", None)
         v["current"] = dict(empty_multi)
-        v["query"] = "label_values(vmware_host_connection_state, vcenter_name)"
-        v["definition"] = v["query"]
-        v["refresh"] = 0  # Never — otomatik yenileme yok; yüklemede ilk seçeneğe zıplama riski azalır
+        # vCenter listesi: instant query + regex — label_values() hayalet index değerlerini göstermesin.
+        q_vc = grafana_vcenter_variable_query()
+        v["query"] = q_vc
+        v["definition"] = q_vc
+        v["regex"] = grafana_vcenter_variable_regex()
+        # 1 = dashboard yüklenince Prometheus'tan yeniden sorgula (Datacop yenile butonu iframe'i yenilediğinde liste güncellenir)
+        v["refresh"] = 1
 
     if "dc" in by_name:
         v = by_name["dc"]
         v["multi"] = True
-        v["includeAll"] = False
-        v.pop("allValue", None)
-        v["current"] = dict(empty_multi)
+        # Boş dc ile dc_name=~"" hiç eşleşmez; host/vm zinciri kırılır. Varsayılan All → .*
+        v["includeAll"] = True
+        v["allValue"] = ".*"
+        v["current"] = {
+            "selected": True,
+            "text": "All",
+            "value": ["$__all"],
+        }
         q = 'label_values(vmware_host_connection_state{vcenter_name=~"$vcenter"}, dc_name)'
         v["query"] = q
         v["definition"] = q
-        v["refresh"] = 0
+        v["refresh"] = 1
 
     if "host" in by_name:
         v = by_name["host"]
@@ -87,7 +101,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         q = 'label_values(vmware_host_connection_state{vcenter_name=~"$vcenter", dc_name=~"$dc"}, host_name)'
         v["query"] = q
         v["definition"] = q
-        v["refresh"] = 0
+        v["refresh"] = 1
 
     if "vm" in by_name:
         v = by_name["vm"]
@@ -115,7 +129,7 @@ def apply_hierarchical_vm_variables(dashboard: dict) -> None:
         q = 'label_values(vmware_datastore_capacity_size{vcenter_name=~"$vcenter"}, ds_name)'
         v["query"] = q
         v["definition"] = q
-        v["refresh"] = 0
+        v["refresh"] = 1
 
 
 def wait_for_grafana_vmware(max_retries=30, delay=2):
@@ -140,46 +154,11 @@ def get_grafana_auth():
     """Get Grafana API authentication"""
     return (GRAFANA_ADMIN_USER, GRAFANA_ADMIN_PASSWORD)
 
-def create_prometheus_vmware_datasource(auth):
-    """Create Prometheus-vmware datasource in Grafana-VMware"""
-    print("Creating Prometheus-vmware datasource...")
-    
-    # Check if Prometheus-vmware is available
-    prometheus_vmware_urls = [
-        "http://prometheus-vmware:9090",  # Internal Docker network URL (preferred)
-        "http://localhost:9091",            # Host URL (fallback)
-    ]
-    
-    # Try to find working Prometheus-vmware URL
-    prometheus_vmware_url = None
-    for url in prometheus_vmware_urls:
-        try:
-            response = httpx.get(f"{url}/api/v1/status/config", timeout=2)
-            if response.status_code == 200:
-                prometheus_vmware_url = url
-                print(f"  Found Prometheus-vmware at: {url}")
-                break
-        except Exception:
-            continue
-    
-    if not prometheus_vmware_url:
-        print("  ⚠ Prometheus-vmware not found, using default URL")
-        prometheus_vmware_url = "http://prometheus-vmware:9090"
-    
-    # Check if datasource already exists
-    try:
-        response = httpx.get(
-            f"{GRAFANA_VMWARE_URL}/api/datasources/name/Prometheus",
-            auth=auth,
-            timeout=10
-        )
-        if response.status_code == 200:
-            print("  ✓ Prometheus datasource already exists")
-            return True
-    except Exception:
-        pass
-    
-    # Create datasource
+def ensure_prometheus_vmware_datasource(auth):
+    """Create or update Prometheus-vmware datasource — her çalıştırmada URL'i prometheus-vmware:9090 yapar."""
+    print("Ensuring Prometheus-vmware datasource...")
+    prometheus_vmware_url = "http://prometheus-vmware:9090"
+
     datasource_config = {
         "name": "Prometheus",
         "type": "prometheus",
@@ -189,27 +168,50 @@ def create_prometheus_vmware_datasource(auth):
         "jsonData": {
             "httpMethod": "POST",
             "queryTimeout": "60s",
-            "timeInterval": "15s"
-        }
+            "timeInterval": "15s",
+        },
     }
-    
+
+    try:
+        response = httpx.get(
+            f"{GRAFANA_VMWARE_URL}/api/datasources/name/Prometheus",
+            auth=auth,
+            timeout=10,
+        )
+        if response.status_code == 200:
+            existing = response.json()
+            ds_id = existing.get("id")
+            merged = {**existing, **datasource_config}
+            merged["id"] = ds_id
+            put = httpx.put(
+                f"{GRAFANA_VMWARE_URL}/api/datasources/{ds_id}",
+                json=merged,
+                auth=auth,
+                timeout=15,
+            )
+            if put.status_code == 200:
+                print(f"  ✓ Prometheus datasource updated (URL → {prometheus_vmware_url})")
+                return True
+            print(f"  ⚠ Failed to update datasource: {put.status_code} - {put.text[:300]}")
+            return False
+    except Exception as e:
+        print(f"  (no existing ds or GET failed: {e})")
+
     try:
         response = httpx.post(
             f"{GRAFANA_VMWARE_URL}/api/datasources",
             json=datasource_config,
             auth=auth,
-            timeout=10
+            timeout=10,
         )
-        
         if response.status_code == 200:
             print("  ✓ Prometheus datasource created")
             return True
-        elif response.status_code == 409:
-            print("  ✓ Prometheus datasource already exists")
+        if response.status_code == 409:
+            print("  ✓ Prometheus datasource already exists (409)")
             return True
-        else:
-            print(f"  ⚠ Failed to create datasource: {response.status_code} - {response.text[:200]}")
-            return False
+        print(f"  ⚠ Failed to create datasource: {response.status_code} - {response.text[:200]}")
+        return False
     except Exception as e:
         print(f"  ✗ Error creating datasource: {e}")
         return False
@@ -331,7 +333,7 @@ def init_grafana_vmware():
         return False
     
     success = True
-    success &= create_prometheus_vmware_datasource(auth)
+    success &= ensure_prometheus_vmware_datasource(auth)
     success &= import_vmware_dashboard(auth)
     
     if success:

@@ -3079,36 +3079,39 @@
           "value": []
         },
         "datasource": "${DS_PROMETHEUS}",
-        "definition": "label_values(vmware_host_connection_state, vcenter_name)",
+        "definition": "datacop_configured_vcenter{datacop_catalog_rev=\"1\"}",
         "hide": 0,
         "includeAll": false,
         "label": "vCenter",
         "multi": true,
         "name": "vcenter",
         "options": [],
-        "query": "label_values(vmware_host_connection_state, vcenter_name)",
-        "refresh": 0,
-        "regex": "",
+        "query": "datacop_configured_vcenter{datacop_catalog_rev=\"1\"}",
+        "refresh": 1,
+        "regex": "/vcenter_name=\"([^\"]+)\"/",
         "skipUrlSync": true,
         "sort": 1,
         "type": "query"
       },
       {
+        "allValue": ".*",
         "current": {
-          "selected": false,
-          "text": "",
-          "value": ""
+          "selected": true,
+          "text": "All",
+          "value": [
+            "$__all"
+          ]
         },
         "datasource": "${DS_PROMETHEUS}",
         "definition": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\"}, dc_name)",
         "hide": 0,
-        "includeAll": false,
+        "includeAll": true,
         "label": "datacenter",
-        "multi": false,
+        "multi": true,
         "name": "dc",
         "options": [],
         "query": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\"}, dc_name)",
-        "refresh": 0,
+        "refresh": 1,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3129,7 +3132,7 @@
         "name": "host",
         "options": [],
         "query": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\", dc_name=~\"$dc\"}, host_name)",
-        "refresh": 0,
+        "refresh": 1,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3175,7 +3178,7 @@
         "name": "ds",
         "options": [],
         "query": "label_values(vmware_datastore_capacity_size{vcenter_name=~\"$vcenter\"}, ds_name)",
-        "refresh": 0,
+        "refresh": 1,
         "regex": "",
         "skipUrlSync": true,
         "sort": 1,
@@ -3204,6 +3207,6 @@
   "timezone": "browser",
   "title": "VMware stats",
   "uid": "q1yCDNbWz",
-  "version": 57,
-  "description": "VMware vSphere / vmware_exporter. vm variable: Include All + allValue ^$ (default no VM match). Other vars: empty defaults; hierarchical. Top-N scoped by vcenter/dc/host. Requires vcenter_name from Prometheus scrape labels."
+  "version": 62,
+  "description": "VMware vSphere / vmware_exporter. vCenter list: datacop_configured_vcenter{datacop_catalog_rev=\"1\"} (catalog scrape metric_relabel). vm: Include All + allValue ^$. dc/host/ds: refresh on dashboard load; vm: Never."
 }
