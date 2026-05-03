@@ -1,4 +1,4 @@
-version: '3.8'
+# version key omitted (Compose V2 ignores it; avoids obsolete warning)
 
 services:
   # PostgreSQL - Auth/App DB
@@ -77,11 +77,15 @@ services:
 
   # FastAPI Backend
   fastapi-backend:
+    image: dttadvance/fastapi-backend:${DATACOP_IMAGE_TAG:-latest}
     build:
       context: ${APP_BASE_DIR:-/datacop}/backend
       dockerfile: Dockerfile
     container_name: fastapi-backend
     restart: unless-stopped
+    # Project-root .env (same dir as this compose file): loads CORS_ORIGINS etc. without passing empty ${VAR:-}
+    env_file:
+      - .env
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
@@ -168,6 +172,7 @@ services:
 
   # React Frontend
   react-frontend:
+    image: dttadvance/react-frontend:${DATACOP_IMAGE_TAG:-latest}
     build:
       context: ${APP_BASE_DIR:-/datacop}/frontend
       dockerfile: Dockerfile
@@ -196,6 +201,7 @@ services:
 
   # Celery Worker
   celery-worker:
+    image: dttadvance/celery-worker:${DATACOP_IMAGE_TAG:-latest}
     build:
       context: ${APP_BASE_DIR:-/datacop}/backend
       dockerfile: Dockerfile
@@ -230,6 +236,7 @@ services:
 
   # Celery Beat (Scheduler)
   celery-beat:
+    image: dttadvance/celery-beat:${DATACOP_IMAGE_TAG:-latest}
     build:
       context: ${APP_BASE_DIR:-/datacop}/backend
       dockerfile: Dockerfile
@@ -304,6 +311,8 @@ services:
       - '--web.console.libraries=/usr/share/prometheus/console_libraries'
       - '--web.console.templates=/usr/share/prometheus/consoles'
       - '--web.enable-lifecycle'
+      # TSDB delete_series: vCenter rename sonrası eski datacop_configured_vcenter serilerini backend temizler (iç ağ)
+      - '--web.enable-admin-api'
     ports:
       - "9091:9090"
     depends_on:

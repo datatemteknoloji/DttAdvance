@@ -22,6 +22,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# Must match docker-compose image tag for dttadvance/* when using pre-built offline images
+DATACOP_IMAGE_TAG="${DATACOP_IMAGE_TAG:-latest}"
 # Dependencies are in the same directory as the code
 OFFLINE_DEPS_DIR="${PROJECT_ROOT}"
 
@@ -165,6 +167,21 @@ load_docker_images() {
     fi
     
     success "Docker images loaded and verified"
+    
+    # Pre-built application images (packaged by create_offline_dependencies.sh)
+    if [ -f "${OFFLINE_DEPS_DIR}/docker-images/.prebuilt_app_images" ]; then
+        log "  → Applying pre-built image tags from package..."
+        set -a
+        # shellcheck disable=SC1091
+        source "${OFFLINE_DEPS_DIR}/docker-images/.prebuilt_app_images"
+        set +a
+        export DATACOP_IMAGE_TAG
+        info "DATACOP_IMAGE_TAG=${DATACOP_IMAGE_TAG} (pre-built backend/frontend/celery images)"
+        # Persist for later docker compose invocations on the host
+        if [ -f "${PROJECT_ROOT}/.env" ] && ! grep -q '^DATACOP_IMAGE_TAG=' "${PROJECT_ROOT}/.env" 2>/dev/null; then
+            echo "DATACOP_IMAGE_TAG=${DATACOP_IMAGE_TAG}" >> "${PROJECT_ROOT}/.env"
+        fi
+    fi
 }
 
 # Install Python packages (for local development, not needed for Docker build)
@@ -255,9 +272,14 @@ copy_binaries() {
     success "Binaries step done"
 }
 
-# Build Docker images with offline dependencies
+# Build Docker images with offline dependencies (skipped when package contains pre-built dttadvance/* images)
 build_docker_images() {
     log "Building Docker images (offline mode)..."
+    
+    if [ -f "${OFFLINE_DEPS_DIR}/docker-images/.prebuilt_app_images" ]; then
+        success "Skipping docker compose build — using pre-built dttadvance/* images from docker-images.tar"
+        return 0
+    fi
     
     # Optional: copy placeholder files from offline package (legacy binaries/ dir)
     local binaries_dir="${OFFLINE_DEPS_DIR}/binaries"
@@ -271,17 +293,18 @@ build_docker_images() {
         --build-arg OFFLINE_BUILD=true \
         fastapi-backend || error "Failed to build backend image"
     
+    log "  → Building celery images (offline mode)..."
+    docker compose build \
+        --build-arg OFFLINE_BUILD=true \
+        celery-worker celery-beat || error "Failed to build celery images"
+    
     log "  → Building frontend image (offline mode)..."
     # NPM_CACHE_DIR must be relative to build context (frontend/)
-    # Build context is frontend/, so .npm-cache is the correct relative path
     docker compose build \
         --build-arg OFFLINE_BUILD=true \
         --build-arg NPM_CACHE_DIR=".npm-cache" \
         --build-arg OFFLINE_DEPS_DIR="${PROJECT_ROOT}" \
         react-frontend || error "Failed to build frontend image"
-    
-    # Cleanup build context cache directories (optional, keep for debugging)
-    # rm -rf "${PROJECT_ROOT}/backend/.pip-cache" "${PROJECT_ROOT}/frontend/.npm-cache" "${PROJECT_ROOT}/backend/binaries" 2>/dev/null || true
     
     success "Docker images built"
 }
@@ -297,7 +320,11 @@ start_services() {
     
     log "  → Starting containers..."
     cd "${PROJECT_ROOT}"
-    docker compose up -d --scale nginx=0 || error "Failed to start containers"
+    if [ -f "${PROJECT_ROOT}/docker-images/.prebuilt_app_images" ]; then
+        docker compose up -d --no-build --scale nginx=0 || error "Failed to start containers"
+    else
+        docker compose up -d --scale nginx=0 || error "Failed to start containers"
+    fi
     
     success "Services started"
     info "Containers are starting. Check status with: docker compose ps"

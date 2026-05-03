@@ -10,6 +10,14 @@
 # Example:
 #   ./scripts/create_offline_dependencies.sh v2.0.0 1800
 #
+# Env (optional):
+#   OFFLINE_PIP_USE_DOCKER=1 — try pip download inside python:3.11-slim first (default; best match for backend image)
+#   OFFLINE_PIP_USE_DOCKER=0 — skip Docker; use host pip (python3.11 -m pip, pip3, or pip)
+#   DOCKER_PIP_DOWNLOAD_EXTRA_ARGS — extra args for docker run (e.g. SELinux)
+#   OFFLINE_AUTO_REPAIR_MISSING=1 — if offline pip verify fails, retry missing wheels via python:3.11-slim (default)
+#   OFFLINE_TRY_CONTAINER_EXPORT=1 — if verify still fails, run scripts/export_package_from_production.sh per missing package when fastapi-backend is running (default)
+#   OFFLINE_EXPORT_CONTAINER — container/service name for export script (default: fastapi-backend)
+#
 # Output:
 #   deployment_packages/DttAdvance-v2.0.0-offline-full.tar.gz (6-12GB)
 #   Contains: code + scripts + docker-images + python-packages + npm-packages (+ empty binaries/)
@@ -23,6 +31,15 @@ OUTPUT_DIR="deployment_packages"
 PACKAGE_NAME="DttAdvance-${VERSION}"
 FULL_PACKAGE_DIR="${OUTPUT_DIR}/${PACKAGE_NAME}-offline-full"
 OFFLINE_DEPS_DIR="${FULL_PACKAGE_DIR}"
+# Registry namespace for application images — must match docker-compose.yml (image: lines)
+APP_IMAGE_REGISTRY="${APP_IMAGE_REGISTRY:-dttadvance}"
+# Docker Compose image tag for fastapi-backend etc. (must match offline_install.sh)
+sanitize_datacop_tag() {
+    echo "${1:-latest}" | tr -cd 'a-zA-Z0-9._-' | cut -c1-120
+}
+DATACOP_IMAGE_TAG_EFFECTIVE="offline-$(sanitize_datacop_tag "${VERSION}")"
+# Set PREBUILD_OFFLINE_IMAGES=0 to skip docker compose build during packaging (target must build online or use apt mirror).
+PREBUILD_OFFLINE_IMAGES="${PREBUILD_OFFLINE_IMAGES:-1}"
 
 # Colors
 if [ -t 1 ]; then
@@ -69,6 +86,66 @@ warning() {
 
 info() {
     echo -e "${BLUE}ℹ️${NC} $1"
+}
+
+# Docker bind mounts require absolute host paths; relative paths are rejected as invalid volume names.
+_abspath_dir() {
+    local d="${1:?}"
+    mkdir -p "$d" 2>/dev/null || true
+    (cd "$d" && pwd)
+}
+
+# Inside python:3.11-slim: install same build/runtime libs as backend Dockerfile (gssapi needs krb5-config; WeasyPrint needs cairo/pango).
+# Args: full | spec (spec uses env PIP_SPEC in the container)
+_docker_slim_pip_download_inner() {
+    case "${1:?}" in
+        full)
+            cat <<'EOS'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y --no-install-recommends \
+  gcc python3-dev libffi-dev libkrb5-dev \
+  libcairo2 libpango-1.0-0 libpangoft2-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info \
+  >/dev/null
+rm -rf /var/lib/apt/lists/*
+pip install --no-cache-dir --upgrade pip setuptools wheel
+pip download --no-cache-dir -r backend/requirements.txt -d /out
+EOS
+            ;;
+        spec)
+            cat <<'EOS'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y --no-install-recommends \
+  gcc python3-dev libffi-dev libkrb5-dev \
+  libcairo2 libpango-1.0-0 libpangoft2-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info \
+  >/dev/null
+rm -rf /var/lib/apt/lists/*
+pip install --no-cache-dir --upgrade pip setuptools wheel
+pip download --no-cache-dir "${PIP_SPEC}" -d /out
+EOS
+            ;;
+        *)
+            error "_docker_slim_pip_download_inner: need full or spec"
+            ;;
+    esac
+}
+
+# Same APT toolchain as pip download / backend Dockerfile — plain slim image lacks krb5-config (gssapi build).
+_docker_slim_verify_inner() {
+    cat <<'EOS'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y --no-install-recommends \
+  gcc python3-dev libffi-dev libkrb5-dev \
+  libcairo2 libpango-1.0-0 libpangoft2-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info \
+  >/dev/null
+rm -rf /var/lib/apt/lists/*
+pip install --no-cache-dir --dry-run --no-index --find-links /wheels -r /req.txt
+EOS
 }
 
 # Check prerequisites
@@ -165,6 +242,9 @@ copy_deployment_content() {
     cp "${PROJECT_ROOT}/scripts/offline_install.sh" "${FULL_PACKAGE_DIR}/scripts/" 2>/dev/null || warning "offline_install.sh not found (will be created)"
     cp "${PROJECT_ROOT}/scripts/offline_upgrade.sh" "${FULL_PACKAGE_DIR}/scripts/" 2>/dev/null || warning "offline_upgrade.sh not found"
     cp "${PROJECT_ROOT}/scripts/upgrade.sh" "${FULL_PACKAGE_DIR}/scripts/" 2>/dev/null || warning "upgrade.sh not found"
+    if [ -f "${PROJECT_ROOT}/scripts/export_package_from_production.sh" ]; then
+        cp "${PROJECT_ROOT}/scripts/export_package_from_production.sh" "${FULL_PACKAGE_DIR}/scripts/" || warning "Failed to copy export_package_from_production.sh"
+    fi
     if [ -f "${PROJECT_ROOT}/scripts/version.py" ]; then
         cp "${PROJECT_ROOT}/scripts/version.py" "${FULL_PACKAGE_DIR}/scripts/" || warning "Failed to copy version.py"
     fi
@@ -183,38 +263,6 @@ copy_deployment_content() {
     fi
     if [ -f "${PROJECT_ROOT}/backup/online_restore.sh" ]; then
         cp "${PROJECT_ROOT}/backup/online_restore.sh" "${FULL_PACKAGE_DIR}/backup/" || warning "Failed to copy online_restore.sh"
-    fi
-    if [ -f "${PROJECT_ROOT}/backup/README.md" ]; then
-        cp "${PROJECT_ROOT}/backup/README.md" "${FULL_PACKAGE_DIR}/backup/" || warning "Failed to copy backup/README.md"
-    fi
-    
-    # Copy documentation
-    log "  → Documentation..."
-    if [ -f "${PROJECT_ROOT}/README.md" ]; then
-        cp "${PROJECT_ROOT}/README.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy README.md"
-    fi
-    if [ -f "${PROJECT_ROOT}/md-documents/INSTALLATION.md" ]; then
-        cp "${PROJECT_ROOT}/md-documents/INSTALLATION.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy INSTALLATION.md"
-    fi
-    if [ -f "${PROJECT_ROOT}/md-documents/SETUP.md" ]; then
-        cp "${PROJECT_ROOT}/md-documents/SETUP.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy SETUP.md"
-    fi
-    if [ -f "${PROJECT_ROOT}/md-documents/PRODUCTION_DEPLOYMENT.md" ]; then
-        cp "${PROJECT_ROOT}/md-documents/PRODUCTION_DEPLOYMENT.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy PRODUCTION_DEPLOYMENT.md"
-    fi
-    if [ -f "${PROJECT_ROOT}/CHANGELOG.md" ]; then
-        cp "${PROJECT_ROOT}/CHANGELOG.md" "${FULL_PACKAGE_DIR}/" || warning "Failed to copy CHANGELOG.md"
-    fi
-    
-    # Copy docs directory (user documentation only)
-    if [ -d "${PROJECT_ROOT}/docs" ]; then
-        log "  → docs/"
-        mkdir -p "${FULL_PACKAGE_DIR}/docs"
-        find "${PROJECT_ROOT}/docs" -type f \( -name "*.md" -o -name "*.txt" \) \
-            ! -name "cursor_*.md" \
-            ! -name "LICENSE_TEST_SCENARIO.md" \
-            ! -name "phase5_*.md" \
-            -exec cp --parents {} "${FULL_PACKAGE_DIR}/" \; 2>/dev/null || true
     fi
     
     # Copy .gitignore
@@ -319,6 +367,26 @@ export_docker_images() {
         error "No Docker images were pulled successfully"
     fi
     
+    # Include pre-built application images (same tag as offline_install / DATACOP_IMAGE_TAG)
+    if [ -f "${OFFLINE_DEPS_DIR}/docker-images/.prebuilt_app_images" ]; then
+        local app_images=(
+            "${APP_IMAGE_REGISTRY}/fastapi-backend:${DATACOP_IMAGE_TAG_EFFECTIVE}"
+            "${APP_IMAGE_REGISTRY}/react-frontend:${DATACOP_IMAGE_TAG_EFFECTIVE}"
+            "${APP_IMAGE_REGISTRY}/celery-worker:${DATACOP_IMAGE_TAG_EFFECTIVE}"
+            "${APP_IMAGE_REGISTRY}/celery-beat:${DATACOP_IMAGE_TAG_EFFECTIVE}"
+        )
+        log "  → Adding pre-built application images to export..."
+        for img in "${app_images[@]}"; do
+            if docker image inspect "${img}" &>/dev/null; then
+                pulled_images+=("${img}")
+                echo "${img}" >> "${image_file}"
+                success "Will save ${img}"
+            else
+                error "Pre-built image missing locally: ${img}. Run prebuild step successfully before export."
+            fi
+        done
+    fi
+    
     log "  → Saving ${#pulled_images[@]} images to tar archive..."
     if timeout_cmd docker save "${pulled_images[@]}" -o "${OFFLINE_DEPS_DIR}/docker-images/docker-images.tar"; then
         # Get size
@@ -330,137 +398,336 @@ export_docker_images() {
     fi
 }
 
-# Download Python packages
+# Extract PKG==VER specs from pip stderr/log (failed resolution lines)
+_extract_failed_pip_specs_from_log() {
+    local log_file="${1:?}"
+    command -v python3 >/dev/null 2>&1 || return 0
+    python3 - "$log_file" <<'PY'
+import re, sys
+path = sys.argv[1]
+try:
+    text = open(path, encoding="utf-8", errors="ignore").read()
+except OSError:
+    sys.exit(0)
+specs = set()
+for pat in (
+    r"Could not find a version that satisfies the requirement ([^\s;]+)",
+    r"No matching distribution found for ([^\s]+)",
+):
+    for m in re.finditer(pat, text):
+        s = m.group(1).strip().strip("'\"")
+        if s and "==" in s:
+            specs.add(s)
+print("\n".join(sorted(specs)))
+PY
+}
+
+# Retry missing wheels using python:3.11-slim (same idea as pip inside backend image)
+repair_missing_python_wheels() {
+    local download_log="${1:?}"
+    local abs_root="${2:?}"
+    local abs_out="${3:?}"
+    local py_img="${4:-python:3.11-slim}"
+
+    abs_root="$(cd "${abs_root}" 2>/dev/null && pwd)" || abs_root="${2:?}"
+    abs_out="$(cd "${abs_out}" 2>/dev/null && pwd)" || abs_out="${3:?}"
+
+    [ "${OFFLINE_AUTO_REPAIR_MISSING:-1}" = "1" ] || return 1
+    command -v docker >/dev/null 2>&1 || return 1
+    docker info >/dev/null 2>&1 || return 1
+    if ! docker image inspect "${py_img}" &>/dev/null; then
+        docker pull "${py_img}" || return 1
+    fi
+
+    local specs
+    specs="$(_extract_failed_pip_specs_from_log "${download_log}")"
+
+    if [ -z "$(echo "${specs}" | tr -d '[:space:]')" ]; then
+        log "  → Repair: no parsed \"missing package\" lines — retry full requirements via ${py_img}..."
+        local _inner
+        _inner="$(_docker_slim_pip_download_inner full)"
+        # shellcheck disable=SC2086
+        set +e
+        timeout "${TIMEOUT}" docker run --rm \
+            ${DOCKER_PIP_DOWNLOAD_EXTRA_ARGS:-} \
+            -v "${abs_root}:/work:ro" \
+            -v "${abs_out}:/out" \
+            -w /work \
+            "${py_img}" \
+            bash -c "${_inner}" \
+            2>&1 | tee -a "${download_log}"
+        local _repair_full_rc=${PIPESTATUS[0]}
+        set -e
+        return "${_repair_full_rc}"
+    fi
+
+    log "  → Repair: downloading missing specs via ${py_img}..."
+    while IFS= read -r spec; do
+        [ -z "${spec// }" ] && continue
+        log "     → pip download ${spec}"
+        local _inner_spec
+        _inner_spec="$(_docker_slim_pip_download_inner spec)"
+        # shellcheck disable=SC2086
+        timeout "${TIMEOUT}" docker run --rm \
+            ${DOCKER_PIP_DOWNLOAD_EXTRA_ARGS:-} \
+            -v "${abs_root}:/work:ro" \
+            -v "${abs_out}:/out" \
+            -w /work \
+            -e PIP_SPEC="${spec}" \
+            "${py_img}" \
+            bash -c "${_inner_spec}" \
+            2>&1 | tee -a "${download_log}" || warning "Repair failed for: ${spec}"
+    done <<< "$(echo "${specs}")"
+    return 0
+}
+
+# Same workflow as scripts/export_package_from_production.sh when backend container is up
+try_export_missing_from_running_backend() {
+    local download_log="${1:?}"
+    local deps_dir="${2:?}"
+
+    [ "${OFFLINE_TRY_CONTAINER_EXPORT:-1}" = "1" ] || return 1
+
+    local SCRIPT_DIR
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local export_script="${SCRIPT_DIR}/export_package_from_production.sh"
+    [ -x "${export_script}" ] || return 1
+
+    local cnt="${OFFLINE_EXPORT_CONTAINER:-fastapi-backend}"
+    if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q "${cnt}"; then
+        warning "Running container '${cnt}' not found — skip export_package_from_production repair"
+        return 1
+    fi
+
+    local specs
+    specs="$(_extract_failed_pip_specs_from_log "${download_log}")"
+    if [ -z "$(echo "${specs}" | tr -d '[:space:]')" ]; then
+        return 1
+    fi
+
+    log "  → Repair: export from production container (${cnt}) via export_package_from_production.sh..."
+    while IFS= read -r spec; do
+        [ -z "${spec// }" ] && continue
+        local pkg ver
+        pkg="${spec%%==*}"
+        ver="${spec#*==}"
+        if [ -z "$ver" ]; then
+            warning "Skip unpinned spec: ${spec}"
+            continue
+        fi
+        log "     → export ${pkg} ${ver}"
+        # shellcheck disable=SC1090
+        "${export_script}" "${pkg}" "${ver}" "${cnt}" "${deps_dir}" 2>&1 | tee -a "${download_log}" || warning "export_package_from_production failed for ${pkg}==${ver}"
+    done <<< "$(echo "${specs}")"
+    return 0
+}
+
+# Ensure pip can resolve requirements.txt with --no-index using only the download directory (matches Docker build)
+verify_python_offline_closure() {
+    local download_log="${1:?}"
+    log "Verifying offline pip resolution (same as Docker OFFLINE_BUILD)..."
+    
+    if [ "${SKIP_OFFLINE_PIP_VERIFY:-0}" = "1" ]; then
+        warning "SKIP_OFFLINE_PIP_VERIFY=1 — skipping docker-based pip verify (not recommended for release packages)"
+        return 0
+    fi
+    
+    if ! docker info &>/dev/null; then
+        warning "Docker not available; skipping docker-based pip verify (ensure pip download succeeded)."
+        return 0
+    fi
+    
+    local py_img="python:3.11-slim"
+    if ! docker image inspect "${py_img}" &>/dev/null; then
+        log "  → Pulling ${py_img} for verification..."
+        docker pull "${py_img}" || warning "Could not pull ${py_img}; skipping verify"
+        if ! docker image inspect "${py_img}" &>/dev/null; then
+            return 0
+        fi
+    fi
+    
+    local abs_pkg abs_req
+    abs_pkg="$(cd "${OFFLINE_DEPS_DIR}/python-packages" && pwd)"
+    abs_req="$(pwd -P 2>/dev/null || pwd)/backend/requirements.txt"
+    if [ ! -f "${abs_req}" ]; then
+        error "requirements.txt not found at ${abs_req}"
+    fi
+    
+    local _verify_inner
+    _verify_inner="$(_docker_slim_verify_inner)"
+    set +e
+    # shellcheck disable=SC2086
+    docker run --rm \
+        ${DOCKER_PIP_DOWNLOAD_EXTRA_ARGS:-} \
+        -v "${abs_pkg}:/wheels:ro" \
+        -v "${abs_req}:/req.txt:ro" \
+        "${py_img}" \
+        bash -c "${_verify_inner}" \
+        2>&1 | tee -a "${download_log}"
+    local v=${PIPESTATUS[0]}
+    set -e
+    if [ $v -ne 0 ]; then
+        warning "Offline pip verify failed (dry-run in ${py_img} after apt: krb5/cairo like backend image)"
+        return 1
+    fi
+    success "Offline pip verify passed (dry-run in ${py_img} with krb5/weasyprint system libs)"
+    return 0
+}
+
+# Download Python packages (full dependency closure — no --no-deps)
+# Prefer Docker python:3.11-slim when available (matches backend); otherwise host pip (python3.11 -m pip, pip3, pip).
 download_python_packages() {
-    log "Downloading Python packages..."
+    log "Downloading Python packages (full dependency tree for offline pip install)..."
     
     if [ ! -f "backend/requirements.txt" ]; then
-        error "backend/requirements.txt not found"
+        error "backend/requirements.txt not found (run this script from the repository root, e.g. cd /datacop)"
     fi
-    
-    local pip_cmd
-    if command -v pip3 &> /dev/null; then
-        pip_cmd="pip3"
-    else
-        pip_cmd="pip"
-    fi
-    
-    log "  → Downloading packages from requirements.txt (Python 3.11, linux_x86_64)..."
     
     local download_log="${OFFLINE_DEPS_DIR}/python-packages/download.log"
     local failed_packages="${OFFLINE_DEPS_DIR}/python-packages/failed-packages.txt"
-    local temp_requirements="${OFFLINE_DEPS_DIR}/python-packages/requirements-temp.txt"
+    : > "${failed_packages}"
     
-    # First, try to download all packages with platform tags for Python 3.11
-    # Platform tags ensure packages are compatible with Python 3.11 in Docker image
-    # Note: --platform and --python-version require --no-deps or --only-binary=:all:
-    # We use --no-deps to avoid dependency conflicts, then install dependencies separately if needed
-    set +e  # Temporarily disable exit on error
-    timeout "${TIMEOUT}" "${pip_cmd}" download \
-        -r backend/requirements.txt \
-        -d "${OFFLINE_DEPS_DIR}/python-packages" \
-        --platform linux_x86_64 \
-        --python-version 3.11 \
-        --abi cp311 \
-        --no-deps \
-        2>&1 | tee "${download_log}"
-    local pip_exit_code=${PIPESTATUS[0]}  # Get exit code of timeout command (not tee)
-    set -e  # Re-enable exit on error
+    local abs_root
+    abs_root="$(pwd -P 2>/dev/null || pwd)"
+    local abs_out
+    abs_out="$(_abspath_dir "${OFFLINE_DEPS_DIR}/python-packages")"
     
-    # Check downloaded count
-    local downloaded_count=$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name "*.whl" -o -name "*.tar.gz" \) 2>/dev/null | wc -l | tr -d ' ')
+    local pip_exit_code=1
+    local py_img="python:3.11-slim"
     
-    # If no packages downloaded, try without platform constraints (fallback)
-    if [ "${downloaded_count}" -eq 0 ]; then
-        log "  → No packages downloaded with platform constraints, trying without constraints (fallback)..."
-        set +e
-        timeout "${TIMEOUT}" "${pip_cmd}" download \
-            -r backend/requirements.txt \
-            -d "${OFFLINE_DEPS_DIR}/python-packages" \
-            2>&1 | tee -a "${download_log}"
-        local pip_exit_code=${PIPESTATUS[0]}
-        set -e
-        downloaded_count=$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name "*.whl" -o -name "*.tar.gz" \) 2>/dev/null | wc -l | tr -d ' ')
-    fi
-    
-    # Check if any packages were downloaded
-    local downloaded_count=$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name "*.whl" -o -name "*.tar.gz" \) 2>/dev/null | wc -l | tr -d ' ')
-    
-    # Extract failed package names from log
-    grep -i "ERROR.*Could not find a version\|ERROR.*No matching distribution" "${download_log}" 2>/dev/null | \
-        grep -oP "(?<=requirement )([^,]+)" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sort -u > "${failed_packages}" 2>/dev/null || true
-    
-    # Also try to extract package name from error message directly
-    if [ ! -s "${failed_packages}" ]; then
-        grep -i "ERROR.*Could not find a version\|ERROR.*No matching distribution" "${download_log}" 2>/dev/null | \
-            grep -oP "[a-zA-Z0-9_-]+==[0-9.]+" | sort -u > "${failed_packages}" 2>/dev/null || true
-    fi
-    
-    # If no packages were downloaded and there are failed packages, try downloading without failed packages
-    if [ "${downloaded_count}" -eq 0 ] && [ -s "${failed_packages}" ]; then
-        warning "No packages downloaded due to failed packages. Trying to download without failed packages..."
-        
-        # Create temporary requirements file without failed packages
-        cp backend/requirements.txt "${temp_requirements}"
-        while read -r failed_pkg; do
-            # Remove failed package from requirements (handle both package==version and package formats)
-            sed -i "/^[^#]*${failed_pkg%%==*}/d" "${temp_requirements}" 2>/dev/null || true
-        done < "${failed_packages}"
-        
-        # Try downloading without failed packages (with platform tags and --no-deps)
-        set +e
-        timeout "${TIMEOUT}" "${pip_cmd}" download \
-            -r "${temp_requirements}" \
-            -d "${OFFLINE_DEPS_DIR}/python-packages" \
-            --platform linux_x86_64 \
-            --python-version 3.11 \
-            --abi cp311 \
-            --no-deps \
-            2>&1 | tee -a "${download_log}"
-        local retry_exit_code=${PIPESTATUS[0]}
-        set -e
-        
-        # If still no packages, try without platform constraints
-        downloaded_count=$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name "*.whl" -o -name "*.tar.gz" \) 2>/dev/null | wc -l | tr -d ' ')
-        if [ "${downloaded_count}" -eq 0 ]; then
-            log "  → Retrying without platform constraints..."
-            set +e
-            timeout "${TIMEOUT}" "${pip_cmd}" download \
-                -r "${temp_requirements}" \
-                -d "${OFFLINE_DEPS_DIR}/python-packages" \
-                2>&1 | tee -a "${download_log}"
-            retry_exit_code=${PIPESTATUS[0]}
-            set -e
+    set +e
+    if [ "${OFFLINE_PIP_USE_DOCKER:-1}" = "1" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        if ! docker image inspect "${py_img}" &>/dev/null; then
+            log "  → Pulling ${py_img} for pip download..."
+            docker pull "${py_img}" || warning "Could not pull ${py_img}"
         fi
-        
-        # Recheck downloaded count
-        downloaded_count=$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name "*.whl" -o -name "*.tar.gz" \) 2>/dev/null | wc -l | tr -d ' ')
-        
-        # Cleanup temp file
-        rm -f "${temp_requirements}"
-    fi
-    
-    if [ "${downloaded_count}" -gt 0 ]; then
-        if [ -s "${failed_packages}" ]; then
-            warning "Some Python packages failed to download, but ${downloaded_count} packages were downloaded successfully"
-            warning "Failed packages:"
-            cat "${failed_packages}" | while read -r pkg; do
-                warning "  - ${pkg}"
-            done
-            echo ""
-            info "These packages may need to be exported from production environment"
-            info "Use: ./scripts/export_package_from_production.sh PACKAGE_NAME VERSION"
-            info "See documentation in ${OFFLINE_DEPS_DIR}/README.md for manual export instructions"
+        if docker image inspect "${py_img}" &>/dev/null; then
+            log "  → pip download via Docker (${py_img}; apt installs krb5/cairo deps for gssapi & weasyprint, same as backend Dockerfile)..."
+            local _inner_dl
+            _inner_dl="$(_docker_slim_pip_download_inner full)"
+            # shellcheck disable=SC2086
+            timeout "${TIMEOUT}" docker run --rm \
+                ${DOCKER_PIP_DOWNLOAD_EXTRA_ARGS:-} \
+                -v "${abs_root}:/work:ro" \
+                -v "${abs_out}:/out" \
+                -w /work \
+                "${py_img}" \
+                bash -c "${_inner_dl}" \
+                2>&1 | tee "${download_log}"
+            pip_exit_code=${PIPESTATUS[0]}
         else
-            success "All Python packages downloaded successfully"
+            warning "Docker image ${py_img} not available after pull — try: docker pull ${py_img}"
         fi
-    else
-        error "No packages were downloaded. Please check your internet connection and requirements.txt"
+    elif [ "${OFFLINE_PIP_USE_DOCKER:-1}" = "1" ]; then
+        warning "Docker not usable (daemon or docker info failed). Falling back to host pip."
     fi
     
-    # Get size
-    local size=$(du -sh "${OFFLINE_DEPS_DIR}/python-packages" 2>/dev/null | cut -f1 || echo "0")
-    success "Python packages downloaded (${size}, ${downloaded_count} packages)"
+    if [ "${pip_exit_code}" -ne 0 ]; then
+        local pip_cmd=""
+        if command -v python3.11 >/dev/null 2>&1 && python3.11 -m pip --version >/dev/null 2>&1; then
+            pip_cmd="python3.11 -m pip"
+        elif command -v pip3 >/dev/null 2>&1; then
+            pip_cmd="pip3"
+        elif command -v pip >/dev/null 2>&1; then
+            pip_cmd="pip"
+        fi
+        if [ -n "${pip_cmd}" ]; then
+            log "  → pip download on host: ${pip_cmd}"
+            warning "Host pip may use a different Python than backend 3.11; binary wheels (e.g. psycopg2) should match Docker offline install. Prefer Docker when possible."
+            # shellcheck disable=SC2086
+            timeout "${TIMEOUT}" ${pip_cmd} download \
+                -r backend/requirements.txt \
+                -d "${abs_out}" \
+                2>&1 | tee "${download_log}"
+            pip_exit_code=${PIPESTATUS[0]}
+        else
+            error "pip download failed and no host pip found (install pip3 or python3.11-pip, or use Docker with ${py_img})"
+        fi
+    fi
+    set -e
+    
+    if [ "${pip_exit_code}" -ne 0 ]; then
+        error "pip download failed (exit ${pip_exit_code}). See ${download_log}"
+    fi
+    
+    local downloaded_count
+    downloaded_count=$(find "${OFFLINE_DEPS_DIR}/python-packages" -maxdepth 1 -type f \( -name "*.whl" -o -name "*.tar.gz" \) 2>/dev/null | wc -l | tr -d ' ')
+    if [ "${downloaded_count}" -eq 0 ]; then
+        error "No wheel/sdist files in python-packages after pip download"
+    fi
+    
+    success "Python wheels downloaded (${downloaded_count} files). Verifying offline install closure..."
+    
+    local vrf=0
+    verify_python_offline_closure "${download_log}" || vrf=$?
+    
+    if [ "${vrf}" -ne 0 ] && [ "${OFFLINE_AUTO_REPAIR_MISSING:-1}" = "1" ]; then
+        log "Offline verify failed — attempting repair via ${py_img} (fills gaps e.g. weasyprint when host pip cannot resolve)..."
+        repair_missing_python_wheels "${download_log}" "${abs_root}" "${abs_out}" "${py_img}" || true
+        vrf=0
+        verify_python_offline_closure "${download_log}" || vrf=$?
+    fi
+    
+    if [ "${vrf}" -ne 0 ] && [ "${OFFLINE_TRY_CONTAINER_EXPORT:-1}" = "1" ]; then
+        log "Offline verify still failing — attempting export_package_from_production.sh (needs running ${OFFLINE_EXPORT_CONTAINER:-fastapi-backend})..."
+        try_export_missing_from_running_backend "${download_log}" "${OFFLINE_DEPS_DIR}" || true
+        vrf=0
+        verify_python_offline_closure "${download_log}" || vrf=$?
+    fi
+    
+    if [ "${vrf}" -ne 0 ]; then
+        error "Offline pip verify failed after repair attempts. See ${download_log}"
+    fi
+    
+    local size
+    size=$(du -sh "${OFFLINE_DEPS_DIR}/python-packages" 2>/dev/null | cut -f1 || echo "0")
+    success "Python packages ready (${size})"
+}
+
+# Copy pip/npm caches into the staged package tree for docker compose build
+prepare_package_build_caches() {
+    log "Staging backend/.pip-cache and frontend/.npm-cache inside package directory..."
+    mkdir -p "${FULL_PACKAGE_DIR}/backend/.pip-cache"
+    mkdir -p "${FULL_PACKAGE_DIR}/frontend/.npm-cache"
+    rm -rf "${FULL_PACKAGE_DIR}/backend/.pip-cache"/*
+    rm -rf "${FULL_PACKAGE_DIR}/frontend/.npm-cache/node_modules"
+    
+    if ! cp -r "${OFFLINE_DEPS_DIR}/python-packages"/* "${FULL_PACKAGE_DIR}/backend/.pip-cache/" 2>/dev/null; then
+        error "Failed to copy python-packages into ${FULL_PACKAGE_DIR}/backend/.pip-cache"
+    fi
+    if [ ! -d "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" ]; then
+        error "npm-packages/node_modules missing — npm download must run before prepare_package_build_caches"
+    fi
+    cp -r "${OFFLINE_DEPS_DIR}/npm-packages/node_modules" "${FULL_PACKAGE_DIR}/frontend/.npm-cache/" || error "Failed to copy node_modules"
+    success "Package build caches staged"
+}
+
+# Build application images on the packaging machine (has internet for APT during docker build)
+prebuild_application_images() {
+    if [ "${PREBUILD_OFFLINE_IMAGES}" != "1" ]; then
+        warning "PREBUILD_OFFLINE_IMAGES!=1 — skipping docker compose build; target host must build images (needs Debian/PyPI access during build) or use a machine with network for packaging."
+        rm -f "${FULL_PACKAGE_DIR}/docker-images/.prebuilt_app_images"
+        return 0
+    fi
+    
+    log "Pre-building application Docker images (${APP_IMAGE_REGISTRY}/*:${DATACOP_IMAGE_TAG_EFFECTIVE})..."
+    prepare_package_build_caches
+    
+    (
+        cd "${FULL_PACKAGE_DIR}"
+        export APP_BASE_DIR="$(pwd)"
+        export DATACOP_IMAGE_TAG="${DATACOP_IMAGE_TAG_EFFECTIVE}"
+        touch .env 2>/dev/null || true
+        
+        docker compose build \
+            --build-arg OFFLINE_BUILD=true \
+            --build-arg NPM_CACHE_DIR=".npm-cache" \
+            fastapi-backend react-frontend celery-worker celery-beat
+    ) || error "Pre-build of application images failed. Fix errors above, or set PREBUILD_OFFLINE_IMAGES=0 and build on a host with network."
+
+    mkdir -p "${FULL_PACKAGE_DIR}/docker-images"
+    echo "DATACOP_IMAGE_TAG=${DATACOP_IMAGE_TAG_EFFECTIVE}" > "${FULL_PACKAGE_DIR}/docker-images/.prebuilt_app_images"
+    success "Application images tagged: ${APP_IMAGE_REGISTRY}/fastapi-backend:${DATACOP_IMAGE_TAG_EFFECTIVE} (and react/celery variants)"
 }
 
 # Download npm packages
@@ -479,6 +746,8 @@ download_npm_packages() {
     
     # Create temporary directory for npm install (don't auto-cleanup on exit)
     local npm_temp_dir=$(mktemp -d)
+    local repo_root
+    repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
     # Note: We don't use trap EXIT here because we need to keep temp dir until copy is verified
     
     log "  → Installing packages to temporary directory..."
@@ -624,6 +893,7 @@ download_npm_packages() {
     # Use absolute dest_path for verification
     local abs_dest_path="${OFFLINE_DEPS_DIR}/npm-packages/node_modules"
     if [ -d "${abs_dest_path}" ] && [ "$(ls -A "${abs_dest_path}" 2>/dev/null)" ]; then
+        cd "${repo_root}" || error "Cannot cd to repository root before removing npm temp dir"
         rm -rf "${npm_temp_dir}" 2>/dev/null || true
         log "  → Temp directory cleaned up"
     else
@@ -637,6 +907,7 @@ download_npm_packages() {
         warning "npm packages size is 0, checking directory..."
         ls -la "${OFFLINE_DEPS_DIR}/npm-packages/" 2>/dev/null | head -5 || true
     fi
+    cd "${repo_root}" || error "Cannot cd to repository root after npm download"
     success "npm packages downloaded (${size})"
 }
 
@@ -745,7 +1016,6 @@ This package contains **everything** needed for offline installation of DttAdvan
 - \`docker/\`: Docker configurations
 - \`scripts/\`: Installation scripts (install.sh, offline_install.sh)
 - \`docker-compose.yml\`: Docker Compose configuration
-- \`docs/\`: Documentation
 
 ### Dependencies
 - \`docker-images/\`: Docker images (exported as tar archive)
@@ -769,10 +1039,10 @@ ${failed_packages_info}
 
 That's it! The script will:
 - Create .env file (via install.sh)
-- Load Docker images
-- Prepare Python and npm packages
+- Load Docker images (base images + **pre-built** \`dttadvance/*\` application images when the package was built with default settings)
+- Prepare Python and npm packages (for optional local rebuilds)
 - Prepare binaries dir
-- Build Docker images (offline)
+- Skip \`docker compose build\` on the target when pre-built images are present (true air-gap: no apt/pip during install)
 - Start containers
 
 ## Manual Package Export from Production
@@ -786,6 +1056,11 @@ If some packages failed to download, you can export them from your production en
 # Example:
 ./scripts/export_package_from_production.sh weasyprint 67.0 fastapi-backend
 \`\`\`
+
+## Packaging options (on the build machine)
+
+- **Default:** \`PREBUILD_OFFLINE_IMAGES=1\` runs \`docker compose build\` and saves \`dttadvance/*\` images into \`docker-images.tar\` — recommended for **air-gapped** installs (no Debian/apt or PyPI on the target during install).
+- **Skip pre-build:** \`PREBUILD_OFFLINE_IMAGES=0 ./scripts/create_offline_dependencies.sh ...\` produces smaller scripts-only workflow; the target must run \`docker compose build\` (needs Debian mirrors / reliable pip cache).
 
 ## Version
 
@@ -808,6 +1083,10 @@ main() {
     log "Timeout: ${TIMEOUT} seconds"
     echo ""
     
+    local SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    cd "${PROJECT_ROOT}" || error "Cannot cd to ${PROJECT_ROOT}"
+    
     # Check prerequisites
     check_prerequisites
     
@@ -817,14 +1096,17 @@ main() {
     # Copy deployment content (code + scripts)
     copy_deployment_content
     
-    # Export Docker images
-    export_docker_images
-    
-    # Download Python packages
+    # Python wheels (full closure) — must run before pre-build / docker save
     download_python_packages
     
-    # Download npm packages
+    # npm packages for frontend offline copy step
     download_npm_packages
+    
+    # Build dttadvance/* images on this machine (recommended for air-gapped targets)
+    prebuild_application_images
+    
+    # Pull base images + save single tar (bases + pre-built app images)
+    export_docker_images
     
     # Binaries directory (legacy layout; no Trivy/Nuclei)
     prepare_binaries_dir
@@ -839,37 +1121,13 @@ main() {
     echo ""
     success "Complete offline package created successfully!"
     log "Package location: ${OUTPUT_DIR}/${PACKAGE_NAME}-offline-full.tar.gz"
-    log "Package contains: Code + Scripts + Docker Images + Python Packages + npm Packages"
+    log "Package contains: Code + Scripts + Docker Images + Python Packages + npm Packages (+ pre-built ${APP_IMAGE_REGISTRY}/* images when enabled)"
     echo ""
     
-    # Check for failed packages and warn
-    if [ -f "${OFFLINE_DEPS_DIR}/python-packages/failed-packages.txt" ] && [ -s "${OFFLINE_DEPS_DIR}/python-packages/failed-packages.txt" ]; then
-        warning "Some packages failed to download!"
-        echo ""
-        info "Failed packages:"
-        cat "${OFFLINE_DEPS_DIR}/python-packages/failed-packages.txt" | while read -r pkg; do
-            info "  - ${pkg}"
-        done
-        echo ""
-        info "To fix: Export these packages from production environment"
-        info "Use: ./scripts/export_package_from_production.sh PACKAGE_NAME VERSION"
-        info "Example: ./scripts/export_package_from_production.sh weasyprint 67.0"
-        info "See ${FULL_PACKAGE_DIR}/README.md for detailed instructions"
-        echo ""
-    fi
-    
     info "Next steps:"
-    if [ -f "${OFFLINE_DEPS_DIR}/python-packages/failed-packages.txt" ] && [ -s "${OFFLINE_DEPS_DIR}/python-packages/failed-packages.txt" ]; then
-        info "1. Export missing packages from production (see above)"
-        info "2. Recreate package if needed: ./scripts/create_offline_dependencies.sh ${VERSION}"
-        info "3. Transfer the package to the target server (USB, network, etc.)"
-        info "4. Extract: tar -xzf ${PACKAGE_NAME}-offline-full.tar.gz"
-        info "5. Run: cd ${PACKAGE_NAME}-offline-full && ./scripts/offline_install.sh"
-    else
-        info "1. Transfer the package to the target server (USB, network, etc.)"
-        info "2. Extract: tar -xzf ${PACKAGE_NAME}-offline-full.tar.gz"
-        info "3. Run: cd ${PACKAGE_NAME}-offline-full && ./scripts/offline_install.sh"
-    fi
+    info "1. Transfer: ${OUTPUT_DIR}/${PACKAGE_NAME}-offline-full.tar.gz"
+    info "2. Extract and run: cd ${PACKAGE_NAME}-offline-full && ./scripts/offline_install.sh"
+    info "   (Package includes pre-built ${APP_IMAGE_REGISTRY}/* images when PREBUILD_OFFLINE_IMAGES=1 — default)"
 }
 
 # Run main
