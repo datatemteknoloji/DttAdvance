@@ -36,6 +36,11 @@ import {
   BulkImportResult,
 } from '../../services/backupApi';
 
+/** UI label only; API still uses internal names (e.g. datacop_db). */
+function getBackupDbDisplayName(internalDbName: string): string {
+  return internalDbName === 'datacop_db' ? 'main_db' : internalDbName;
+}
+
 const BackupSection: React.FC = () => {
   const { t, language } = useLanguage();
   const theme = useTheme();
@@ -103,7 +108,7 @@ const BackupSection: React.FC = () => {
       setProgress(100);
       setMessage({
         type: 'success',
-        text: t('backup.exportSuccess', { db: dbName }),
+        text: t('backup.exportSuccess', { db: getBackupDbDisplayName(dbName) }),
       });
     } catch (error: any) {
       setMessage({
@@ -222,7 +227,8 @@ const BackupSection: React.FC = () => {
     let attempts = 0;
     const maxAttempts = 360; // 30 dakika (5 saniye aralıkla)
     const pollInterval = 5000; // 5 saniye
-    
+    const displayDb = getBackupDbDisplayName(dbName);
+
     const poll = async () => {
       try {
         const status = await getImportStatus(taskId);
@@ -248,20 +254,20 @@ const BackupSection: React.FC = () => {
           if (nonCriticalErrors.length > 0 && errorCount === 0) {
             // Sadece kritik olmayan hatalar varsa
             message = t('backup.importSuccessWithNonCriticalErrors', { 
-              db: dbName, 
+              db: displayDb, 
               count: nonCriticalErrors.length 
-            }) || `Database import completed: ${dbName}. Note: ${nonCriticalErrors.length} non-critical errors (PostgreSQL version difference, data imported)`;
+            }) || `Database import completed: ${displayDb}. Note: ${nonCriticalErrors.length} non-critical errors (PostgreSQL version difference, data imported)`;
             notificationType = 'info';
           } else if (errorCount > 0) {
             // Kritik hatalar varsa
             message = t('backup.importSuccessWithErrors', { 
-              db: dbName, 
+              db: displayDb, 
               count: errorCount 
-            }) || `Import completed with ${errorCount} errors: ${dbName}`;
+            }) || `Import completed with ${errorCount} errors: ${displayDb}`;
             notificationType = 'warning';
           } else {
             // Tamamen başarılı
-            message = t('backup.importSuccess', { db: dbName }) || `Database import completed: ${dbName}`;
+            message = t('backup.importSuccess', { db: displayDb }) || `Database import completed: ${displayDb}`;
             notificationType = 'success';
           }
           
@@ -283,7 +289,7 @@ const BackupSection: React.FC = () => {
         }
         
         if (status.status === 'error') {
-          const errorMessage = status.message || t('backup.importError') || `Import failed: ${dbName}`;
+          const errorMessage = status.message || t('backup.importError') || `Import failed: ${displayDb}`;
           setMessage({ type: 'error', text: errorMessage });
           addNotification(errorMessage, 'error');
           setImporting(false);
@@ -297,7 +303,7 @@ const BackupSection: React.FC = () => {
           setTimeout(poll, pollInterval);
         } else {
           // Timeout
-          const timeoutMsg = t('backup.importTimeout', { db: dbName }) || `Import timeout: ${dbName}`;
+          const timeoutMsg = t('backup.importTimeout', { db: displayDb }) || `Import timeout: ${displayDb}`;
           setMessage({ type: 'error', text: timeoutMsg });
           updateProgress(importId, { status: 'error', progress: 100, message: timeoutMsg });
           setImporting(false);
@@ -309,7 +315,7 @@ const BackupSection: React.FC = () => {
         if (attempts < maxAttempts) {
           setTimeout(poll, pollInterval);
         } else {
-          const errorMessage = t('backup.importError') || `Import failed: ${dbName}`;
+          const errorMessage = t('backup.importError') || `Import failed: ${displayDb}`;
           setMessage({ type: 'error', text: errorMessage });
           updateProgress(importId, { status: 'error', progress: 100, message: errorMessage });
           setImporting(false);
@@ -331,6 +337,8 @@ const BackupSection: React.FC = () => {
       return;
     }
 
+    const displayDb = getBackupDbDisplayName(dbName);
+
     // Import ID oluştur
     const importId = `import-${dbName}-${Date.now()}`;
     
@@ -339,12 +347,12 @@ const BackupSection: React.FC = () => {
       setProgress(5);
       setMessage({
         type: 'info',
-        text: t('backup.importStarting', { db: dbName }) || `Importing ${dbName}...`,
+        text: t('backup.importStarting', { db: displayDb }) || `Importing ${displayDb}...`,
       });
 
       // Import başladı - context'e ekle
       addImport(importId, {
-        dbName,
+        dbName: displayDb,
         filename: importFile.name,
         importId,
         startTime: Date.now(),
@@ -353,12 +361,12 @@ const BackupSection: React.FC = () => {
       updateProgress(importId, {
         status: 'importing',
         progress: 5,
-        message: `Uploading ${dbName}...`,
+        message: `Uploading ${displayDb}...`,
       });
 
       // Import başladı notification
       addNotification(
-        t('backup.importStarted', { db: dbName }) || `Database import started: ${dbName}`,
+        t('backup.importStarted', { db: displayDb }) || `Database import started: ${displayDb}`,
         'info'
       );
 
@@ -369,12 +377,12 @@ const BackupSection: React.FC = () => {
         // Async mode: Polling ile durumu takip et
         setMessage({
           type: 'info',
-          text: t('backup.importQueued', { db: dbName }) || `Import queued: ${dbName}`,
+          text: t('backup.importQueued', { db: displayDb }) || `Import queued: ${displayDb}`,
         });
         updateProgress(importId, {
           status: 'importing',
           progress: 10,
-          message: `Import queued: ${dbName}`,
+          message: `Import queued: ${displayDb}`,
         });
         
         // Polling başlat
@@ -398,20 +406,20 @@ const BackupSection: React.FC = () => {
         if (nonCriticalErrors.length > 0 && errorCount === 0) {
           // Sadece kritik olmayan hatalar varsa
           message = t('backup.importSuccessWithNonCriticalErrors', { 
-            db: dbName, 
+            db: displayDb, 
             count: nonCriticalErrors.length 
-          }) || `Database import completed: ${dbName}. Note: ${nonCriticalErrors.length} non-critical errors (PostgreSQL version difference, data imported)`;
+          }) || `Database import completed: ${displayDb}. Note: ${nonCriticalErrors.length} non-critical errors (PostgreSQL version difference, data imported)`;
           notificationType = 'info';
         } else if (errorCount > 0) {
           // Kritik hatalar varsa
           message = t('backup.importSuccessWithErrors', { 
-            db: dbName, 
+            db: displayDb, 
             count: errorCount 
-          }) || `Import completed with ${errorCount} errors: ${dbName}`;
+          }) || `Import completed with ${errorCount} errors: ${displayDb}`;
           notificationType = 'warning';
         } else {
           // Tamamen başarılı
-          message = t('backup.importSuccess', { db: dbName }) || `Database import completed: ${dbName}`;
+          message = t('backup.importSuccess', { db: displayDb }) || `Database import completed: ${displayDb}`;
           notificationType = 'success';
         }
         
@@ -435,7 +443,7 @@ const BackupSection: React.FC = () => {
         }, 3000);
       } else {
         setProgress(100);
-        const errorMessage = result.message || t('backup.importError') || `Import failed: ${dbName}`;
+        const errorMessage = result.message || t('backup.importError') || `Import failed: ${displayDb}`;
         setMessage({ type: 'error', text: errorMessage });
         updateProgress(importId, { status: 'error', progress: 100, message: errorMessage });
         addNotification(errorMessage, 'error');
@@ -447,7 +455,7 @@ const BackupSection: React.FC = () => {
       }
     } catch (error: any) {
       setProgress(100);
-      const errorMessage = error.response?.data?.detail || t('backup.importError') || `Import failed: ${dbName}`;
+      const errorMessage = error.response?.data?.detail || t('backup.importError') || `Import failed: ${displayDb}`;
       
       setMessage({
         type: 'error',
@@ -630,7 +638,7 @@ const BackupSection: React.FC = () => {
                 }
                 label={
                   <Box>
-                    <Typography variant="body1">{db.name}</Typography>
+                    <Typography variant="body1">{getBackupDbDisplayName(db.name)}</Typography>
                     <Typography variant="body2" color="text.secondary">
                       {db.description}
                     </Typography>
@@ -707,7 +715,7 @@ const BackupSection: React.FC = () => {
             <ListItem key={db.name} sx={{ px: 0, flexDirection: 'column', alignItems: 'stretch', mb: 2 }}>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
                 <Box sx={{ flex: 1 }}>
-                  <Typography variant="body1">{db.name}</Typography>
+                  <Typography variant="body1">{getBackupDbDisplayName(db.name)}</Typography>
                   <Typography variant="body2" color="text.secondary">
                     {db.description}
                   </Typography>
