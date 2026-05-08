@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../services/auth';
 import {
-  Container,
   Paper,
   TextField,
   Button,
@@ -16,11 +15,17 @@ import {
   ListItemText,
   Chip,
   CircularProgress,
+  InputAdornment,
+  useMediaQuery,
 } from '@mui/material';
+import { useTheme as useMuiTheme } from '@mui/material/styles';
 import {
   Brightness4 as DarkModeIcon,
   Brightness7 as LightModeIcon,
   SettingsBrightness as SystemModeIcon,
+  PersonOutline as PersonIcon,
+  LockOutlined as LockIcon,
+  ShieldOutlined as ShieldIcon,
 } from '@mui/icons-material';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -652,36 +657,36 @@ const LoginPage: React.FC = () => {
   }
 
   const isDark = actualMode === 'dark';
+  const muiTheme = useMuiTheme();
+  const isDesktop = useMediaQuery(muiTheme.breakpoints.up('md'));
+  const bgImage = isDark ? '/assets/kocsistem-dark.png' : '/assets/kocsistem-light.png';
+  const fallbackBg = '/assets/background.png';
 
   return (
-    <Box 
-      sx={{ 
-        position: 'relative', 
+    <Box
+      sx={{
+        position: 'relative',
         minHeight: '100vh',
         overflow: 'hidden',
+        backgroundColor: isDark ? '#0a0e1a' : '#e8eef5',
         '&::before': {
           content: '""',
           position: 'fixed',
-          top: 0,
-          left: 0,
-          width: '120%',
-          height: '120%',
-          backgroundImage: 'url(/assets/background.png)',
+          top: '-5%',
+          left: '-5%',
+          width: '110%',
+          height: '110%',
+          backgroundImage: `url(${bgImage}), url(${fallbackBg})`,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
           backgroundRepeat: 'no-repeat',
           zIndex: 0,
-          opacity: isDark ? 0.4 : 0.85,
-          animation: 'backgroundMove 15s ease-out forwards',
+          opacity: isDark ? 0.55 : 0.7,
+          filter: 'blur(8px) saturate(1.05)',
+          animation: 'backgroundMove 18s ease-out forwards',
           '@keyframes backgroundMove': {
-            '0%': {
-              transform: 'scale(1) translate(0, 0)',
-              opacity: isDark ? 0.4 : 0.85,
-            },
-            '100%': {
-              transform: 'scale(1.1) translate(-5%, -3%)',
-              opacity: isDark ? 0.35 : 0.75,
-            },
+            '0%':   { transform: 'scale(1.04) translate(0, 0)' },
+            '100%': { transform: 'scale(1.10) translate(-2%, -1.5%)' },
           },
         },
         '&::after': {
@@ -691,9 +696,9 @@ const LoginPage: React.FC = () => {
           left: 0,
           width: '100%',
           height: '100%',
-          background: isDark 
-            ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.5) 0%, rgba(0, 0, 0, 0.7) 100%)'
-            : 'linear-gradient(135deg, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.3) 100%)',
+          background: isDark
+            ? 'linear-gradient(135deg, rgba(8, 14, 28, 0.62) 0%, rgba(8, 14, 28, 0.88) 100%)'
+            : 'linear-gradient(135deg, rgba(15, 30, 60, 0.35) 0%, rgba(15, 30, 60, 0.55) 100%)',
           zIndex: 1,
           pointerEvents: 'none',
         },
@@ -790,114 +795,267 @@ const LoginPage: React.FC = () => {
         </Menu>
       </Box>
 
-      <Container maxWidth="xs" sx={{ position: 'relative', zIndex: 2 }}>
+      <Box
+        sx={{
+          position: 'relative',
+          zIndex: 2,
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          px: { xs: 2, sm: 4, md: 6 },
+          py: { xs: 4, md: 0 },
+        }}
+      >
         <Box
           sx={{
             display: 'flex',
-            flexDirection: 'column',
+            flexDirection: { xs: 'column', md: 'row' },
             alignItems: 'center',
             justifyContent: 'center',
-            minHeight: '100vh',
+            gap: { xs: 4, md: 8 },
+            width: '100%',
+            maxWidth: 1100,
           }}
         >
-          <Paper 
-            elevation={0} 
-            sx={{ 
-              p: '30px',
-              width: '100%',
-              maxWidth: '440px',
-              maxHeight: '420px',
-              backgroundColor: isDark ? 'rgba(30, 30, 30, 0.95)' : 'rgba(252, 250, 247, 0.98)',
-              backdropFilter: 'blur(20px)',
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(240, 238, 235, 0.3)',
-              boxShadow: isDark 
-                ? '0 8px 32px rgba(0, 0, 0, 0.5)' 
-                : '0 12px 48px rgba(0, 0, 0, 0.06), 0 4px 16px rgba(0, 0, 0, 0.04)',
+          {/* Left brand panel */}
+          <Box
+            sx={{
+              flex: { xs: '0 0 auto', md: '1 1 0' },
+              maxWidth: { xs: '100%', md: 480 },
+              textAlign: { xs: 'center', md: 'left' },
+              color: isDark ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.95)',
+              textShadow: '0 2px 12px rgba(0,0,0,0.45)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: { xs: 'center', md: 'flex-start' },
+              gap: 1.5,
             }}
           >
-            <Typography variant="h4" component="h1" gutterBottom align="center" sx={{ mb: '18px' }}>
-              {appName}
-            </Typography>
-            <Typography variant="body2" color="text.secondary" align="center" sx={{ mb: 0, fontSize: '0.8rem' }}>
-              {t('login.subtitle')}
-            </Typography>
-
-            {error && (
-              <Alert severity="error" sx={{ mb: 2 }}>
-                {error}
-              </Alert>
-            )}
-
-            <form onSubmit={handleSubmit} style={{ marginTop: '18px' }}>
-              <TextField
-                fullWidth
-                label={t('login.username')}
-                variant="outlined"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                autoFocus
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1.5,
+                mb: { xs: 1, md: 2 },
+              }}
+            >
+              <Box
+                component="img"
+                src="/assets/datatem-logo.png"
+                alt="Brand"
+                onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
                 sx={{
-                  mb: '15px',
-                  '& .MuiOutlinedInput-root': {
-                    height: '46px',
-                    '& fieldset': {
-                      borderWidth: isDark ? '1px' : '0.8px',
-                      borderColor: isDark ? undefined : 'rgba(0, 0, 0, 0.15)',
-                    },
-                    '&:hover fieldset': {
-                      borderColor: isDark ? undefined : 'rgba(0, 0, 0, 0.25)',
-                    },
-                    '&.Mui-focused fieldset': {
-                      borderWidth: isDark ? '2px' : '1.2px',
-                      borderColor: isDark ? undefined : 'rgba(0, 0, 0, 0.4)',
-                    },
-                  },
+                  height: { xs: 40, md: 56 },
+                  width: 'auto',
+                  filter: isDark ? 'brightness(1.1)' : 'none',
                 }}
               />
-              <TextField
-                fullWidth
-                label={t('login.password')}
-                type="password"
-                variant="outlined"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
+            </Box>
+            <Typography
+              variant="h3"
+              component="h1"
+              sx={{
+                fontWeight: 700,
+                fontSize: { xs: '1.75rem', sm: '2.25rem', md: '2.5rem' },
+                lineHeight: 1.1,
+                letterSpacing: '-0.02em',
+              }}
+            >
+              {appName.split(' ')[0]}
+              <Box component="span" sx={{ fontWeight: 300, opacity: 0.85 }}>
+                {appName.includes(' ') ? ` ${appName.split(' ').slice(1).join(' ')}` : ''}
+              </Box>
+            </Typography>
+            {isDesktop && (
+              <Typography
+                variant="body1"
                 sx={{
-                  mb: '22px',
-                  '& .MuiOutlinedInput-root': {
-                    height: '46px',
-                    '& fieldset': {
-                      borderWidth: isDark ? '1px' : '0.8px',
-                      borderColor: isDark ? undefined : 'rgba(0, 0, 0, 0.15)',
-                    },
-                    '&:hover fieldset': {
-                      borderColor: isDark ? undefined : 'rgba(0, 0, 0, 0.25)',
-                    },
-                    '&.Mui-focused fieldset': {
-                      borderWidth: isDark ? '2px' : '1.2px',
-                      borderColor: isDark ? undefined : 'rgba(0, 0, 0, 0.4)',
-                    },
-                  },
-                }}
-              />
-              <Button
-                type="submit"
-                fullWidth
-                variant="contained"
-                color="primary"
-                disabled={loading}
-                sx={{ 
-                  height: '46px',
-                  mb: 0,
+                  maxWidth: 420,
+                  opacity: 0.85,
+                  fontSize: '1rem',
+                  lineHeight: 1.6,
+                  mt: 0.5,
                 }}
               >
-                {loading ? <CircularProgress size={24} /> : t('login.submit')}
-              </Button>
-            </form>
-          </Paper>
+                {t('login.tagline')}
+              </Typography>
+            )}
+            {isDesktop && (
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1,
+                  mt: 2,
+                  opacity: 0.85,
+                }}
+              >
+                <ShieldIcon fontSize="small" />
+                <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                  {t('login.values')}
+                </Typography>
+              </Box>
+            )}
+          </Box>
+
+          {/* Right form panel */}
+          <Box
+            sx={{
+              flex: { xs: '0 0 auto', md: '0 0 420px' },
+              width: '100%',
+              maxWidth: 420,
+            }}
+          >
+            <Paper
+              elevation={0}
+              sx={{
+                p: { xs: 3, sm: 4 },
+                borderRadius: 3,
+                backgroundColor: isDark
+                  ? 'rgba(20, 26, 42, 0.72)'
+                  : 'rgba(255, 255, 255, 0.88)',
+                backdropFilter: 'blur(22px)',
+                WebkitBackdropFilter: 'blur(22px)',
+                border: isDark
+                  ? '1px solid rgba(255, 255, 255, 0.08)'
+                  : '1px solid rgba(255, 255, 255, 0.6)',
+                boxShadow: isDark
+                  ? '0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255,255,255,0.04) inset'
+                  : '0 24px 64px rgba(15, 30, 60, 0.18), 0 0 0 1px rgba(255,255,255,0.4) inset',
+              }}
+            >
+              <Typography
+                variant="h5"
+                component="h2"
+                align="center"
+                sx={{
+                  fontWeight: 600,
+                  letterSpacing: '-0.01em',
+                  mb: 0.5,
+                  color: isDark ? 'rgba(255,255,255,0.95)' : 'inherit',
+                }}
+              >
+                {appName}
+              </Typography>
+              <Typography
+                variant="body2"
+                align="center"
+                sx={{
+                  mb: 3,
+                  fontSize: '0.85rem',
+                  color: isDark ? 'rgba(255,255,255,0.65)' : 'text.secondary',
+                }}
+              >
+                {t('login.subtitle')}
+              </Typography>
+
+              {error && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  {error}
+                </Alert>
+              )}
+
+              <form onSubmit={handleSubmit}>
+                <TextField
+                  fullWidth
+                  label={t('login.username')}
+                  variant="outlined"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  autoFocus
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <PersonIcon fontSize="small" sx={{ opacity: 0.7 }} />
+                      </InputAdornment>
+                    ),
+                  }}
+                  sx={{
+                    mb: 2,
+                    '& .MuiOutlinedInput-root': {
+                      height: 48,
+                      borderRadius: 2,
+                      backgroundColor: isDark
+                        ? 'rgba(255,255,255,0.04)'
+                        : 'rgba(255,255,255,0.6)',
+                      '& fieldset': {
+                        borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,30,60,0.12)',
+                      },
+                      '&:hover fieldset': {
+                        borderColor: isDark ? 'rgba(255,255,255,0.25)' : 'rgba(15,30,60,0.25)',
+                      },
+                      '&.Mui-focused fieldset': {
+                        borderWidth: 1.5,
+                      },
+                    },
+                  }}
+                />
+                <TextField
+                  fullWidth
+                  label={t('login.password')}
+                  type="password"
+                  variant="outlined"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <LockIcon fontSize="small" sx={{ opacity: 0.7 }} />
+                      </InputAdornment>
+                    ),
+                  }}
+                  sx={{
+                    mb: 3,
+                    '& .MuiOutlinedInput-root': {
+                      height: 48,
+                      borderRadius: 2,
+                      backgroundColor: isDark
+                        ? 'rgba(255,255,255,0.04)'
+                        : 'rgba(255,255,255,0.6)',
+                      '& fieldset': {
+                        borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,30,60,0.12)',
+                      },
+                      '&:hover fieldset': {
+                        borderColor: isDark ? 'rgba(255,255,255,0.25)' : 'rgba(15,30,60,0.25)',
+                      },
+                      '&.Mui-focused fieldset': {
+                        borderWidth: 1.5,
+                      },
+                    },
+                  }}
+                />
+                <Button
+                  type="submit"
+                  fullWidth
+                  variant="contained"
+                  color="primary"
+                  disabled={loading}
+                  sx={{
+                    height: 48,
+                    borderRadius: 2,
+                    fontWeight: 600,
+                    fontSize: '0.95rem',
+                    textTransform: 'none',
+                    boxShadow: isDark
+                      ? '0 8px 24px rgba(25, 118, 210, 0.45)'
+                      : '0 8px 24px rgba(25, 118, 210, 0.30)',
+                    '&:hover': {
+                      boxShadow: isDark
+                        ? '0 10px 28px rgba(25, 118, 210, 0.55)'
+                        : '0 10px 28px rgba(25, 118, 210, 0.4)',
+                    },
+                  }}
+                >
+                  {loading ? <CircularProgress size={22} sx={{ color: 'inherit' }} /> : t('login.submit')}
+                </Button>
+              </form>
+            </Paper>
+          </Box>
         </Box>
-      </Container>
+      </Box>
     </Box>
   );
 };

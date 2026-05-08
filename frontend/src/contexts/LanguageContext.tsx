@@ -768,6 +768,8 @@ const translations: Record<Language, Record<string, string>> = {
     'login.submit': 'Giriş Yap',
     'login.submitting': 'Giriş yapılıyor...',
     'login.error': 'Giriş başarısız',
+    'login.tagline': 'Dijital dönüşüm yolculuğunuzda güvenilir çözüm ortağınız.',
+    'login.values': 'Güvenli. Stabil. Yenilikçi.',
     
     // VM Performance
     'vmPerformance.title': 'VM Performance (VMware Metrics)',
@@ -1966,6 +1968,8 @@ const translations: Record<Language, Record<string, string>> = {
     'login.submit': 'Log In',
     'login.submitting': 'Logging in...',
     'login.error': 'Login failed',
+    'login.tagline': 'Your trusted partner on the digital transformation journey.',
+    'login.values': 'Secure. Stable. Innovative.',
     
     // VM Performance
     'vmPerformance.title': 'VM Performance (VMware Metrics)',
