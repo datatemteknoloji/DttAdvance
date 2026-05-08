@@ -258,7 +258,7 @@ const VMList: React.FC = () => {
   const vmRequestAbortRef = useRef<AbortController | null>(null);
   const lastVmRequestKeyRef = useRef<string>('');
   const nextCursorByPageRef = useRef<Record<number, string>>({});
-  const itemsPerPage = 50;
+  const [itemsPerPage, setItemsPerPage] = useState<number>(20);
   // Checkbox işaretli DEĞİLKEN sadece poweredOn VM'ler, işaretliyken tümü
   // Load from localStorage or default to false
   const [showAll, setShowAll] = useState(false);
@@ -505,6 +505,21 @@ const VMList: React.FC = () => {
         vmRequestAbortRef.current.abort();
       }
     };
+  }, []);
+
+  useEffect(() => {
+    const loadUserPreferences = async () => {
+      try {
+        const response = await api.get('/profile/me');
+        if (response.data?.items_per_page) {
+          setItemsPerPage(response.data.items_per_page);
+        }
+      } catch (error) {
+        console.error('Failed to load user preferences:', error);
+        setItemsPerPage(20);
+      }
+    };
+    loadUserPreferences();
   }, []);
 
   const fetchAnnouncements = useCallback(async () => {
@@ -1536,6 +1551,36 @@ const VMList: React.FC = () => {
               }}
             />
           </Box>
+          <TextField
+            type="number"
+            size="small"
+            label={t('vmList.itemsPerPage')}
+            value={itemsPerPage}
+            onChange={(e) => {
+              const value = parseInt(e.target.value);
+              if (!isNaN(value) && value >= 1 && value <= 1000) {
+                setItemsPerPage(value);
+              }
+            }}
+            onBlur={(e) => {
+              const value = parseInt(e.target.value);
+              if (!isNaN(value) && value >= 1 && value <= 1000) {
+                if (value !== itemsPerPage) {
+                  setItemsPerPage(value);
+                  setPage(1);
+                  api.put('/profile/preferences', {
+                    items_per_page: value,
+                  }).catch((error) => {
+                    console.error('Failed to update items_per_page preference:', error);
+                  });
+                }
+              } else {
+                e.target.value = itemsPerPage.toString();
+              }
+            }}
+            inputProps={{ min: 1, max: 1000, style: { width: '80px', textAlign: 'center' } }}
+            sx={{ ml: 1, width: '140px' }}
+          />
           <FormControlLabel
             control={
               <Checkbox
