@@ -84,6 +84,7 @@ import SnapshotProgressDialog from '../../components/SnapshotProgressDialog';
 import OSIcon from '../../components/OSIcon';
 import { websocketService } from '../../services/websocket';
 import VMContextMenu from '../../components/common/VMContextMenu';
+import { formatMemoryGB } from '../../utils/vmFormat';
 
 // Plotly grafikleri için require kullanıyoruz; default export'u almayı unutma
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1757,7 +1758,11 @@ const VMList: React.FC = () => {
                         {columnVisibility.ip_address && <TableCell align="center">{vm.ip_address || '-'}</TableCell>}
                         {columnVisibility.power_state && <TableCell align="center">{getPowerStateChip(vm.power_state)}</TableCell>}
                         {columnVisibility.cpu_count && <TableCell align="center">{vm.cpu_count}</TableCell>}
-                        {columnVisibility.memory_mb && <TableCell align="center">{vm.memory_mb}</TableCell>}
+                        {columnVisibility.memory_mb && (
+                          <Tooltip title={vm.memory_mb !== undefined && vm.memory_mb !== null ? `${vm.memory_mb} MB` : ''} placement="top" disableHoverListener={vm.memory_mb === undefined || vm.memory_mb === null}>
+                            <TableCell align="center">{formatMemoryGB(vm.memory_mb)}</TableCell>
+                          </Tooltip>
+                        )}
                         {columnVisibility.disk_total_gb && <TableCell align="center">{vm.disk_total_gb !== undefined && vm.disk_total_gb !== null ? vm.disk_total_gb : '-'}</TableCell>}
                         {columnVisibility.os_version && (
                           <TableCell align="center">

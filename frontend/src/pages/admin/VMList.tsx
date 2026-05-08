@@ -78,6 +78,7 @@ import { useSnapshotProgress } from '../../contexts/SnapshotProgressContext';
 import ExistingISOMountDialog from '../../components/ExistingISOMountDialog';
 import ISOUploadDialog from '../../components/ISOUploadDialog';
 import VMContextMenu from '../../components/common/VMContextMenu';
+import { formatMemoryGB } from '../../utils/vmFormat';
 import OSIcon from '../../components/OSIcon';
 import SnapshotDialog from '../../components/SnapshotDialog';
 // SnapshotProgressDialog kaldırıldı - snapshot'lar notification history'de takip ediliyor
@@ -295,7 +296,7 @@ const VMList: React.FC = () => {
   ], [t]);
 
   const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(() => {
-    // Default değerler
+    // Default değerler (ilk açılışta yeni kullanıcılar için)
     const defaults = {
       name: true,
       tags: true,
@@ -306,7 +307,7 @@ const VMList: React.FC = () => {
       memory_mb: true,
       disk_total_gb: true,
       os_version: true,
-      vm_tools_version: true,
+      vm_tools_version: false,
     };
     
     try {
@@ -1892,25 +1893,61 @@ const VMList: React.FC = () => {
                         )}
                         {columnVisibility.ip_address && <TableCell align="center">{vm.ip_address || '-'}</TableCell>}
                         {columnVisibility.tags && (
-                          <Tooltip title={tagsJoined} placement="top">
-                            <TableCell
-                              align="center"
-                              sx={{
-                                maxWidth: 240,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              <Typography variant="body2" component="span" noWrap display="block">
-                                {tagsJoined}
-                              </Typography>
-                            </TableCell>
-                          </Tooltip>
+                          <TableCell
+                            align="center"
+                            sx={{
+                              maxWidth: 240,
+                              overflow: 'hidden',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {tagLabels.length === 0 ? (
+                              '-'
+                            ) : (
+                              <Tooltip title={tagsJoined} placement="top">
+                                <Box sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center', maxWidth: '100%', verticalAlign: 'middle' }}>
+                                  {tagLabels.slice(0, 2).map((tagLabel: string, idx: number) => (
+                                    <Chip
+                                      key={`${vm.id}-tag-${idx}-${tagLabel}`}
+                                      label={tagLabel}
+                                      size="small"
+                                      variant="outlined"
+                                      sx={{
+                                        height: 20,
+                                        fontSize: '0.7rem',
+                                        maxWidth: 110,
+                                        '& .MuiChip-label': {
+                                          px: 0.75,
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          whiteSpace: 'nowrap',
+                                        },
+                                      }}
+                                    />
+                                  ))}
+                                  {tagLabels.length > 2 && (
+                                    <Chip
+                                      label={`+${tagLabels.length - 2}`}
+                                      size="small"
+                                      sx={{
+                                        height: 20,
+                                        fontSize: '0.7rem',
+                                        '& .MuiChip-label': { px: 0.75 },
+                                      }}
+                                    />
+                                  )}
+                                </Box>
+                              </Tooltip>
+                            )}
+                          </TableCell>
                         )}
                         {columnVisibility.power_state && <TableCell align="center">{getPowerStateChip(vm.power_state)}</TableCell>}
                         {columnVisibility.cpu_count && <TableCell align="center">{vm.cpu_count}</TableCell>}
-                        {columnVisibility.memory_mb && <TableCell align="center">{vm.memory_mb}</TableCell>}
+                        {columnVisibility.memory_mb && (
+                          <Tooltip title={vm.memory_mb !== undefined && vm.memory_mb !== null ? `${vm.memory_mb} MB` : ''} placement="top" disableHoverListener={vm.memory_mb === undefined || vm.memory_mb === null}>
+                            <TableCell align="center">{formatMemoryGB(vm.memory_mb)}</TableCell>
+                          </Tooltip>
+                        )}
                         {columnVisibility.disk_total_gb && <TableCell align="center">{vm.disk_total_gb !== undefined && vm.disk_total_gb !== null ? vm.disk_total_gb : '-'}</TableCell>}
                         {columnVisibility.os_version && (
                           <TableCell align="center">
