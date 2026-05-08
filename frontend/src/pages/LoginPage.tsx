@@ -704,6 +704,38 @@ const LoginPage: React.FC = () => {
         },
       }}
     >
+      {/* Top left brand logo */}
+      <Box
+        sx={{
+          position: 'absolute',
+          top: { xs: 12, md: 16 },
+          left: { xs: 12, md: 16 },
+          zIndex: 1000,
+          display: 'flex',
+          alignItems: 'center',
+        }}
+      >
+        <Box
+          component="img"
+          src="/assets/logo.png"
+          alt="Brand"
+          onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
+          sx={{
+            height: { xs: 32, md: 40 },
+            width: 'auto',
+            objectFit: 'contain',
+            display: 'block',
+            backgroundColor: 'transparent',
+            mixBlendMode: isDark ? 'screen' : 'multiply',
+            filter: isDark
+              ? 'brightness(1.15) drop-shadow(0 2px 6px rgba(0,0,0,0.5))'
+              : 'drop-shadow(0 1px 3px rgba(0,0,0,0.18))',
+            userSelect: 'none',
+            pointerEvents: 'none',
+          }}
+        />
+      </Box>
+
       {/* Top right buttons */}
       <Box
         sx={{
@@ -832,26 +864,6 @@ const LoginPage: React.FC = () => {
               gap: 1.5,
             }}
           >
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1.5,
-                mb: { xs: 1, md: 2 },
-              }}
-            >
-              <Box
-                component="img"
-                src="/assets/datatem-logo.png"
-                alt="Brand"
-                onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
-                sx={{
-                  height: { xs: 40, md: 56 },
-                  width: 'auto',
-                  filter: isDark ? 'brightness(1.1)' : 'none',
-                }}
-              />
-            </Box>
             <Typography
               variant="h3"
               component="h1"

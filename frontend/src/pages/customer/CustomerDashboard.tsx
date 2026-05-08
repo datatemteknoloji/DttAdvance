@@ -40,7 +40,7 @@ import VMList from './VMList';
 import ProfileDialog from '../../components/ProfileDialog';
 
 // Logo dosyası public/assets klasöründe olmalı
-const logoImage = '/assets/datatem-logo.png';
+const logoImage = '/assets/logo.png';
 
 const drawerWidth = 184;
 const collapsedDrawerWidth = 64;
@@ -320,32 +320,51 @@ const CustomerDashboard: React.FC = () => {
         }}
       >
         <Toolbar
-          sx={{
+          sx={(theme) => ({
+            minHeight: 64,
             display: 'flex',
             alignItems: 'center',
-            justifyContent: sidebarCollapsed ? 'flex-end' : 'space-between',
-            px: [1],
-          }}
+            justifyContent: sidebarCollapsed ? 'center' : 'space-between',
+            px: 1.5,
+            gap: 1,
+            borderBottom: `1px solid ${theme.palette.divider}`,
+          })}
         >
           {!sidebarCollapsed && (
-            <Box
-              component="img"
-              src={logoImage}
-              alt="datatem Logo"
-              onError={(e) => {
-                // Logo dosyası yoksa görünmez yap
-                (e.target as HTMLImageElement).style.display = 'none';
-              }}
-              sx={{
-                height: 40,
-                width: 'auto',
-                objectFit: 'contain',
-                transition: 'opacity 0.2s',
-              }}
-            />
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+              <Box
+                component="img"
+                src={logoImage}
+                alt="Logo"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).style.display = 'none';
+                }}
+                sx={(theme) => ({
+                  height: 26,
+                  maxWidth: 110,
+                  width: 'auto',
+                  objectFit: 'contain',
+                  display: 'block',
+                  backgroundColor: 'transparent',
+                  mixBlendMode: theme.palette.mode === 'dark' ? 'screen' : 'multiply',
+                  filter: theme.palette.mode === 'dark'
+                    ? 'brightness(1.1) drop-shadow(0 1px 2px rgba(0,0,0,0.4))'
+                    : 'drop-shadow(0 1px 2px rgba(0,0,0,0.12))',
+                  userSelect: 'none',
+                  transition: 'opacity 0.2s',
+                })}
+              />
+              <Typography
+                variant="caption"
+                noWrap
+                sx={{ fontWeight: 600, letterSpacing: '0.02em', fontSize: '0.78rem' }}
+              >
+                dttAdvance
+              </Typography>
+            </Box>
           )}
           <Tooltip title={sidebarCollapsed ? 'Menüyü Genişlet' : 'Menüyü Daralt'}>
-            <IconButton onClick={toggleSidebar}>
+            <IconButton onClick={toggleSidebar} size="small">
               {sidebarCollapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
             </IconButton>
           </Tooltip>
