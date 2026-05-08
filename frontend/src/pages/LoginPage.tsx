@@ -70,6 +70,8 @@ const LoginPage: React.FC = () => {
   const { setToken, token } = useAuth();
   const { mode, setMode, actualMode } = useTheme();
   const { t, language } = useLanguage();
+  const muiTheme = useMuiTheme();
+  const isDesktop = useMediaQuery(muiTheme.breakpoints.up('md'));
   const [themeMenuAnchor, setThemeMenuAnchor] = useState<null | HTMLElement>(null);
   
   // Track if we've already attempted SSO in this session
@@ -657,8 +659,6 @@ const LoginPage: React.FC = () => {
   }
 
   const isDark = actualMode === 'dark';
-  const muiTheme = useMuiTheme();
-  const isDesktop = useMediaQuery(muiTheme.breakpoints.up('md'));
   const bgImage = isDark ? '/assets/kocsistem-dark.png' : '/assets/kocsistem-light.png';
   const fallbackBg = '/assets/background.png';
 
