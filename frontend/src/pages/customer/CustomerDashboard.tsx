@@ -331,7 +331,7 @@ const CustomerDashboard: React.FC = () => {
           })}
         >
           {!sidebarCollapsed && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
               <Box
                 component="img"
                 src={logoImage}
@@ -340,27 +340,19 @@ const CustomerDashboard: React.FC = () => {
                   (e.target as HTMLImageElement).style.display = 'none';
                 }}
                 sx={(theme) => ({
-                  height: 26,
-                  maxWidth: 110,
+                  height: 36,
+                  maxWidth: 140,
                   width: 'auto',
                   objectFit: 'contain',
                   display: 'block',
                   backgroundColor: 'transparent',
-                  mixBlendMode: theme.palette.mode === 'dark' ? 'screen' : 'multiply',
                   filter: theme.palette.mode === 'dark'
-                    ? 'brightness(1.1) drop-shadow(0 1px 2px rgba(0,0,0,0.4))'
+                    ? 'brightness(1.05) drop-shadow(0 1px 2px rgba(0,0,0,0.4))'
                     : 'drop-shadow(0 1px 2px rgba(0,0,0,0.12))',
                   userSelect: 'none',
                   transition: 'opacity 0.2s',
                 })}
               />
-              <Typography
-                variant="caption"
-                noWrap
-                sx={{ fontWeight: 600, letterSpacing: '0.02em', fontSize: '0.78rem' }}
-              >
-                dttAdvance
-              </Typography>
             </Box>
           )}
           <Tooltip title={sidebarCollapsed ? 'Menüyü Genişlet' : 'Menüyü Daralt'}>

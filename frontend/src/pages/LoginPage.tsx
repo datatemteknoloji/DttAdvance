@@ -721,14 +721,13 @@ const LoginPage: React.FC = () => {
           alt="Brand"
           onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
           sx={{
-            height: { xs: 32, md: 40 },
+            height: { xs: 36, md: 48 },
             width: 'auto',
             objectFit: 'contain',
             display: 'block',
             backgroundColor: 'transparent',
-            mixBlendMode: isDark ? 'screen' : 'multiply',
             filter: isDark
-              ? 'brightness(1.15) drop-shadow(0 2px 6px rgba(0,0,0,0.5))'
+              ? 'brightness(1.05) drop-shadow(0 2px 6px rgba(0,0,0,0.55))'
               : 'drop-shadow(0 1px 3px rgba(0,0,0,0.18))',
             userSelect: 'none',
             pointerEvents: 'none',
