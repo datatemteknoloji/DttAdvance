@@ -717,7 +717,7 @@ const LoginPage: React.FC = () => {
       >
         <Box
           component="img"
-          src="/assets/logo.png"
+          src={isDark ? '/assets/logo-dark.png' : '/assets/logo.png'}
           alt="Brand"
           onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
           sx={{
@@ -727,7 +727,7 @@ const LoginPage: React.FC = () => {
             display: 'block',
             backgroundColor: 'transparent',
             filter: isDark
-              ? 'brightness(1.05) drop-shadow(0 2px 6px rgba(0,0,0,0.55))'
+              ? 'drop-shadow(0 2px 6px rgba(0,0,0,0.55))'
               : 'drop-shadow(0 1px 3px rgba(0,0,0,0.18))',
             userSelect: 'none',
             pointerEvents: 'none',

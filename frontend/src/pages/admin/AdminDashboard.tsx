@@ -21,6 +21,7 @@ import {
   Alert,
   LinearProgress,
 } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import {
   Dashboard as DashboardIcon,
   Storage as VCenterIcon,
@@ -93,6 +94,9 @@ const AdminDashboard: React.FC = () => {
   const { t, language } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
+  const theme = useTheme();
+  const isDarkMode = theme.palette.mode === 'dark';
+  const brandLogo = isDarkMode ? '/assets/logo-dark.png' : logoImage;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [appName, setAppName] = useState<string>(() => {
@@ -663,7 +667,7 @@ const AdminDashboard: React.FC = () => {
             <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
               <Box
                 component="img"
-                src={logoImage}
+                src={brandLogo}
                 alt="Logo"
                 onError={(e) => {
                   (e.target as HTMLImageElement).style.display = 'none';
@@ -676,7 +680,7 @@ const AdminDashboard: React.FC = () => {
                   display: 'block',
                   backgroundColor: 'transparent',
                   filter: theme.palette.mode === 'dark'
-                    ? 'brightness(1.05) drop-shadow(0 1px 2px rgba(0,0,0,0.4))'
+                    ? 'drop-shadow(0 1px 2px rgba(0,0,0,0.4))'
                     : 'drop-shadow(0 1px 2px rgba(0,0,0,0.12))',
                   userSelect: 'none',
                   transition: 'opacity 0.2s',
