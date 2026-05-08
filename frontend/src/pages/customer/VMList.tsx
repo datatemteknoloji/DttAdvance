@@ -1288,50 +1288,33 @@ const VMList: React.FC = () => {
   };
 
   const getPowerStateChip = (powerState: string) => {
-    const stateMap: Record<string, { label: string; color: 'success' | 'error' | 'warning' | 'default'; bgColor: string; textColor: string }> = {
-      poweredOn: {
-        label: t('powerState.powerOn'),
-        color: 'success',
-        bgColor: '#4caf50',
-        textColor: '#ffffff',
-      },
-      poweredOff: {
-        label: t('powerState.powerOff'),
-        color: 'error',
-        bgColor: '#f44336',
-        textColor: '#ffffff',
-      },
-      suspended: {
-        label: t('powerState.suspend'),
-        color: 'warning',
-        bgColor: '#ff9800',
-        textColor: '#ffffff',
-      },
+    const stateMap: Record<string, { label: string; bgColor: string }> = {
+      poweredOn:  { label: t('powerState.powerOn'),  bgColor: '#4caf50' },
+      poweredOff: { label: t('powerState.powerOff'), bgColor: '#f44336' },
+      suspended:  { label: t('powerState.suspend'),  bgColor: '#ff9800' },
     };
 
-    const state = stateMap[powerState] || {
-      label: powerState,
-      color: 'default' as const,
-      bgColor: '#9e9e9e',
-      textColor: '#ffffff',
-    };
+    const state = stateMap[powerState] || { label: powerState, bgColor: '#9e9e9e' };
 
     return (
-      <Chip
-        label={state.label}
-        size="small"
-        sx={{
-          backgroundColor: state.bgColor,
-          color: state.textColor,
-          fontWeight: 600,
-          fontSize: '0.75rem',
-          height: '24px',
-          '& .MuiChip-label': {
-            px: 1.5,
-            color: state.textColor,
-          },
-        }}
-      />
+      <Tooltip title={state.label} placement="top">
+        <Box
+          role="img"
+          aria-label={`Power: ${state.label}`}
+          sx={{
+            display: 'inline-block',
+            width: 12,
+            height: 12,
+            borderRadius: '50%',
+            backgroundColor: state.bgColor,
+            verticalAlign: 'middle',
+            boxShadow: (theme) =>
+              theme.palette.mode === 'dark'
+                ? `0 0 0 1px rgba(255,255,255,0.15)`
+                : `0 0 0 1px rgba(0,0,0,0.1)`,
+          }}
+        />
+      </Tooltip>
     );
   };
 
@@ -1578,7 +1561,7 @@ const VMList: React.FC = () => {
               }}
               color={wrapText ? 'primary' : 'default'}
               sx={{ ml: 1, border: 1, borderColor: wrapText ? 'primary.main' : 'divider', borderRadius: 1 }}
-              aria-label="toggle text wrap"
+              aria-label={t('vmList.wrapTextAria')}
             >
               <WrapTextIcon fontSize="small" />
             </IconButton>
@@ -1804,10 +1787,12 @@ const VMList: React.FC = () => {
                         {columnVisibility.disk_total_gb && <TableCell align="center">{vm.disk_total_gb !== undefined && vm.disk_total_gb !== null ? vm.disk_total_gb : '-'}</TableCell>}
                         {columnVisibility.os_version && (
                           <TableCell align="center">
-                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
-                              <OSIcon osVersion={vm.os_version} size={20} />
-                              <Typography variant="body2">{shortenOSVersion(vm.os_version)}</Typography>
-                            </Box>
+                            <Tooltip title={vm.os_version || ''} placement="top" disableHoverListener={!vm.os_version}>
+                              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
+                                <OSIcon osVersion={vm.os_version} size={18} />
+                                <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>{shortenOSVersion(vm.os_version)}</Typography>
+                              </Box>
+                            </Tooltip>
                           </TableCell>
                         )}
                         <TableCell>
