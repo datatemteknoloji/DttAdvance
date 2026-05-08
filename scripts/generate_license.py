@@ -14,7 +14,7 @@ Usage:
         --type "enterprise" \\
         --period "yearly" \\
         --months 12 \\
-        --private-key license_private_key.pem \\
+        --private-key scripts/license_private_key.pem \\
         --output license.json \\
         --grace-period 30
 
@@ -28,6 +28,10 @@ import sys
 import getpass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+# PEM bundled with this script — must match backend .env LICENSE_PUBLIC_KEY (scripts/license_public_key.pem)
+_SCRIPT_DIR = Path(__file__).resolve().parent
+DEFAULT_PRIVATE_KEY_PATH = _SCRIPT_DIR / "license_private_key.pem"
 
 try:
     import base64
@@ -382,11 +386,13 @@ def interactive_license_generation():
     print("=" * 70)
     print()
     
-    # Check if private key exists
-    default_private_key = "license_private_key.pem"
+    # Default: PEM next to this script (same pair as scripts/license_public_key.pem / LICENSE_PUBLIC_KEY)
+    default_private_key = (
+        str(DEFAULT_PRIVATE_KEY_PATH) if DEFAULT_PRIVATE_KEY_PATH.exists() else None
+    )
     private_key_path = get_user_input(
         "Private key path",
-        default=default_private_key if Path(default_private_key).exists() else None,
+        default=default_private_key,
         validator=lambda x: Path(x).exists() or (_ for _ in ()).throw(ValueError(f"File not found: {x}"))
     )
     
@@ -554,7 +560,7 @@ Examples:
     --type "enterprise" \\
     --period "yearly" \\
     --months 12 \\
-    --private-key license_private_key.pem \\
+    --private-key scripts/license_private_key.pem \\
     --output license.json
   
   # Generate a 1-month trial license
@@ -564,7 +570,7 @@ Examples:
     --type "trial" \\
     --period "monthly" \\
     --months 1 \\
-    --private-key license_private_key.pem \\
+    --private-key scripts/license_private_key.pem \\
     --output trial_license.json \\
     --grace-period 30
         """
@@ -577,7 +583,10 @@ Examples:
     parser.add_argument("--type", choices=["trial", "standard", "enterprise"], help="License type")
     parser.add_argument("--period", choices=["monthly", "yearly"], help="Subscription period")
     parser.add_argument("--months", type=int, help="Number of months/years")
-    parser.add_argument("--private-key", help="Path to RSA private key (PEM format)")
+    parser.add_argument(
+        "--private-key",
+        help=f"Path to RSA private key PEM (interactive default: {DEFAULT_PRIVATE_KEY_PATH})",
+    )
     parser.add_argument("--output", help="Output license file path")
     parser.add_argument("--grace-period", type=int, default=30, help="Grace period days (default: 30)")
     parser.add_argument("--key-output-dir", default=".", help="Output directory for key generation (default: current directory)")

@@ -39,3 +39,44 @@ scrape_configs:
     replacement: vcenter.datatem.local
   scrape_interval: 120s
   scrape_timeout: 110s
+- job_name: vmware-3-vcentertest
+  metrics_path: /metrics
+  params:
+    section:
+    - vcenter_3
+  static_configs:
+  - targets:
+    - vcenter_3
+    labels:
+      vcenter_id: '3'
+      vcenter_name: vcenterTest
+      vcenter_hostname: vcenter-test.datatem.local
+  relabel_configs:
+  - source_labels:
+    - __address__
+    target_label: __param_section
+  - target_label: __address__
+    replacement: vmware-exporter:9272
+  metric_relabel_configs:
+  - target_label: vcenter_id
+    replacement: '3'
+  - target_label: vcenter_name
+    replacement: vcenterTest
+  - target_label: vcenter_hostname
+    replacement: vcenter-test.datatem.local
+  scrape_interval: 120s
+  scrape_timeout: 110s
+- job_name: datacop-vcenter-catalog
+  metrics_path: /api/v1/vmperformance/internal/vcenter-metrics
+  scheme: http
+  params:
+    token:
+    - Z0FBQUFBQnBsT0EtNENtanNUTkF6MGZyZEJ5eER5d0JiWFNOWDk1VEpPVjZ5S3RvZW5BcmFOSjRaWlVPMjlVb3BpOFNWeDJxVUpwclNhZWNwTDFqYkliNDJzWU44SFZQNGt0Qmx0bEphenZVR0xUYk0wZVh2V1JLNTg3dHQ2dmZSREh1SUdzNTFkWjF6SEZOb0Y3ZmwxRmh6bmVsLWdnTGpXVzRLdEtXYTI0ZTZTSjhCWThxQWo5N1Nnckxvb21TTTRyZy05bUNMbWpNZG9IbG1wWHdseXhIMmppUERJVGl3X2dGTDF6eEV0V2d3RVhGY1lrSF8yZUotbzdGV1E0OFFsRHBISXFOcWtySHBhTTRJMlM4RmxXX3VzQnpXMHc4WUpmQ0tXLW9JSDlWXzc0ZkI5R2hlMVNSUVlIS3pGQzZ4V1dSSHBvajhGdVo=
+  static_configs:
+  - targets:
+    - fastapi-backend:8000
+  scrape_interval: 60s
+  scrape_timeout: 15s
+  metric_relabel_configs:
+  - target_label: datacop_catalog_rev
+    replacement: '1'

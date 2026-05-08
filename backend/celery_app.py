@@ -1081,7 +1081,7 @@ def setup_beat_schedule():
         },
         "refresh-dashboard-caches-hourly": {
             "task": "refresh_dashboard_caches",
-            "schedule": 3600.0,  # her saat başı
+            "schedule": float(dashboard_refresh_interval),  # Dashboard refresh interval ile hizalı
         },
         "refresh-dashboard-data-dynamic": {
             "task": "refresh_dashboard_data",

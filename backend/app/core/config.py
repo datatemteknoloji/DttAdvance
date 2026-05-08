@@ -1,7 +1,9 @@
-from pydantic_settings import BaseSettings
-from pydantic import Field
-from typing import Optional
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator, model_validator
+from typing import Any, List, Optional
+import json
 import os
+import re
 from app.core.secret_manager import (
     get_master_key,
     decrypt_secret_with_master_key,
@@ -19,6 +21,13 @@ logger = get_logger(__name__)
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        case_sensitive=True,
+        # Empty env vars from Docker Compose (${VAR:-}) must not be JSON-decoded as List fields
+        env_ignore_empty=True,
+    )
+
     # ========== APPLICATION CONFIG ==========
     APP_NAME: str = Field(default="dttAdvance platform", description="Application name")
     APP_VERSION: str = Field(default="1.1.0", description="Application version")
@@ -163,21 +172,63 @@ class Settings(BaseSettings):
     INTERNAL_API_TOKEN: str = "datacop-internal-token"
     ENCRYPTED_INTERNAL_API_TOKEN: Optional[str] = Field(default=None, description="Encrypted internal API token")
     
-    # CORS - Phase 3.5: CORS Hardening - Whitelist-based CORS
-    # Note: Wildcard (*) cannot be used with allow_credentials=True
-    # Explicit whitelist of allowed origins (no regex)
-    # Subdomain validation: *.datatem.local will be allowed if datatem.local is in list
-    CORS_ORIGINS: list = [
-        "http://localhost:3000",
-        "http://frontend:3000",
-        "http://127.0.0.1:3000",
-        # Production domains (subdomain validation will allow *.datatem.local)
-        "https://datacop.datatem.local",
-        "https://datatem.local",
-        # IP address access (for direct IP access)
-        "https://192.168.1.64",
-        "http://192.168.1.64",
-    ]
+    # CORS - Phase 3.5: Whitelist-based CORS (install.sh sets CORS_ORIGINS from APP_HOSTNAME)
+    # Wildcard (*) cannot be used with allow_credentials=True
+    CORS_ORIGINS: List[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "http://frontend:3000",
+            "http://127.0.0.1:3000",
+        ],
+        description="Browser Origin whitelist; production via .env from install.sh",
+    )
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, v: Any) -> Any:
+        if v is None or v == "":
+            return v
+        if isinstance(v, list):
+            return [str(x) for x in v]
+        if isinstance(v, str):
+            s = v.strip()
+            if not s:
+                return v
+            if s[0] in "[{":
+                try:
+                    parsed = json.loads(s)
+                    if isinstance(parsed, list):
+                        return [str(x) for x in parsed]
+                except json.JSONDecodeError:
+                    pass
+            return [x.strip() for x in s.split(",") if x.strip()]
+        return v
+
+    @model_validator(mode="after")
+    def augment_cors_from_app_hostname_when_unset(self) -> "Settings":
+        """
+        If CORS_ORIGINS is not present in environment / .env, align with scripts/install.sh
+        build_cors_origins_json() using APP_HOSTNAME. If CORS_ORIGINS is set explicitly,
+        it is left unchanged (e.g. UI URL differs from APP_HOSTNAME).
+        """
+        if "CORS_ORIGINS" in self.model_fields_set:
+            return self
+        h = (self.APP_HOSTNAME or "").strip()
+        if not h or h in ("localhost", "localhost.localdomain"):
+            return self
+        if re.match(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$", h):
+            extras = [f"https://{h}", f"http://{h}", f"http://{h}:3000"]
+        else:
+            extras = [f"https://{h}", f"http://{h}:3000"]
+        merged = list(self.CORS_ORIGINS)
+        seen = {x.rstrip("/") for x in merged}
+        for e in extras:
+            k = e.rstrip("/")
+            if k not in seen:
+                merged.append(e)
+                seen.add(k)
+        self.CORS_ORIGINS = merged
+        return self
     
     # SSL
     SSL_CERT_PATH: Optional[str] = None
@@ -186,13 +237,7 @@ class Settings(BaseSettings):
     # Session Management
     SESSION_TIMEOUT_MINUTES: int = 30  # Idle timeout (30 minutes)
     MAX_CONCURRENT_SESSIONS: int = 5  # Maximum concurrent sessions per user
-    
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
-        # If environment variable is empty, use default value
-        env_ignore_empty = True
-    
+
     # ========== PROPERTIES FOR BACKWARD COMPATIBILITY AND AUTO-RESOLUTION ==========
     
     def _get_decrypted_value(self, encrypted_key: str, plain_key: str, default_value: str) -> str:

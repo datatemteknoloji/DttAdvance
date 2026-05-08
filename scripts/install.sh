@@ -688,6 +688,52 @@ PYEOF
 }
 
 # ============================================================================
+# CORS_ORIGINS for .env (browser Origin must match; aligned with APP_HOSTNAME)
+# ============================================================================
+
+build_cors_origins_json() {
+    local -a origins=()
+    _cors_add() {
+        local o="$1"
+        [ -z "$o" ] && return
+        local e
+        for e in "${origins[@]}"; do
+            [ "$e" = "$o" ] && return
+        done
+        origins+=("$o")
+    }
+    _cors_add "http://localhost:3000"
+    _cors_add "http://127.0.0.1:3000"
+    _cors_add "http://frontend:3000"
+
+    local h="${APP_HOSTNAME:-}"
+    # trim whitespace
+    h="${h#"${h%%[![:space:]]*}"}"
+    h="${h%"${h##*[![:space:]]}"}"
+
+    if [ -n "$h" ] && [ "$h" != "localhost" ] && [ "$h" != "localhost.localdomain" ]; then
+        if [[ "$h" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+            _cors_add "https://${h}"
+            _cors_add "http://${h}"
+            _cors_add "http://${h}:3000"
+        else
+            _cors_add "https://${h}"
+            _cors_add "http://${h}:3000"
+        fi
+    fi
+
+    if command -v python3 >/dev/null 2>&1; then
+        {
+            for o in "${origins[@]}"; do
+                printf '%s\n' "$o"
+            done
+        } | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'
+    else
+        printf '%s' '["http://localhost:3000","http://127.0.0.1:3000","http://frontend:3000"]'
+    fi
+}
+
+# ============================================================================
 # Create .env File
 # ============================================================================
 
@@ -808,9 +854,9 @@ create_env_file() {
         echo "POSTGRES_GRAFANA_VMWARE_PORT=5434"
         echo ""
         
-        # ANSIBLE WORKER
-        echo "# ========== ANSIBLE WORKER =========="
-        echo "FASTAPI_BACKEND_CONTAINER=fastapi-backend"
+        # CORS — auto from APP_HOSTNAME (https Nginx / http direct frontend); extend manually if needed
+        echo "# ========== CORS (browser Origin whitelist; install.sh auto + dev defaults) =========="
+        echo "CORS_ORIGINS=$(build_cors_origins_json)"
         echo ""
         
         # LICENSE

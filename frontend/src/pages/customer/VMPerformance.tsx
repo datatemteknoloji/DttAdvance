@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -8,29 +8,119 @@ import {
   Tooltip,
   Paper,
 } from '@mui/material';
-import { Fullscreen as FullscreenIcon, FullscreenExit as FullscreenExitIcon } from '@mui/icons-material';
+import {
+  Fullscreen as FullscreenIcon,
+  FullscreenExit as FullscreenExitIcon,
+  Refresh as RefreshIcon,
+} from '@mui/icons-material';
 import api from '../../services/api';
 import { useLanguage } from '../../contexts/LanguageContext';
 
+async function fetchVmwareDashboardIframeUrl(): Promise<{ ok: true; url: string } | { ok: false; errorMessage: string }> {
+  const response = await api.get('/vmperformance/dashboard');
+
+  if (response.data.error_message) {
+    return { ok: false, errorMessage: response.data.error_message };
+  }
+
+  let iframeUrl = response.data.iframe_url as string;
+  try {
+    const parsed = new URL(iframeUrl);
+    const badPorts = ['3000', '8080', '5173', '4200'];
+    if (badPorts.includes(parsed.port)) {
+      parsed.port = '';
+      iframeUrl = parsed.toString();
+    }
+  } catch {
+    /* ignore */
+  }
+  const separator = iframeUrl.includes('?') ? '&' : '?';
+  const timestampedUrl = `${iframeUrl}${separator}_t=${Date.now()}`;
+  return { ok: true, url: timestampedUrl };
+}
+
 const VMPerformance: React.FC = () => {
   const { t } = useLanguage();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [dashboardUrl, setDashboardUrl] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  useEffect(() => {
-    loadDashboard();
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const result = await fetchVmwareDashboardIframeUrl();
+      if (!result.ok) {
+        setError(result.errorMessage);
+        setDashboardUrl('');
+      } else {
+        setDashboardUrl(result.url);
+      }
+    } catch (err: any) {
+      console.error('Dashboard yüklenirken hata:', err);
+      setError(
+        tRef.current('grafana.dashboardLoadFailed') +
+          ': ' +
+          (err.response?.data?.detail || err.message || 'Bilinmeyen hata')
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // Listen for fullscreen changes
+  const handleRefreshDashboard = useCallback(async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      try {
+        await api.post('/vmperformance/sync-grafana-dashboard');
+      } catch (syncErr: any) {
+        if (syncErr.response?.status !== 403) {
+          setError(
+            tRef.current('vmPerformance.syncGrafanaFailed') +
+              ': ' +
+              (syncErr.response?.data?.detail || syncErr.message || 'Bilinmeyen hata')
+          );
+          return;
+        }
+      }
+
+      const result = await fetchVmwareDashboardIframeUrl();
+      if (!result.ok) {
+        setError(result.errorMessage);
+        setDashboardUrl('');
+      } else {
+        setDashboardUrl(result.url);
+      }
+    } catch (err: any) {
+      console.error('Dashboard yenilenirken hata:', err);
+      setError(
+        tRef.current('grafana.dashboardLoadFailed') +
+          ': ' +
+          (err.response?.data?.detail || err.message || 'Bilinmeyen hata')
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
   useEffect(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(
         !!document.fullscreenElement ||
-        !!(document as any).webkitFullscreenElement ||
-        !!(document as any).mozFullScreenElement ||
-        !!(document as any).msFullscreenElement
+          !!(document as any).webkitFullscreenElement ||
+          !!(document as any).mozFullScreenElement ||
+          !!(document as any).msFullscreenElement
       );
     };
 
@@ -46,33 +136,6 @@ const VMPerformance: React.FC = () => {
       document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
     };
   }, []);
-
-  const loadDashboard = async () => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      // Backend API'den VMware Grafana URL'ini al
-      const response = await api.get('/vmperformance/dashboard');
-      
-      if (response.data.error_message) {
-        setError(response.data.error_message);
-        setDashboardUrl('');
-      } else {
-        // Force iframe reload by adding timestamp to URL
-        const iframeUrl = response.data.iframe_url;
-        const separator = iframeUrl.includes('?') ? '&' : '?';
-        const timestampedUrl = `${iframeUrl}${separator}_t=${Date.now()}`;
-        
-        setDashboardUrl(timestampedUrl);
-      }
-    } catch (err: any) {
-      console.error('Dashboard yüklenirken hata:', err);
-      setError('Grafana dashboard yüklenemedi: ' + (err.response?.data?.detail || err.message || 'Bilinmeyen hata'));
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const toggleFullscreen = () => {
     const element = document.documentElement;
@@ -99,12 +162,67 @@ const VMPerformance: React.FC = () => {
     }
   };
 
+  const refreshDisabled = loading || refreshing;
+
   return (
     <Box>
-      <Paper sx={{ p: 3, mb: 3 }}>
-        <Typography variant="h4" gutterBottom>
-          {t('vmPerformance.title')}
-        </Typography>
+      <Paper sx={{ p: 3, mb: 3, overflow: 'hidden' }}>
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 1,
+            mb: 1,
+            minWidth: 0,
+          }}
+        >
+          <Typography
+            variant="h4"
+            component="h1"
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              pr: 1,
+              wordBreak: 'break-word',
+            }}
+          >
+            {t('vmPerformance.title')}
+          </Typography>
+          <Box
+            sx={{
+              flexShrink: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              alignSelf: 'flex-start',
+            }}
+          >
+            <Tooltip title={t('vmPerformance.refreshDashboard')}>
+              <span>
+                <IconButton
+                  size="small"
+                  color="primary"
+                  onClick={handleRefreshDashboard}
+                  disabled={refreshDisabled}
+                  aria-label={t('vmPerformance.refreshDashboard')}
+                  sx={{
+                    border: 1,
+                    borderColor: 'divider',
+                    bgcolor: 'background.paper',
+                    '&:hover': { bgcolor: 'action.hover' },
+                    '&.Mui-disabled': { opacity: 0.6 },
+                  }}
+                >
+                  {refreshing ? (
+                    <CircularProgress color="inherit" size={20} />
+                  ) : (
+                    <RefreshIcon fontSize="small" />
+                  )}
+                </IconButton>
+              </span>
+            </Tooltip>
+          </Box>
+        </Box>
         <Typography variant="body2" color="text.secondary">
           {t('vmPerformance.description')}
         </Typography>
@@ -123,7 +241,7 @@ const VMPerformance: React.FC = () => {
       ) : dashboardUrl ? (
         <Box sx={{ position: 'relative' }}>
           <Box sx={{ position: 'absolute', top: 8, right: 8, zIndex: 1000 }}>
-            <Tooltip title={isFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}>
+            <Tooltip title={isFullscreen ? t('grafana.exitFullscreen') : t('grafana.fullscreen')}>
               <IconButton
                 onClick={toggleFullscreen}
                 sx={{
@@ -136,6 +254,7 @@ const VMPerformance: React.FC = () => {
             </Tooltip>
           </Box>
           <iframe
+            key={dashboardUrl}
             src={dashboardUrl}
             width="100%"
             height={isFullscreen ? '100vh' : '900px'}
@@ -155,13 +274,10 @@ const VMPerformance: React.FC = () => {
           />
         </Box>
       ) : (
-        <Alert severity="info">
-          Grafana dashboard yapılandırması bekleniyor...
-        </Alert>
+        <Alert severity="info">{t('grafana.dashboardConfigPending')}</Alert>
       )}
     </Box>
   );
 };
 
 export default VMPerformance;
-

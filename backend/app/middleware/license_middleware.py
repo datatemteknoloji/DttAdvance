@@ -30,6 +30,7 @@ class LicenseMiddleware(BaseHTTPMiddleware):
         "/api/v1/license/upload",
         "/api/v1/license/status",
         "/api/v1/license/validate",
+        "/api/v1/vmperformance/internal/vcenter-metrics",
     ]
     
     def __init__(self, app: ASGIApp):

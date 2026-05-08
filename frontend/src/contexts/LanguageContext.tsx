@@ -770,6 +770,8 @@ const translations: Record<Language, Record<string, string>> = {
     'vmPerformance.title': 'VM Performance (VMware Metrics)',
     'vmPerformance.description': 'vCenter\'dan toplanan tüm VM performans metriklerini görüntüleyin. Bu sayfada vCPU, vRAM, Disk, Network, Power State gibi VMware seviyesindeki metrikler gösterilir.',
     'vmPerformance.descriptionCustomer': 'Yetkili olduğunuz VM\'lerin performans metriklerini görüntüleyin. Bu sayfada vCPU, vRAM, Disk, Network, Power State gibi VMware seviyesindeki metrikler gösterilir.',
+    'vmPerformance.refreshDashboard': 'Önce Grafana VMware dashboard\'unu içe aktarır (senkronize eder), ardından panoyu yeniler.',
+    'vmPerformance.syncGrafanaFailed': 'Grafana dashboard senkronizasyonu başarısız',
     
     // VM Monitoring
     'vmMonitoring.title': 'VM Monitoring',
@@ -1226,6 +1228,9 @@ const translations: Record<Language, Record<string, string>> = {
     'devTools.logs.of': ' / ',
     'devTools.logs.rowsPerPage': 'Sayfa başına satır',
     'grafana.fullscreen': 'Tam Ekran',
+    'grafana.exitFullscreen': 'Tam ekrandan çık',
+    'grafana.dashboardLoadFailed': 'Grafana panosu yüklenemedi',
+    'grafana.dashboardConfigPending': 'Grafana pano yapılandırması bekleniyor.',
   },
   en: {
     // General
@@ -1959,6 +1964,8 @@ const translations: Record<Language, Record<string, string>> = {
     // VM Performance
     'vmPerformance.title': 'VM Performance (VMware Metrics)',
     'vmPerformance.description': 'View all VM performance metrics collected from vCenter. This page displays VMware-level metrics such as vCPU, vRAM, Disk, Network, and Power State.',
+    'vmPerformance.refreshDashboard': 'Imports/syncs the Grafana VMware dashboard first, then reloads the panel.',
+    'vmPerformance.syncGrafanaFailed': 'Grafana dashboard synchronization failed',
     
     // VM Monitoring
     'vmMonitoring.title': 'VM Monitoring',
@@ -2484,6 +2491,9 @@ const translations: Record<Language, Record<string, string>> = {
     'auditLogs.detailsReason': 'Reason',
     'auditLogs.detailsTerminatedBy': 'Terminated By',
     'grafana.fullscreen': 'Fullscreen',
+    'grafana.exitFullscreen': 'Exit fullscreen',
+    'grafana.dashboardLoadFailed': 'Failed to load Grafana dashboard',
+    'grafana.dashboardConfigPending': 'Grafana dashboard configuration is pending.',
   },
 };
 

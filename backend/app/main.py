@@ -47,7 +47,24 @@ async def lifespan(app: FastAPI):
             db.close()
     except Exception as e:
         logger.error(f"Failed to ensure installation date: {e}", exc_info=True)
-    
+
+    # Prometheus-vmware.yml: VMware scrape + datacop-vcenter-catalog (DB ile Grafana vCenter listesi)
+    try:
+        db = SessionLocal()
+        try:
+            from app.services.prometheus_vmware_config_service import PrometheusVMwareConfigService
+
+            svc = PrometheusVMwareConfigService(db)
+            ok = await asyncio.to_thread(svc.update_and_reload)
+            if ok:
+                logger.info("Prometheus VMware config synced at startup")
+            else:
+                logger.warning("Prometheus VMware config sync at startup returned false")
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"Prometheus VMware config sync at startup skipped: {e}", exc_info=True)
+
     async def refresh_loop():
         """Background task - expired session'ları temizle ve refresh et"""
         while True:

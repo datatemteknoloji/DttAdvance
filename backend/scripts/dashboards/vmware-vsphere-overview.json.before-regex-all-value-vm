@@ -3094,17 +3094,20 @@
         "type": "query"
       },
       {
+        "allValue": ".*",
         "current": {
-          "selected": false,
-          "text": "",
-          "value": ""
+          "selected": true,
+          "text": "All",
+          "value": [
+            "$__all"
+          ]
         },
         "datasource": "${DS_PROMETHEUS}",
         "definition": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\"}, dc_name)",
         "hide": 0,
-        "includeAll": false,
+        "includeAll": true,
         "label": "datacenter",
-        "multi": false,
+        "multi": true,
         "name": "dc",
         "options": [],
         "query": "label_values(vmware_host_connection_state{vcenter_name=~\"$vcenter\"}, dc_name)",

@@ -20,6 +20,11 @@ cryptography==41.0.7
 pyotp==2.9.0
 qrcode[pil]==7.4.2
 gssapi==1.8.3
+# PEP 517 build dependency for gssapi sdist; must be in offline wheelhouse (--no-index) or pip install fails
+Cython>=0.29.29,<4.0.0
+# Build isolation for sdists (gssapi, pyvmomi, sqlmap) looks up setuptools/wheel only from --find-links
+setuptools>=68.0.0
+wheel>=0.42.0
 
 # PDF Generation
 weasyprint==67.0
@@ -58,8 +63,8 @@ python-dotenv==1.0.0
 structlog==23.2.0
 prometheus-client==0.19.0
 PyYAML==6.0.1
-docker>=6.1.0,<8.0.0
-sqlmap>=1.7.0  # Docker Python client for managing containers (compatible with Docker Engine 20.10+)
+docker>=6.1.0,<8.0.0  # Docker SDK for Python (container management; Docker Engine 20.10+)
+sqlmap>=1.7.0
 jinja2==3.1.2  # Template engine for email templates
 email-validator==2.1.1  # Email validation for Pydantic EmailStr
 

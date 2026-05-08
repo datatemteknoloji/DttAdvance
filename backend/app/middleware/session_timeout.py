@@ -33,7 +33,8 @@ class SessionTimeoutMiddleware(BaseHTTPMiddleware):
             "/health",
             "/docs",
             "/openapi.json",
-            "/redoc"
+            "/redoc",
+            "/api/v1/vmperformance/internal",
         ]
     
     async def dispatch(self, request: Request, call_next):

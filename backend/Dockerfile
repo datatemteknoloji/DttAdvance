@@ -9,8 +9,9 @@ ARG PIP_CACHE_DIR=.pip-cache
 # System dependencies
 # libffi-dev / python3-dev: ansible-core; libkrb5-dev: gssapi (SSO)
 # cairo/pango/gdk-pixbuf: WeasyPrint
+# APT requires registry access during docker build unless using a pre-built application image from the offline package.
 RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
-        echo "Offline mode: Using apt-get update with local cache..." && \
+        echo "Offline build: apt-get (needs Debian mirrors during image build; use pre-built images on air-gapped hosts)..." && \
         apt-get update && \
         apt-get install -y --no-install-recommends \
             gcc \
@@ -24,7 +25,7 @@ RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
             libpangoft2-1.0-0 \
             libgdk-pixbuf-2.0-0 \
             shared-mime-info \
-            || echo "Warning: Some packages may not be available offline"; \
+            && rm -rf /var/lib/apt/lists/*; \
     else \
         echo "Online mode: Updating package lists and installing dependencies..." && \
         apt-get update && apt-get install -y \
@@ -50,24 +51,20 @@ COPY .pip-cache /tmp/pip-cache-build
 # Python dependencies
 COPY requirements.txt .
 
-# Install Python packages
-# If offline: Use local packages from build context
-# If online: Install from PyPI
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
-    if [ "$OFFLINE_BUILD" = "true" ]; then \
-        echo "Offline mode: Installing Python packages from local cache..." && \
-        if [ -d "/tmp/pip-cache-build" ] && [ "$(find /tmp/pip-cache-build -type f ! -name '.gitkeep' 2>/dev/null | wc -l)" -gt 0 ]; then \
-            pip install --no-cache-dir --no-index --find-links /tmp/pip-cache-build -r requirements.txt || \
-            (echo "Warning: Some packages not found in cache, trying with index..." && \
-             pip install --no-cache-dir -r requirements.txt); \
-        else \
-            echo "Warning: PIP cache directory not found or empty, falling back to online install..." && \
-            pip install --no-cache-dir -r requirements.txt; \
+# Install Python packages — offline: never contact PyPI (no pip upgrade from index)
+RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
+        echo "Offline mode: Installing Python packages from build context only (--no-index)..." && \
+        if [ ! -d "/tmp/pip-cache-build" ] || [ "$(find /tmp/pip-cache-build -type f \( -name '*.whl' -o -name '*.tar.gz' \) ! -name '.gitkeep' 2>/dev/null | wc -l)" -eq 0 ]; then \
+            echo "ERROR: backend/.pip-cache must contain wheel/sdist files for offline build." && \
+            exit 1; \
         fi && \
+        pip install --no-cache-dir --no-index --find-links /tmp/pip-cache-build -r requirements.txt && \
         rm -rf /tmp/pip-cache-build; \
     else \
+        pip install --no-cache-dir --upgrade pip setuptools wheel && \
         echo "Online mode: Installing Python packages from PyPI..." && \
-        pip install --no-cache-dir -r requirements.txt; \
+        pip install --no-cache-dir -r requirements.txt && \
+        rm -rf /tmp/pip-cache-build; \
     fi
 
 # Application code

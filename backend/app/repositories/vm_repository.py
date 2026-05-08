@@ -233,7 +233,9 @@ class VMRepository:
     ) -> List[VM]:
         """RBAC için VM listesi.
 
-        - host_target_names None veya boş ise: sadece tag'i olan/tagsiz ayrımına göre davranır.
+        - host_target_names None ise: host target filtresi uygulanmaz (admin senaryosu).
+        - host_target_names boş liste ([]) ise: kullanıcının hiç host target ataması yok,
+          hiçbir VM döndürülmez.
         - include_untagged_for_admin True ise: tagsiz VM'ler de dahil edilir (admin senaryosu).
         - Customer / AD kullanıcıları için:
           - Tag'i olmayan VM'ler asla gösterilmez.
@@ -246,9 +248,13 @@ class VMRepository:
             query = query.filter(VM.tags.isnot(None))
 
         # RBAC target filtreleri (DB tarafında) - Python tarafı full-scan yerine SQL filter
-        if host_target_names:
-            target_filters = [VM.tags_search_text.ilike(f"%{target}%") for target in host_target_names]
-            query = query.filter(or_(*target_filters))
+        # None: filtre yok (admin). [] ise kullanıcının ataması yok → hiç VM yok.
+        if host_target_names is not None:
+            if host_target_names:
+                target_filters = [VM.tags_search_text.ilike(f"%{target}%") for target in host_target_names]
+                query = query.filter(or_(*target_filters))
+            else:
+                query = query.filter(literal(False))
 
         return query.all()
 
@@ -266,9 +272,13 @@ class VMRepository:
         if not include_untagged_for_admin:
             base_query = base_query.filter(VM.tags.isnot(None))
 
-        if host_target_names:
-            target_filters = [VM.tags_search_text.ilike(f"%{target}%") for target in host_target_names]
-            base_query = base_query.filter(or_(*target_filters))
+        # None: filtre yok (admin). [] ise kullanıcının ataması yok → hiç VM yok.
+        if host_target_names is not None:
+            if host_target_names:
+                target_filters = [VM.tags_search_text.ilike(f"%{target}%") for target in host_target_names]
+                base_query = base_query.filter(or_(*target_filters))
+            else:
+                base_query = base_query.filter(literal(False))
 
         if not show_all:
             base_query = base_query.filter(VM.power_state == PowerState.POWERED_ON)

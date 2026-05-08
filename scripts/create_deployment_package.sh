@@ -97,8 +97,8 @@ if [ -f scripts/version.py ]; then
     cp scripts/version.py "${OUTPUT_DIR}/${PACKAGE_NAME}/scripts/"
 fi
 
-# Backup script'leri ve README.md (backup dosyaları hariç)
-echo "  → backup/ (script'ler ve README.md)"
+# Backup script'leri (backup zip vb. hariç)
+echo "  → backup/ (script'ler)"
 mkdir -p "${OUTPUT_DIR}/${PACKAGE_NAME}/backup"
 if [ -f backup/backup.sh ]; then
     cp backup/backup.sh "${OUTPUT_DIR}/${PACKAGE_NAME}/backup/"
@@ -112,33 +112,7 @@ fi
 if [ -f backup/online_restore.sh ]; then
     cp backup/online_restore.sh "${OUTPUT_DIR}/${PACKAGE_NAME}/backup/"
 fi
-if [ -f backup/README.md ]; then
-    cp backup/README.md "${OUTPUT_DIR}/${PACKAGE_NAME}/backup/"
-fi
 # Backup dosyalarını hariç tut (*.zip, online_full_backup_*/, nohup.out)
-
-# Dokümantasyon (müşteri için gerekli olanlar)
-echo "  → Dokümantasyon..."
-cp README.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp md-documents/INSTALLATION.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp md-documents/SETUP.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-cp md-documents/PRODUCTION_DEPLOYMENT.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-if [ -f CHANGELOG.md ]; then
-    cp CHANGELOG.md "${OUTPUT_DIR}/${PACKAGE_NAME}/"
-fi
-
-# Docs dizini (kullanıcı için gerekli dokümantasyon)
-echo "  → docs/ (kullanıcı dokümantasyonu)"
-if [ -d docs ]; then
-    mkdir -p "${OUTPUT_DIR}/${PACKAGE_NAME}/docs"
-    # Kullanıcı için gerekli dokümantasyonları kopyala
-    # Development dokümantasyonlarını hariç tut (cursor_*.md, LICENSE_TEST_SCENARIO.md, phase5_*.md)
-    find docs -type f \( -name "*.md" -o -name "*.txt" \) \
-        ! -name "cursor_*.md" \
-        ! -name "LICENSE_TEST_SCENARIO.md" \
-        ! -name "phase5_*.md" \
-        -exec cp --parents {} "${OUTPUT_DIR}/${PACKAGE_NAME}/" \; 2>/dev/null || true
-fi
 
 # .gitignore (deployment için)
 cp .gitignore "${OUTPUT_DIR}/${PACKAGE_NAME}/"
@@ -169,15 +143,6 @@ Zorunlu Dosyalar:
 - frontend/ (Frontend kaynak kodları)
 - docker/ (Docker konfigürasyonları)
 - backup/*.sh (Backup/restore script'leri)
-- backup/README.md (Backup dokümantasyonu)
-- docs/ (Kullanıcı dokümantasyonu)
-
-Dokümantasyon:
-- README.md
-- INSTALLATION.md
-- SETUP.md
-- PRODUCTION_DEPLOYMENT.md
-- CHANGELOG.md (varsa)
 
 ================================================================================
 Dahil Edilmeyen Dosyalar (Güvenlik ve Boyut Optimizasyonu)
@@ -229,7 +194,7 @@ Kurulum Talimatları
    - İlk kurulumda self-signed sertifika otomatik oluşturulur
    - Daha sonra CA-signed sertifika ile değiştirebilirsiniz (UI'dan)
 
-Detaylı kurulum talimatları için: INSTALLATION.md veya SETUP.md
+Ek dokümantasyon: ürün deposundaki md-documents/ ve docs/ (pakete dahil edilmez).
 
 ================================================================================
 Notlar
@@ -239,7 +204,6 @@ Notlar
 - .env dosyası kurulum scripti tarafından otomatik oluşturulur
 - Güvenlik dosyaları (key'ler, certs) pakete dahil edilmemiştir
 - Backup script'leri production'da kullanılmak üzere dahil edilmiştir
-- Dokümantasyon kullanıcı için gerekli dosyaları içerir
 
 ================================================================================
 EOF
@@ -361,8 +325,7 @@ echo "   - scripts/install.sh (kurulum scripti)"
 echo "   - backend/ (backend kaynak kodları)"
 echo "   - frontend/ (frontend kaynak kodları)"
 echo "   - docker/ (Docker konfigürasyonları)"
-echo "   - backup/*.sh ve backup/README.md (backup script'leri)"
-echo "   - docs/ (kullanıcı dokümantasyonu)"
+echo "   - backup/*.sh (backup script'leri)"
 echo "   - DEPLOYMENT_PACKAGE_INFO.txt (paket bilgisi)"
 echo ""
 echo "🚀 Müşteri ortamına göndermek için:"

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from app.core.logging import get_logger
-from app.services.cache_service import get_json_cache, set_json_cache, try_set_lock
+from app.services.cache_service import get_json_cache, set_json_cache, try_set_lock, delete_json_cache
 from app.services.vcenter_service import VCenterService
 from app.models.dashboard import VCenterSummary, VCenterAlarmCount, VMPerformanceMetric, VMTopTalker
 from app.models.vcenter import VCenter
@@ -14,7 +14,7 @@ from app.models.vm import VM
 
 logger = get_logger(__name__)
 
-DASHBOARD_CACHE_TTL = 300  # 5 minutes (for DB read caching)
+DASHBOARD_CACHE_MIN_TTL_SECONDS = 300  # 5 minutes minimum
 
 
 def _get_dashboard_refresh_interval_seconds() -> int:
@@ -25,6 +25,11 @@ def _get_dashboard_refresh_interval_seconds() -> int:
         return int(settings.get("dashboard_refresh_interval_minutes", 15) * 60)
     except Exception:
         return 900  # 15 min default
+
+
+def _get_dashboard_cache_ttl_seconds() -> int:
+    """Keep cache TTL at least as long as dashboard refresh interval."""
+    return max(DASHBOARD_CACHE_MIN_TTL_SECONDS, _get_dashboard_refresh_interval_seconds())
 
 
 def _now_iso() -> str:
@@ -40,6 +45,9 @@ class DashboardCacheService:
 
     KEY_TOP_TALKERS = "dashboard:top_talkers"
     KEY_CRITICAL_ALARMS = "dashboard:critical_alarms"
+    KEY_SUMMARIES_DB = "dashboard:summaries:db"
+    KEY_ALARMS_DB = "dashboard:alarms:db"
+    KEY_CONNECTION_STATUSES_DB = "dashboard:connection_statuses:db"
 
     def __init__(self, db: Session):
         self.db = db
@@ -47,6 +55,44 @@ class DashboardCacheService:
 
     def _wrap(self, data: Any) -> Dict[str, Any]:
         return {"generated_at": _now_iso(), "data": data}
+
+    @staticmethod
+    def _performance_hours() -> List[int]:
+        return [1, 24, 168]
+
+    @staticmethod
+    def _common_limits() -> List[int]:
+        return [5, 10, 20, 50]
+
+    def invalidate_dashboard_read_caches(
+        self,
+        include_connection_statuses: bool = True,
+        include_materialized_variants: bool = True,
+    ) -> None:
+        """Delete dashboard Redis keys after sync/update events."""
+        keys_to_delete = [
+            self.KEY_TOP_TALKERS,
+            self.KEY_CRITICAL_ALARMS,
+            self.KEY_SUMMARIES_DB,
+            self.KEY_ALARMS_DB,
+        ]
+        keys_to_delete.extend(_perf_key(hours) for hours in self._performance_hours())
+
+        if include_connection_statuses:
+            keys_to_delete.append(self.KEY_CONNECTION_STATUSES_DB)
+
+        if include_materialized_variants:
+            keys_to_delete.extend(
+                f"dashboard:top_talkers:db:{limit}" for limit in self._common_limits()
+            )
+            keys_to_delete.extend(
+                f"dashboard:performance:db:{hours}h:{limit}"
+                for hours in self._performance_hours()
+                for limit in self._common_limits()
+            )
+
+        for key in keys_to_delete:
+            delete_json_cache(key)
 
     def _trigger_async_refresh_once(self, lock_key: str, target) -> bool:
         """Trigger background refresh once using a short cache lock."""
@@ -70,7 +116,7 @@ class DashboardCacheService:
     # Top Talkers (Top 10)
     def refresh_top_talkers(self, limit: int = 10) -> Dict[str, Any]:
         payload = self._wrap(self.vcenter_service.get_top_talkers(limit=limit))
-        set_json_cache(self.KEY_TOP_TALKERS, payload, ttl_seconds=DASHBOARD_CACHE_TTL)
+        set_json_cache(self.KEY_TOP_TALKERS, payload, ttl_seconds=_get_dashboard_cache_ttl_seconds())
         return payload
 
     def get_top_talkers_cached(self, limit: int = 10) -> Dict[str, Any]:
@@ -86,7 +132,7 @@ class DashboardCacheService:
     # Critical Alarms (Top 5)
     def refresh_critical_alarms(self, limit: int = 5) -> Dict[str, Any]:
         payload = self._wrap(self.vcenter_service.get_critical_alarms(limit=limit))
-        set_json_cache(self.KEY_CRITICAL_ALARMS, payload, ttl_seconds=DASHBOARD_CACHE_TTL)
+        set_json_cache(self.KEY_CRITICAL_ALARMS, payload, ttl_seconds=_get_dashboard_cache_ttl_seconds())
         return payload
 
     def get_critical_alarms_cached(self, limit: int = 5) -> Dict[str, Any]:
@@ -101,7 +147,7 @@ class DashboardCacheService:
         payload = self._wrap(
             self.vcenter_service.get_vm_performance_metrics(hours=hours, limit=limit)
         )
-        set_json_cache(_perf_key(hours), payload, ttl_seconds=DASHBOARD_CACHE_TTL)
+        set_json_cache(_perf_key(hours), payload, ttl_seconds=_get_dashboard_cache_ttl_seconds())
         return payload
 
     def get_performance_metrics_cached(self, hours: int = 1, limit: int = 10) -> Dict[str, Any]:
@@ -250,7 +296,7 @@ class DashboardCacheService:
     
     def get_summaries_from_db(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         """DB'den summaries oku (cache ile)"""
-        cache_key = "dashboard:summaries:db"
+        cache_key = self.KEY_SUMMARIES_DB
         
         # Force refresh isteniyorsa cache'i bypass et
         if not force_refresh:
@@ -318,7 +364,7 @@ class DashboardCacheService:
         
         # Cache'e yaz
         payload = self._wrap(summaries)
-        set_json_cache(cache_key, payload, ttl_seconds=DASHBOARD_CACHE_TTL)
+        set_json_cache(cache_key, payload, ttl_seconds=_get_dashboard_cache_ttl_seconds())
         
         return summaries
     
@@ -375,7 +421,7 @@ class DashboardCacheService:
         CRITICAL: Cache'deki veriler ne olursa olsun (tüm alarm'lar 0 bile olsa)
         direkt döndür. Refresh sadece Celery periodic task ile yapılır.
         """
-        cache_key = "dashboard:alarms:db"
+        cache_key = self.KEY_ALARMS_DB
         cached = get_json_cache(cache_key)
         if cached and isinstance(cached, dict) and cached.get("data") is not None:
             # Cache ne diyorsa döndür - tüm alarmlar 0 bile olsa
@@ -401,7 +447,7 @@ class DashboardCacheService:
         
         # Cache'e yaz
         payload = self._wrap(alarms)
-        set_json_cache(cache_key, payload, ttl_seconds=DASHBOARD_CACHE_TTL)
+        set_json_cache(cache_key, payload, ttl_seconds=_get_dashboard_cache_ttl_seconds())
         
         return alarms
     
@@ -414,7 +460,7 @@ class DashboardCacheService:
         ttl = _get_dashboard_refresh_interval_seconds()  # >= dashboard refresh interval to avoid "Durum bilinmiyor"
         try:
             statuses = self.vcenter_service.get_connection_statuses()
-            cache_key = "dashboard:connection_statuses:db"
+            cache_key = self.KEY_CONNECTION_STATUSES_DB
             payload = self._wrap(statuses if statuses else [])
             set_json_cache(cache_key, payload, ttl_seconds=ttl)
         except Exception as e:
@@ -422,7 +468,7 @@ class DashboardCacheService:
             logger.error(f"refresh_connection_statuses_to_db failed: {e}", exc_info=True)
             # Boş liste cache'e yaz - frontend mevcut state'i korur
             try:
-                cache_key = "dashboard:connection_statuses:db"
+                cache_key = self.KEY_CONNECTION_STATUSES_DB
                 payload = self._wrap([])
                 set_json_cache(cache_key, payload, ttl_seconds=ttl)
             except Exception as cache_error:
@@ -437,7 +483,7 @@ class DashboardCacheService:
         Cache boşsa: Fallback döndür + tek seferlik arka planda refresh tetikle (lock ile).
         Böylece ilk açılışta "Durum bilinmiyor" kısa süre sonra veya Retry ile düzelir.
         """
-        cache_key = "dashboard:connection_statuses:db"
+        cache_key = self.KEY_CONNECTION_STATUSES_DB
         lock_key = "dashboard:connection_statuses:refresh_lock"
         lock_ttl_seconds = 60  # Aynı anda birden fazla refresh önlenir
 
@@ -606,7 +652,7 @@ class DashboardCacheService:
         
         # Cache'e yaz
         payload = self._wrap(talkers)
-        set_json_cache(cache_key, payload, ttl_seconds=DASHBOARD_CACHE_TTL)
+        set_json_cache(cache_key, payload, ttl_seconds=_get_dashboard_cache_ttl_seconds())
         
         return talkers
     
@@ -717,7 +763,7 @@ class DashboardCacheService:
         
         # Cache'e yaz
         payload = self._wrap(metrics)
-        set_json_cache(cache_key, payload, ttl_seconds=DASHBOARD_CACHE_TTL)
+        set_json_cache(cache_key, payload, ttl_seconds=_get_dashboard_cache_ttl_seconds())
         
         return metrics
 

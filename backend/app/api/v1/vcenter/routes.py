@@ -536,8 +536,17 @@ async def update_vcenter(
     
     vcenter = vcenter_service.update_vcenter(vcenter_id, **update_data)
     
+    credentials_changed = (
+        'password' in update_data
+        or 'username' in update_data
+        or 'hostname' in update_data
+        or 'port' in update_data
+    )
+    # Job adı ve scrape etiketleri environment_name'e bağlı; catalog metrik purge için de gerekli
+    prometheus_refresh_needed = credentials_changed or 'environment_name' in update_data or 'is_active' in update_data
+    
     # Password veya credentials değiştiyse mevcut session ve connection'ları invalidate et
-    if 'password' in update_data or 'username' in update_data or 'hostname' in update_data or 'port' in update_data:
+    if credentials_changed:
         try:
             from app.services.vcenter_session_manager import session_manager
             from app.services.vcenter_connection_pool import connection_pool
@@ -560,57 +569,55 @@ async def update_vcenter(
                 vcenter_port=vcenter.port,
             ))
             
-            # Prometheus VMware config'i güncelle (credentials değişti, exception handling ile)
-            async def update_prometheus_config_task():
-                """Background task for Prometheus config update with error handling"""
-                # Background task'ta yeni DB session oluştur (thread-safe)
-                from app.core.database import SessionLocal
-                task_db = SessionLocal()
-                try:
-                    config_service = PrometheusVMwareConfigService(task_db)
-                    success = await asyncio.to_thread(config_service.update_and_reload)
-                    if success:
-                        logger.info(f"Prometheus VMware config updated successfully for updated vCenter ID: {vcenter_id}")
-                    else:
-                        logger.error(f"Prometheus VMware config update failed for updated vCenter ID: {vcenter_id}")
-                except Exception as e:
-                    logger.error(f"Prometheus VMware config update exception for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
-                finally:
-                    task_db.close()
-            
-            try:
-                asyncio.create_task(update_prometheus_config_task())
-                logger.info(f"Prometheus VMware config update initiated for updated vCenter ID: {vcenter_id}")
-            except Exception as e:
-                logger.error(f"Failed to initiate Prometheus VMware config update for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
-            
-            # VMware Exporter config'i güncelle (credentials değişti, exception handling ile)
-            async def update_exporter_config_task():
-                """Background task for VMware Exporter config update with error handling"""
-                # Background task'ta yeni DB session oluştur (thread-safe)
-                from app.core.database import SessionLocal
-                task_db = SessionLocal()
-                try:
-                    exporter_service = VMwareExporterService(task_db)
-                    success = await asyncio.to_thread(exporter_service.update_exporter_config)
-                    if success:
-                        logger.info(f"VMware Exporter config updated successfully for updated vCenter ID: {vcenter_id}")
-                    else:
-                        logger.error(f"VMware Exporter config update failed for updated vCenter ID: {vcenter_id}")
-                except Exception as e:
-                    logger.error(f"VMware Exporter config update exception for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
-                finally:
-                    task_db.close()
-            
-            try:
-                asyncio.create_task(update_exporter_config_task())
-                logger.info(f"VMware Exporter update initiated for updated vCenter ID: {vcenter_id}")
-            except Exception as e:
-                logger.error(f"Failed to initiate VMware Exporter update for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
-            
             logger.info(f"Initiated new session creation for updated vCenter ID: {vcenter_id}")
         except Exception as e:
             logger.warning(f"Failed to invalidate/refresh session for updated vCenter ID {vcenter_id}: {e}")
+    
+    if prometheus_refresh_needed:
+        async def update_prometheus_config_task():
+            """Background task for Prometheus config update with error handling"""
+            from app.core.database import SessionLocal
+            task_db = SessionLocal()
+            try:
+                config_service = PrometheusVMwareConfigService(task_db)
+                success = await asyncio.to_thread(config_service.update_and_reload)
+                if success:
+                    logger.info(f"Prometheus VMware config updated successfully for updated vCenter ID: {vcenter_id}")
+                else:
+                    logger.error(f"Prometheus VMware config update failed for updated vCenter ID: {vcenter_id}")
+            except Exception as e:
+                logger.error(f"Prometheus VMware config update exception for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
+            finally:
+                task_db.close()
+        
+        try:
+            asyncio.create_task(update_prometheus_config_task())
+            logger.info(f"Prometheus VMware config update initiated for updated vCenter ID: {vcenter_id}")
+        except Exception as e:
+            logger.error(f"Failed to initiate Prometheus VMware config update for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
+    
+    if credentials_changed:
+        async def update_exporter_config_task():
+            """Background task for VMware Exporter config update with error handling"""
+            from app.core.database import SessionLocal
+            task_db = SessionLocal()
+            try:
+                exporter_service = VMwareExporterService(task_db)
+                success = await asyncio.to_thread(exporter_service.update_exporter_config)
+                if success:
+                    logger.info(f"VMware Exporter config updated successfully for updated vCenter ID: {vcenter_id}")
+                else:
+                    logger.error(f"VMware Exporter config update failed for updated vCenter ID: {vcenter_id}")
+            except Exception as e:
+                logger.error(f"VMware Exporter config update exception for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
+            finally:
+                task_db.close()
+        
+        try:
+            asyncio.create_task(update_exporter_config_task())
+            logger.info(f"VMware Exporter update initiated for updated vCenter ID: {vcenter_id}")
+        except Exception as e:
+            logger.error(f"Failed to initiate VMware Exporter update for updated vCenter ID {vcenter_id}: {e}", exc_info=True)
     
     # Audit log
     audit_service = AuditService()
@@ -856,57 +863,19 @@ async def sync_single_vcenter(
     try:
         vm_service = VMService(db)
         count = vm_service.sync_vms_from_vcenter(vcenter_id)
-        
-        # VM sync başarılı - connection status cache'ini güncelle (non-blocking)
+        # Sync sonrası dashboard cache'lerini hedefli temizle ve async refresh tetikle.
+        # Böylece bir sonraki dashboard isteği güncel DB verisini okur.
         try:
-            # Adapter'dan connection status'ü al (sync sırasında zaten bağlantı var)
-            adapter = vcenter_service.get_adapter(vcenter, use_cache=True)
-            try:
-                status_info = adapter.get_connection_status()
-                
-                # Cache'den mevcut statuses'i al
-                cache_key = "dashboard:connection_statuses:db"
-                cached = get_json_cache(cache_key)
-                statuses = cached.get("data", []) if cached and isinstance(cached, dict) else []
-                
-                # Bu vCenter'ın status'ünü güncelle
-                updated = False
-                for i, status_item in enumerate(statuses):
-                    if status_item.get("vcenter_id") == vcenter_id:
-                        statuses[i] = {
-                            "vcenter_id": vcenter_id,
-                            "vcenter_name": vcenter.environment_name or vcenter.hostname,
-                            "hostname": vcenter.hostname,
-                            "connected": status_info.get("connected", True),
-                            "status": status_info.get("status", "Bağlı"),
-                            "version": status_info.get("version"),
-                        }
-                        updated = True
-                        break
-                
-                # Eğer statuses'te yoksa ekle
-                if not updated:
-                    statuses.append({
-                        "vcenter_id": vcenter_id,
-                        "vcenter_name": vcenter.environment_name or vcenter.hostname,
-                        "hostname": vcenter.hostname,
-                        "connected": status_info.get("connected", True),
-                        "status": status_info.get("status", "Bağlı"),
-                        "version": status_info.get("version"),
-                    })
-                
-                # Cache'e yaz
-                from datetime import datetime, timezone
-                payload = {
-                    "generated_at": datetime.now(timezone.utc).isoformat(),
-                    "data": statuses
-                }
-                set_json_cache(cache_key, payload, ttl_seconds=600)
-            except Exception as status_error:
-                logger.warning(f"Failed to update connection status cache after sync: {status_error}")
+            cache_service = DashboardCacheService(db)
+            cache_service.invalidate_dashboard_read_caches(
+                include_connection_statuses=True,
+                include_materialized_variants=True,
+            )
+            cache_service.trigger_summaries_refresh()
+            cache_service.trigger_alarm_counts_refresh()
+            logger.info(f"Dashboard cache invalidation completed after VM sync for vCenter ID: {vcenter_id}")
         except Exception as cache_error:
-            # Cache güncelleme hatası - kritik değil, sadece log'la
-            logger.warning(f"Failed to update connection status cache after VM sync: {cache_error}")
+            logger.warning(f"Failed dashboard cache invalidation after VM sync: {cache_error}")
         
         # Audit log
         audit_service = AuditService()
@@ -922,6 +891,7 @@ async def sync_single_vcenter(
                 "username": current_user.username,
             },
         )
+        from datetime import datetime
         set_json_cache("vm_list_cache_buster", {"updated_at": datetime.utcnow().isoformat()})
         
         return {
