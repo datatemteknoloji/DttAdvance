@@ -68,6 +68,7 @@ import {
   FirstPage as FirstPageIcon,
   NavigateBefore as NavigateBeforeIcon,
   NavigateNext as NavigateNextIcon,
+  WrapText as WrapTextIcon,
 } from '@mui/icons-material';
 import api from '../../services/api';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -274,6 +275,13 @@ const VMList: React.FC = () => {
   // Checkbox işaretli DEĞİLKEN sadece poweredOn VM'ler, işaretliyken tümü
   // Load from localStorage or default to false
   const [showAll, setShowAll] = useState(false);
+  const [wrapText, setWrapText] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vmList_wrapText') === 'true';
+    } catch (e) {
+      return false;
+    }
+  });
 
   // Kolon göster/gizle özelliği
   interface ColumnConfig {
@@ -1599,6 +1607,21 @@ const VMList: React.FC = () => {
           label={t('vmList.showAll')}
           sx={{ whiteSpace: 'nowrap', ml: 1 }}
         />
+        <Tooltip title={t(wrapText ? 'vmList.wrapTextOff' : 'vmList.wrapTextOn')} placement="top">
+          <IconButton
+            size="small"
+            onClick={() => {
+              const newValue = !wrapText;
+              setWrapText(newValue);
+              try { localStorage.setItem('vmList_wrapText', String(newValue)); } catch (e) { /* ignore */ }
+            }}
+            color={wrapText ? 'primary' : 'default'}
+            sx={{ ml: 1, border: 1, borderColor: wrapText ? 'primary.main' : 'divider', borderRadius: 1 }}
+            aria-label="toggle text wrap"
+          >
+            <WrapTextIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Box>
 
       {loading ? (
@@ -1877,14 +1900,15 @@ const VMList: React.FC = () => {
                       >
                         {columnVisibility.vcenter_name && <TableCell align="center">{vm.vcenter_name || '-'}</TableCell>}
                         {columnVisibility.name && (
-                          <Tooltip title={vm.name} placement="top">
+                          <Tooltip title={vm.name} placement="top" disableHoverListener={wrapText}>
                             <TableCell
                               align="center"
                               sx={{
-                                maxWidth: 220,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
+                                maxWidth: wrapText ? 360 : 220,
+                                overflow: wrapText ? 'visible' : 'hidden',
+                                textOverflow: wrapText ? 'clip' : 'ellipsis',
+                                whiteSpace: wrapText ? 'normal' : 'nowrap',
+                                wordBreak: wrapText ? 'break-word' : 'normal',
                               }}
                             >
                               {vm.name}
@@ -1896,13 +1920,29 @@ const VMList: React.FC = () => {
                           <TableCell
                             align="center"
                             sx={{
-                              maxWidth: 240,
-                              overflow: 'hidden',
-                              whiteSpace: 'nowrap',
+                              maxWidth: wrapText ? 360 : 240,
+                              overflow: wrapText ? 'visible' : 'hidden',
+                              whiteSpace: wrapText ? 'normal' : 'nowrap',
                             }}
                           >
                             {tagLabels.length === 0 ? (
                               '-'
+                            ) : wrapText ? (
+                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
+                                {tagLabels.map((tagLabel: string, idx: number) => (
+                                  <Chip
+                                    key={`${vm.id}-tag-${idx}-${tagLabel}`}
+                                    label={tagLabel}
+                                    size="small"
+                                    variant="outlined"
+                                    sx={{
+                                      height: 20,
+                                      fontSize: '0.7rem',
+                                      '& .MuiChip-label': { px: 0.75 },
+                                    }}
+                                  />
+                                ))}
+                              </Box>
                             ) : (
                               <Tooltip title={tagsJoined} placement="top">
                                 <Box sx={{ display: 'inline-flex', gap: 0.5, alignItems: 'center', maxWidth: '100%', verticalAlign: 'middle' }}>
