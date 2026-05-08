@@ -36,7 +36,16 @@ async def lifespan(app: FastAPI):
     from app.services.vcenter_session_manager import session_manager
     from app.services.license_service import LicenseService
     from app.core.database import SessionLocal
-    
+    from app.api.websocket.connection_manager import connection_manager
+
+    # WebSocket Redis pub/sub subscriber - multi-worker broadcast support.
+    # Her worker kendi subscriber loop'unu açar; yayınlanan mesajları kendi
+    # local connection map'ine düşen kullanıcıya iletir.
+    try:
+        await connection_manager.init_pubsub()
+    except Exception as e:
+        logger.error(f"Failed to start WebSocket pub/sub subscriber: {e}", exc_info=True)
+
     # Ensure installation date exists (migration-safe)
     try:
         db = SessionLocal()
@@ -98,6 +107,11 @@ async def lifespan(app: FastAPI):
         await refresh_task
     except asyncio.CancelledError:
         pass
+
+    try:
+        await connection_manager.shutdown_pubsub()
+    except Exception as e:
+        logger.warning(f"WebSocket pub/sub shutdown error: {e}")
 
 
 app = FastAPI(
