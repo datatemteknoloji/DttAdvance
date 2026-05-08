@@ -40,8 +40,33 @@ from app.repositories.ad_group_repository import ADGroupRepository
 from app.repositories.user_repository import UserRepository
 from app.models.user import UserRole, UserType
 from app.api.websocket.connection_manager import connection_manager
+from app.services.cache_service import invalidate_vm_list_cache
 
 router = APIRouter()
+
+
+async def _notify_rbac_change(username: str, event_type: str, data: dict) -> None:
+    """RBAC değişiklik bildirimini WebSocket üzerinden yayınlar ve
+    /api/v1/vms response cache namespace'ini invalidate eder.
+
+    `/api/v1/vms` endpoint'i Redis cache kullanır ve cache anahtarı global
+    bir `vm_list_cache_buster` değerine bağlıdır. Host target/permission/role
+    değişikliklerinde buster bump edilmezse customer client `force=true` ile
+    yeniden istek atsa bile backend cache'lenmiş eski listeyi döndürür.
+    Bu helper invalidate ile broadcast'i tek noktada güvene alır.
+    """
+    try:
+        invalidate_vm_list_cache()
+    except Exception:
+        # Cache invalidate hatası kullanıcı işlemini bloklamamalı
+        pass
+    # NOT: Burada helper kendisini değil, gerçek WebSocket broadcaster'ı
+    # çağırmalı. Aksi halde sonsuz recursion oluşur.
+    await connection_manager.broadcast_to_user(
+        username=username,
+        event_type=event_type,
+        data=data,
+    )
 
 
 class ADConfigCreate(BaseModel):
@@ -885,7 +910,7 @@ async def update_user_role(
 
     # WebSocket bildirimi - kullanıcı rolü değiştiğinde client'lar haberdar olsun
     try:
-        await connection_manager.broadcast_to_user(
+        await _notify_rbac_change(
             username=user.username,
             event_type="role_updated",
             data={
@@ -1540,7 +1565,7 @@ async def update_local_user_host_targets(
     )
     
     # WebSocket bildirimi gönder
-    await connection_manager.broadcast_to_user(
+    await _notify_rbac_change(
         username=user.username,
         event_type="host_targets_updated",
         data={
@@ -1635,7 +1660,7 @@ async def update_local_user_host_permissions(
     )
     
     # WebSocket bildirimi gönder
-    await connection_manager.broadcast_to_user(
+    await _notify_rbac_change(
         username=user.username,
         event_type="host_permissions_updated",
         data={
@@ -2219,7 +2244,7 @@ async def assign_host_targets_to_user(
         )
         
         # WebSocket bildirimi gönder (update_user_host_permissions ile aynı format)
-        await connection_manager.broadcast_to_user(
+        await _notify_rbac_change(
             username=ad_user.username,
             event_type="host_permissions_updated",
             data={
@@ -2249,7 +2274,7 @@ async def assign_host_targets_to_user(
     )
 
     # WebSocket bildirimi gönder - kullanıcıya host target değişikliği olduğunu bildir
-    await connection_manager.broadcast_to_user(
+    await _notify_rbac_change(
         username=ad_user.username,
         event_type="host_targets_updated",
         data={
@@ -2340,7 +2365,7 @@ async def remove_host_target_from_user(
             )
             
             # WebSocket notification
-            await connection_manager.broadcast_to_user(
+            await _notify_rbac_change(
                 username=ad_user.username,
                 event_type="host_permissions_updated",
                 data={
@@ -2391,7 +2416,7 @@ async def remove_host_target_from_user(
     )
 
     # WebSocket bildirimi gönder
-    await connection_manager.broadcast_to_user(
+    await _notify_rbac_change(
         username=ad_user.username,
         event_type="host_targets_updated",
         data={
@@ -2509,7 +2534,7 @@ async def assign_host_targets_to_group(
     # WebSocket bildirimi gönder - grubun tüm üyelerine bildir
     if group.members:
         for member in group.members:
-            await connection_manager.broadcast_to_user(
+            await _notify_rbac_change(
                 username=member.username,
                 event_type="host_targets_updated",
                 data={
@@ -2563,7 +2588,7 @@ async def remove_host_target_from_group(
     # WebSocket bildirimi gönder - grubun tüm üyelerine bildir
     if group.members:
         for member in group.members:
-            await connection_manager.broadcast_to_user(
+            await _notify_rbac_change(
                 username=member.username,
                 event_type="host_targets_updated",
                 data={
@@ -3328,7 +3353,7 @@ async def update_user_host_permissions(
     )
     
     # WebSocket bildirimi gönder
-    await connection_manager.broadcast_to_user(
+    await _notify_rbac_change(
         username=ad_user.username,
         event_type="host_permissions_updated",
         data={
@@ -3626,7 +3651,7 @@ async def update_group_host_permissions(
     # WebSocket bildirimi gönder - grubun tüm üyelerine bildir
     if group.members:
         for member in group.members:
-            await connection_manager.broadcast_to_user(
+            await _notify_rbac_change(
                 username=member.username,
                 event_type="host_permissions_updated",
                 data={
@@ -4209,7 +4234,7 @@ async def update_user_host_permissions(
     )
     
     # WebSocket bildirimi gönder
-    await connection_manager.broadcast_to_user(
+    await _notify_rbac_change(
         username=ad_user.username,
         event_type="host_permissions_updated",
         data={
@@ -4507,7 +4532,7 @@ async def update_group_host_permissions(
     # WebSocket bildirimi gönder - grubun tüm üyelerine bildir
     if group.members:
         for member in group.members:
-            await connection_manager.broadcast_to_user(
+            await _notify_rbac_change(
                 username=member.username,
                 event_type="host_permissions_updated",
                 data={

@@ -135,7 +135,13 @@ class ConnectionManager:
                         username = payload.get("username")
                         envelope = payload.get("message")
                         if username and isinstance(envelope, dict):
-                            await self._send_local(envelope, username)
+                            delivered = await self._send_local(envelope, username)
+                            local_conn_count = len(self.active_connections.get(username, []))
+                            event_type = envelope.get("type") if isinstance(envelope, dict) else "?"
+                            logger.info(
+                                f"PubSub deliver: user={username} event={event_type} "
+                                f"local_connections={local_conn_count} delivered={delivered}"
+                            )
                     except Exception as e:
                         logger.error(
                             f"Pub/sub message handling error: {e}", exc_info=True

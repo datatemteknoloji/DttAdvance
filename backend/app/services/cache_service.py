@@ -1,11 +1,15 @@
 import json
 import redis
+from datetime import datetime
 from typing import Any, Optional
 
 from app.core.config import settings
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+# Shared cache namespace keys
+VM_LIST_CACHE_BUSTER_KEY = "vm_list_cache_buster"
 
 # Redis client for lightweight cache usage
 redis_client = redis.Redis(
@@ -53,6 +57,28 @@ def try_set_lock(key: str, value: str = "1", ttl_seconds: int = 60) -> bool:
     except Exception as e:
         logger.warning(f"try_set_lock failed for key={key}: {e}")
         return False
+
+
+def invalidate_vm_list_cache() -> None:
+    """Bump the global VM list cache buster.
+
+    `/api/v1/vms` response'u cache_buster değerini cache key'ine dahil eder.
+    Buster değiştirildiğinde tüm önceki cache entry'leri pratik olarak
+    invalid hale gelir. RBAC etkileyen her değişiklikten (host target,
+    host permissions, role değişimi vb.) sonra çağrılmalıdır.
+    """
+    set_json_cache(
+        VM_LIST_CACHE_BUSTER_KEY,
+        {"updated_at": datetime.utcnow().isoformat()},
+    )
+
+
+def get_vm_list_cache_buster() -> str:
+    """Read current VM list cache buster value."""
+    data = get_json_cache(VM_LIST_CACHE_BUSTER_KEY)
+    if isinstance(data, dict) and data.get("updated_at"):
+        return str(data["updated_at"])
+    return "default"
 
 
 

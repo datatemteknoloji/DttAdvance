@@ -549,14 +549,17 @@ const VMList: React.FC = () => {
       // Host target ataması / silinmesi
       if (message.type === 'host_targets_updated') {
         console.log('[VMList] 🔄 Host targets updated, refreshing VM list...', message.data);
-        fetchVMs();
+        // force: true → fetchVMs içindeki requestKey-cache'i bypass et,
+        // çünkü istemci parametreleri (sayfa/sort/search) değişmedi ama
+        // server-side RBAC değişti.
+        fetchVMs({ force: true });
         return;
       }
 
       // Rol değişikliği (none -> customer gibi)
       if (message.type === 'role_updated') {
         console.log('[VMList] 🔄 Role updated, refreshing VM list...', message.data);
-        fetchVMs();
+        fetchVMs({ force: true });
         return;
       }
 

@@ -40,7 +40,13 @@ logger = get_logger(__name__)
 
 # Sync status ve VM list cache namespace anahtarları
 SYNC_STATUS_KEY_PREFIX = "vm_sync_status:"
-VM_LIST_CACHE_BUSTER_KEY = "vm_list_cache_buster"
+# VM_LIST_CACHE_BUSTER_KEY artık cache_service modülünde tanımlı
+# (IAM endpoint'lerinden de invalidate edilebilmesi için ortak yerde).
+from app.services.cache_service import (
+    VM_LIST_CACHE_BUSTER_KEY,
+    invalidate_vm_list_cache,
+    get_vm_list_cache_buster,
+)
 
 # Redis client for snapshot progress
 _redis_client = None
@@ -70,14 +76,13 @@ def _get_sync_status(job_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _invalidate_vm_list_cache_namespace() -> None:
-    set_json_cache(VM_LIST_CACHE_BUSTER_KEY, {"updated_at": datetime.utcnow().isoformat()})
+    """Backwards-compatible wrapper around shared invalidate_vm_list_cache()."""
+    invalidate_vm_list_cache()
 
 
 def _get_vm_list_cache_buster() -> str:
-    data = get_json_cache(VM_LIST_CACHE_BUSTER_KEY)
-    if isinstance(data, dict) and data.get("updated_at"):
-        return str(data["updated_at"])
-    return "default"
+    """Backwards-compatible wrapper around shared get_vm_list_cache_buster()."""
+    return get_vm_list_cache_buster()
 
 
 @router.websocket("/{vm_id}/html5-console-ws")

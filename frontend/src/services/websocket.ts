@@ -75,11 +75,8 @@ class WebSocketService {
 
       try {
         this.ws = new WebSocket(wsUrl);
-        /** İlk handshake başarılı olmadan kapanırsa otomatik reconnect yapma */
-        let connectOpened = false;
 
         this.ws.onopen = () => {
-          connectOpened = true;
           devLog('[WebSocket] open');
           this.isConnecting = false;
           this.reconnectAttempts = 0;
@@ -112,9 +109,12 @@ class WebSocketService {
             return;
           }
 
-          if (!connectOpened) {
-            return;
-          }
+          // NOT: Daha önce burada `if (!connectOpened) return;` vardı; bu yüzden
+          // backend kısa süreliğine yeniden başlatıldığında veya geçici bir
+          // network kesintisi olduğunda **hiç reconnect denenmiyordu** ve client
+          // sayfa manuel refresh edilene kadar real-time mesaj alamıyordu.
+          // Artık reconnectAttempts + exponential backoff (max 20 deneme,
+          // ~5 dk) reconnect kontrolünü tek başına yapıyor.
 
           if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
             console.warn('[WebSocket] max reconnect attempts reached');
@@ -134,7 +134,7 @@ class WebSocketService {
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
             this.connect(newToken).catch(() => {
-              /* onclose tekrar dener */
+              /* onclose tekrar dener (artık connectOpened kısıtı yok) */
             });
           }, delay);
         };
