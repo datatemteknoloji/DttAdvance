@@ -1618,7 +1618,17 @@ const VMList: React.FC = () => {
               overflowX: 'auto',
               '& .MuiTable-root': {
                 minWidth: 650,
-              }
+              },
+              '& .MuiTableCell-root': {
+                fontSize: '0.8125rem',
+                paddingTop: '6px',
+                paddingBottom: '6px',
+                paddingLeft: '8px',
+                paddingRight: '8px',
+              },
+              '& .MuiTableSortLabel-root': {
+                fontSize: '0.8125rem',
+              },
             }}
           >
             <Table>

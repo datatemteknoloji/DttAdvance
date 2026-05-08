@@ -72,7 +72,7 @@ const translations: Record<Language, Record<string, string>> = {
     
     // Menü
     'menu.dashboard': 'Dashboard',
-    'menu.vcenterManagement': 'vCenter Yönetimi',
+    'menu.vcenterManagement': 'vCenters',
     'menu.vmList': 'VM Listesi',
     'menu.vmPerformance': 'VM Performance',
     'menu.vmMonitoring': 'VM Monitoring',
@@ -1270,7 +1270,7 @@ const translations: Record<Language, Record<string, string>> = {
     
     // Menu
     'menu.dashboard': 'Dashboard',
-    'menu.vcenterManagement': 'vCenter Management',
+    'menu.vcenterManagement': 'vCenters',
     'menu.vmList': 'VM List',
     'menu.vmPerformance': 'VM Performance',
     'menu.vmMonitoring': 'VM Monitoring',

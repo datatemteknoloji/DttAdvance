@@ -71,7 +71,7 @@ const ADMIN_PURGE_DIGEST_CHECK_KEY = 'adminPurgeDigestChecked';
 // Logo dosyası public/assets klasöründe olmalı
 const logoImage = '/assets/datatem-logo.png';
 
-const drawerWidth = 208;
+const drawerWidth = 184;
 const collapsedDrawerWidth = 64;
 
 const AdminLicenseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -709,7 +709,7 @@ const AdminDashboard: React.FC = () => {
                 </ListItemIcon>
                 <ListItemText
                   primary={item.text}
-                  primaryTypographyProps={{ fontSize: '0.875rem' }}
+                  primaryTypographyProps={{ fontSize: '0.8125rem' }}
                   sx={{
                     opacity: sidebarCollapsed ? 0 : 1,
                     transition: 'opacity 0.2s',
@@ -749,7 +749,7 @@ const AdminDashboard: React.FC = () => {
               </ListItemIcon>
               <ListItemText
                 primary={t('dashboard.notifications')}
-                primaryTypographyProps={{ fontSize: '0.875rem' }}
+                primaryTypographyProps={{ fontSize: '0.8125rem' }}
                 sx={{
                   opacity: sidebarCollapsed ? 0 : 1,
                   transition: 'opacity 0.2s',
@@ -1076,7 +1076,7 @@ const AdminDashboard: React.FC = () => {
         component="main" 
         sx={{ 
           flexGrow: 1, 
-          p: 3,
+          p: 2,
           width: `calc(100% - ${currentDrawerWidth}px)`,
           transition: (theme) => theme.transitions.create(['width', 'margin'], {
             easing: theme.transitions.easing.sharp,
