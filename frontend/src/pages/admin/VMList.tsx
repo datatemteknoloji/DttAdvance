@@ -1638,7 +1638,15 @@ const VMList: React.FC = () => {
                     </TableCell>
                   )}
                   {columnVisibility.name && (
-                    <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>
+                    <TableCell
+                      align="center"
+                      sx={{
+                        backgroundColor: 'primary.main',
+                        color: 'primary.contrastText',
+                        fontWeight: 600,
+                        maxWidth: 220,
+                      }}
+                    >
                       <TableSortLabel
                         active={sortField === 'name'}
                         direction={sortField === 'name' ? sortOrder : 'asc'}
@@ -1668,7 +1676,15 @@ const VMList: React.FC = () => {
                     </TableCell>
                   )}
                   {columnVisibility.tags && (
-                    <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>
+                    <TableCell
+                      align="center"
+                      sx={{
+                        backgroundColor: 'primary.main',
+                        color: 'primary.contrastText',
+                        fontWeight: 600,
+                        maxWidth: 240,
+                      }}
+                    >
                       <TableSortLabel
                         active={sortField === 'tags'}
                         direction={sortField === 'tags' ? sortOrder : 'asc'}
@@ -1758,7 +1774,22 @@ const VMList: React.FC = () => {
                       </TableSortLabel>
                     </TableCell>
                   )}
-                  <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('vmList.actions')}</TableCell>
+                  <TableCell
+                    align="center"
+                    sx={{
+                      position: 'sticky',
+                      right: 0,
+                      zIndex: 3,
+                      minWidth: 120,
+                      backgroundColor: 'primary.main',
+                      color: 'primary.contrastText',
+                      fontWeight: 600,
+                      borderLeft: '1px solid rgba(255,255,255,0.22)',
+                      boxShadow: (t) => (t.palette.mode === 'dark' ? '-4px 0 12px rgba(0,0,0,0.45)' : '-4px 0 12px rgba(0,0,0,0.12)'),
+                    }}
+                  >
+                    {t('vmList.actions')}
+                  </TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -1769,7 +1800,24 @@ const VMList: React.FC = () => {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  paginatedVms.map((vm) => (
+                  paginatedVms.map((vm) => {
+                    const tagLabels = (vm.tags || []).map((tag: any) =>
+                      typeof tag === 'string'
+                        ? tag
+                        : (tag.value || tag.tag_name || tag.name || '')
+                    ).filter(Boolean);
+                    const tagsJoined = tagLabels.length ? tagLabels.join(', ') : '-';
+
+                    const actionsBg =
+                      selectedVM?.id === vm.id
+                        ? hoveredVM?.id === vm.id
+                          ? 'rgba(25, 118, 210, 0.16)'
+                          : 'rgba(25, 118, 210, 0.12)'
+                        : hoveredVM?.id === vm.id
+                          ? 'rgba(25, 118, 210, 0.08)'
+                          : null;
+
+                    return (
                     <VMContextMenu
                       key={vm.id}
                       vm={vm}
@@ -1817,32 +1865,38 @@ const VMList: React.FC = () => {
                         }}
                       >
                         {columnVisibility.vcenter_name && <TableCell align="center">{vm.vcenter_name || '-'}</TableCell>}
-                        {columnVisibility.name && <TableCell align="center">{vm.name}</TableCell>}
+                        {columnVisibility.name && (
+                          <Tooltip title={vm.name} placement="top">
+                            <TableCell
+                              align="center"
+                              sx={{
+                                maxWidth: 220,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {vm.name}
+                            </TableCell>
+                          </Tooltip>
+                        )}
                         {columnVisibility.ip_address && <TableCell align="center">{vm.ip_address || '-'}</TableCell>}
                         {columnVisibility.tags && (
-                          <TableCell align="center">
-                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
-                              {vm.tags && vm.tags.length > 0 ? (
-                                vm.tags.map((tag: any, index: number) => {
-                                  // Tag formatı: {"key": "", "value": "ACompany"}
-                                  // Sadece value kısmını göster
-                                  const tagName = typeof tag === 'string' 
-                                    ? tag 
-                                    : (tag.value || tag.tag_name || tag.name || JSON.stringify(tag));
-                                  return (
-                                    <Chip
-                                      key={index}
-                                      label={tagName}
-                                      size="small"
-                                      sx={{ fontSize: '0.75rem' }}
-                                    />
-                                  );
-                                })
-                              ) : (
-                                <Typography variant="body2" color="text.secondary">-</Typography>
-                              )}
-                            </Box>
-                          </TableCell>
+                          <Tooltip title={tagsJoined} placement="top">
+                            <TableCell
+                              align="center"
+                              sx={{
+                                maxWidth: 240,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              <Typography variant="body2" component="span" noWrap display="block">
+                                {tagsJoined}
+                              </Typography>
+                            </TableCell>
+                          </Tooltip>
                         )}
                         {columnVisibility.power_state && <TableCell align="center">{getPowerStateChip(vm.power_state)}</TableCell>}
                         {columnVisibility.cpu_count && <TableCell align="center">{vm.cpu_count}</TableCell>}
@@ -1857,7 +1911,17 @@ const VMList: React.FC = () => {
                           </TableCell>
                         )}
                         {columnVisibility.vm_tools_version && <TableCell align="center">{vm.vm_tools_version || 'None'}</TableCell>}
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        <TableCell
+                          sx={{
+                            position: 'sticky',
+                            right: 0,
+                            zIndex: 2,
+                            whiteSpace: 'nowrap',
+                            backgroundColor: actionsBg ?? theme.palette.background.paper,
+                            borderLeft: (t) => `1px solid ${t.palette.divider}`,
+                            boxShadow: theme.palette.mode === 'dark' ? '-4px 0 12px rgba(0,0,0,0.35)' : '-4px 0 12px rgba(0,0,0,0.08)',
+                          }}
+                        >
                           <IconButton
                             size="small"
                             onClick={(e) => {
@@ -2036,7 +2100,8 @@ const VMList: React.FC = () => {
                         </TableCell>
                       </TableRow>
                     </VMContextMenu>
-                  ))
+                    );
+                  })
                 )}
               </TableBody>
             </Table>

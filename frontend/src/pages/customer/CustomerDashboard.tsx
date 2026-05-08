@@ -42,7 +42,7 @@ import ProfileDialog from '../../components/ProfileDialog';
 // Logo dosyası public/assets klasöründe olmalı
 const logoImage = '/assets/datatem-logo.png';
 
-const drawerWidth = 240;
+const drawerWidth = 208;
 const collapsedDrawerWidth = 64;
 
 const CustomerDashboard: React.FC = () => {
@@ -372,18 +372,19 @@ const CustomerDashboard: React.FC = () => {
                 <ListItemIcon
                   sx={{
                     minWidth: 0,
-                    mr: sidebarCollapsed ? 0 : 3,
+                    mr: sidebarCollapsed ? 0 : 2,
                     justifyContent: 'center',
                   }}
                 >
                   {item.icon}
                 </ListItemIcon>
-                <ListItemText 
-                  primary={item.text} 
-                  sx={{ 
+                <ListItemText
+                  primary={item.text}
+                  primaryTypographyProps={{ fontSize: '0.875rem' }}
+                  sx={{
                     opacity: sidebarCollapsed ? 0 : 1,
                     transition: 'opacity 0.2s',
-                  }} 
+                  }}
                 />
               </ListItem>
             </Tooltip>
@@ -409,7 +410,7 @@ const CustomerDashboard: React.FC = () => {
               <ListItemIcon
                 sx={{
                   minWidth: 0,
-                  mr: sidebarCollapsed ? 0 : 3,
+                  mr: sidebarCollapsed ? 0 : 2,
                   justifyContent: 'center',
                 }}
               >
@@ -417,12 +418,13 @@ const CustomerDashboard: React.FC = () => {
                   <NotificationsIcon />
                 </Badge>
               </ListItemIcon>
-              <ListItemText 
-                primary={t('dashboard.notifications')} 
-                sx={{ 
+              <ListItemText
+                primary={t('dashboard.notifications')}
+                primaryTypographyProps={{ fontSize: '0.875rem' }}
+                sx={{
                   opacity: sidebarCollapsed ? 0 : 1,
                   transition: 'opacity 0.2s',
-                }} 
+                }}
               />
             </ListItem>
           </Tooltip>
