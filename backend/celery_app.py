@@ -2,6 +2,7 @@ from celery import Celery
 from celery.schedules import crontab
 from typing import Optional, List
 from app.core.config import settings
+from app.core.json_file_settings_defaults import DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES
 from app.core.logging import get_logger
 from app.core.database import SessionLocal
 import sys
@@ -27,7 +28,7 @@ def load_settings():
     settings_file = get_settings_file()
     if not os.path.exists(settings_file):
         return {
-            "dashboard_refresh_interval_minutes": 15,
+            "dashboard_refresh_interval_minutes": DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES,
             "vm_list_refresh_interval_minutes": 5,
         }
     try:
@@ -35,7 +36,7 @@ def load_settings():
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {
-            "dashboard_refresh_interval_minutes": 15,
+            "dashboard_refresh_interval_minutes": DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES,
             "vm_list_refresh_interval_minutes": 5,
         }
 
@@ -43,7 +44,10 @@ def load_settings():
 def get_dashboard_refresh_interval_seconds():
     """Get dashboard refresh interval in seconds from settings"""
     settings = load_settings()
-    interval_minutes = settings.get("dashboard_refresh_interval_minutes", 15)
+    interval_minutes = settings.get(
+        "dashboard_refresh_interval_minutes",
+        DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES,
+    )
     return interval_minutes * 60  # Convert to seconds
 
 celery_app = Celery(
@@ -1069,9 +1073,10 @@ def update_all_vm_disk_sizes_task():
     finally:
         db.close()
 
-# Periodic task schedule - dinamik olarak settings'den alınır
+# Periodic task schedule — dashboard interval is read from the settings JSON when
+# this module loads (Beat/worker startup). vCenter sync stays 300s by design.
 def setup_beat_schedule():
-    """Setup Celery Beat schedule dynamically from settings"""
+    """Build Celery Beat schedule; dashboard cadence matches settings file at process start."""
     dashboard_refresh_interval = get_dashboard_refresh_interval_seconds()
 
     return {

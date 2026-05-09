@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from app.core.logging import get_logger
+from app.core.json_file_settings_defaults import DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES
 from app.services.cache_service import get_json_cache, set_json_cache, try_set_lock, delete_json_cache
 from app.services.vcenter_service import VCenterService
 from app.models.dashboard import VCenterSummary, VCenterAlarmCount, VMPerformanceMetric, VMTopTalker
@@ -22,9 +23,15 @@ def _get_dashboard_refresh_interval_seconds() -> int:
     try:
         from app.api.v1.settings.routes import load_settings
         settings = load_settings()
-        return int(settings.get("dashboard_refresh_interval_minutes", 15) * 60)
+        return int(
+            settings.get(
+                "dashboard_refresh_interval_minutes",
+                DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES,
+            )
+            * 60
+        )
     except Exception:
-        return 900  # 15 min default
+        return DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES * 60
 
 
 def _get_dashboard_cache_ttl_seconds() -> int:

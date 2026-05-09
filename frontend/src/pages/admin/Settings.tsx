@@ -36,7 +36,7 @@ const Settings: React.FC = () => {
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
   
-  const [dashboardRefreshMinutes, setDashboardRefreshMinutes] = useState(15);
+  const [dashboardRefreshMinutes, setDashboardRefreshMinutes] = useState(30);
   const [dashboardRefreshLoading, setDashboardRefreshLoading] = useState(false);
   const [dashboardRefreshSuccess, setDashboardRefreshSuccess] = useState('');
   const [dashboardRefreshError, setDashboardRefreshError] = useState('');
@@ -158,10 +158,14 @@ const Settings: React.FC = () => {
     
     setDashboardRefreshLoading(true);
     try {
-      await api.post('/settings/dashboard-refresh-interval', {
+      const res = await api.post('/settings/dashboard-refresh-interval', {
         interval_minutes: dashboardRefreshMinutes,
       });
-      setDashboardRefreshSuccess(t('settings.dashboardRefreshSaved'));
+      const parts = [t('settings.dashboardRefreshSaved')];
+      if (res.data?.beat_restart_recommended) {
+        parts.push(t('settings.dashboardBeatRestartHint'));
+      }
+      setDashboardRefreshSuccess(parts.join(' '));
     } catch (error: any) {
       setDashboardRefreshError(error.response?.data?.detail || t('settings.dashboardRefreshSaveFailed'));
     } finally {

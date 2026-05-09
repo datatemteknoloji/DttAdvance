@@ -12,6 +12,7 @@ from app.services.session_service import SessionService
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.models.iam_settings import IAMSettings
 from app.core.config import settings as app_settings
+from app.core.json_file_settings_defaults import DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES
 from app.api.websocket.connection_manager import connection_manager
 from app.models.ad_user import ADUser
 from app.models.encryption_key import EncryptionKey
@@ -153,7 +154,7 @@ def get_settings_file():
     if not os.path.exists(settings_file):
         os.makedirs(os.path.dirname(settings_file), exist_ok=True)
         default_settings = {
-            "dashboard_refresh_interval_minutes": 15,
+            "dashboard_refresh_interval_minutes": DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES,
             "vm_list_refresh_interval_minutes": 5,
         }
         with open(settings_file, 'w') as f:
@@ -169,7 +170,7 @@ def load_settings():
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {
-            "dashboard_refresh_interval_minutes": 15,
+            "dashboard_refresh_interval_minutes": DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES,
             "vm_list_refresh_interval_minutes": 5,
         }
 
@@ -281,7 +282,10 @@ async def get_dashboard_refresh_interval(
     
     settings = load_settings()
     return RefreshIntervalResponse(
-        interval_minutes=settings.get("dashboard_refresh_interval_minutes", 15)
+        interval_minutes=settings.get(
+            "dashboard_refresh_interval_minutes",
+            DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES,
+        )
     )
 
 
@@ -290,7 +294,7 @@ async def set_dashboard_refresh_interval(
     request: RefreshIntervalRequest,
     current_user: User = Depends(get_current_user)
 ):
-    """Set dashboard refresh interval"""
+    """Set dashboard refresh interval (minutes). Persists to deployment JSON; Celery Beat reads cadence at process start — restart Beat for new schedule."""
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Only admin can access settings")
     
@@ -301,7 +305,11 @@ async def set_dashboard_refresh_interval(
     settings["dashboard_refresh_interval_minutes"] = request.interval_minutes
     save_settings(settings)
     
-    return {"message": "Dashboard refresh interval updated", "interval_minutes": request.interval_minutes}
+    return {
+        "message": "Dashboard refresh interval updated",
+        "interval_minutes": request.interval_minutes,
+        "beat_restart_recommended": True,
+    }
 
 
 @router.get("/vm-list-refresh-interval", response_model=RefreshIntervalResponse)
@@ -333,9 +341,6 @@ async def set_vm_list_refresh_interval(
     settings = load_settings()
     settings["vm_list_refresh_interval_minutes"] = request.interval_minutes
     save_settings(settings)
-    
-    # TODO: Update Celery beat schedule dynamically
-    # This would require restarting Celery beat or using a dynamic scheduler
     
     return {"message": "VM list refresh interval updated", "interval_minutes": request.interval_minutes}
 

@@ -4578,7 +4578,7 @@ docker compose exec fastapi-backend python -c "from app.core.database import eng
 </p>
 <ul>
     <li><strong>vCenter Sync:</strong> VM synchronization every 5 minutes</li>
-    <li><strong>Dashboard Cache Refresh:</strong> Cache update every 15 minutes</li>
+    <li><strong>Dashboard Cache Refresh:</strong> Cache update every 30 minutes (default; configurable)</li>
     <li><strong>Disk Size Update:</strong> Disk size update twice daily (07:00 and 23:59)</li>
     <li><strong>Encryption Key Rotation:</strong> Key rotation check daily at 02:00</li>
 </ul>

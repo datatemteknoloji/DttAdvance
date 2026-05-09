@@ -91,7 +91,7 @@ Büyük sayfalar: `IAMModule.tsx` vb. — mümkünse küçük PR’lar için alt
 
 ## Celery Beat (özet — ayrıntı `backend/celery_app.py`)
 
-- vCenter sync (~5 dk), dashboard verisi DB (~15 dk), saatlik cache, disk boyutu güncellemesi (günde 2 slot), encryption key rotation kontrolü (~02:00), import task vb. Zamanlar kodda tanımlıdır; kesin cron için dosyayı oku.
+- vCenter sync (~5 dk), dashboard verisi DB (~30 dk varsayılan; admin JSON ayarı), saatlik cache, disk boyutu güncellemesi (günde 2 slot), encryption key rotation kontrolü (~02:00), import task vb. Zamanlar kodda tanımlıdır; kesin cron için dosyayı oku. Dashboard aralığı değişince Celery Beat yeniden başlatılmalı (beat schedule process başında okunur).
 
 ---
 
