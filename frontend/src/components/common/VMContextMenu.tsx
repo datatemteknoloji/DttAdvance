@@ -38,7 +38,7 @@ interface VMContextMenuProps {
   onPowerAction: (action: string) => void;
   onRefreshVM: () => void;
   onSnapshot: () => void;
-  onConsole: (type: 'text' | 'vmrc' | 'html5') => void;
+  onConsole: (type: 'vmrc' | 'html5') => void;
   onExistingISOMountOpen: () => void;
   onISOUploadOpen: () => void;
   onDisconnectISO?: () => void;

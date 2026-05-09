@@ -215,7 +215,6 @@ const VMList: React.FC = () => {
   const [vms, setVms] = useState<VM[]>([]);
   const [totalVmCount, setTotalVmCount] = useState(0);
   const [selectedVM, setSelectedVM] = useState<VM | null>(null);
-  const [hoveredVM, setHoveredVM] = useState<VM | null>(null);
   const [openContextMenuId, setOpenContextMenuId] = useState<number | null>(null);
   const [isoDialogOpen, setIsoDialogOpen] = useState(false);
   const [existingIsoDialogOpen, setExistingIsoDialogOpen] = useState(false);
@@ -1070,8 +1069,8 @@ const VMList: React.FC = () => {
     // ISO Unmount işlemi artık yapılmıyor - yeni ISO mount edildiğinde eski otomatik değişir
   };
 
-  const handleConsole = async (type: 'text' | 'vmrc' | 'html5') => {
-    const vmToUse = selectedVM || hoveredVM;
+  const handleConsole = async (type: 'vmrc' | 'html5') => {
+    const vmToUse = selectedVM;
     if (!vmToUse || !vmToUse.id) {
       showSnackbar(t('vmList.selectVM'), 'error');
       handleMenuClose();
@@ -1079,12 +1078,7 @@ const VMList: React.FC = () => {
     }
     setOpenContextMenuId(null);
     handleMenuClose();
-    
-    // Text console kaldırıldı - artık desteklenmiyor
-    if (type === 'text') {
-      return;
-    }
-    
+
     // HTML5 Console için direkt yeni sekmede aç
     if (type === 'html5') {
       try {
@@ -1119,7 +1113,7 @@ const VMList: React.FC = () => {
   };
 
   const handleDisconnectISO = async () => {
-    const vmToUse = selectedVM || hoveredVM;
+    const vmToUse = selectedVM;
     if (!vmToUse || !vmToUse.id) {
       showSnackbar(t('vmList.selectVM'), 'error');
       return;
@@ -1174,7 +1168,7 @@ const VMList: React.FC = () => {
   };
 
   const handleHTML5Console = async () => {
-    const vmToUse = selectedVM || hoveredVM;
+    const vmToUse = selectedVM;
     if (!vmToUse || !vmToUse.id) {
       showSnackbar(t('vmList.selectVM'), 'error');
       return;
@@ -1788,21 +1782,19 @@ const VMList: React.FC = () => {
                       hostPermissions={hostPermissions}
                     >
                       <TableRow 
-                        onMouseEnter={() => setHoveredVM(vm)}
-                        onMouseLeave={() => setHoveredVM(null)}
                         onClick={() => setSelectedVM(vm)}
-                        selected={selectedVM?.id === vm.id || hoveredVM?.id === vm.id}
+                        selected={selectedVM?.id === vm.id}
                         sx={{ 
                           cursor: 'context-menu',
+                          '&:hover:not(.Mui-selected)': {
+                            backgroundColor: 'rgba(25, 118, 210, 0.08)',
+                          },
                           '&.Mui-selected': {
                             backgroundColor: 'rgba(25, 118, 210, 0.12)',
                             '&:hover': {
                               backgroundColor: 'rgba(25, 118, 210, 0.16)',
                             },
                           },
-                          ...(hoveredVM?.id === vm.id && selectedVM?.id !== vm.id && {
-                            backgroundColor: 'rgba(25, 118, 210, 0.08)',
-                          }),
                         }}
                       >
                         {columnVisibility.name && (

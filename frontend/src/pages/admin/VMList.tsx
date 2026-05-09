@@ -224,7 +224,6 @@ const VMList: React.FC = () => {
   const { addUpload, updateProgress, removeUpload } = useUploadProgress();
   const { addSnapshot } = useSnapshotProgress();
   const [selectedVM, setSelectedVM] = useState<VM | null>(null);
-  const [hoveredVM, setHoveredVM] = useState<VM | null>(null);
   const [openContextMenuId, setOpenContextMenuId] = useState<number | null>(null);
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const [existingIsoDialogOpen, setExistingIsoDialogOpen] = useState(false);
@@ -1078,8 +1077,8 @@ const VMList: React.FC = () => {
   // handleSnapshotUpdate ve handleSnapshotRemove kaldırıldı
   // Snapshot progress takibi AdminDashboard'da yapılıyor (notification history'de)
 
-  const handleConsole = async (type: 'text' | 'vmrc' | 'html5') => {
-    const vmToUse = selectedVM || hoveredVM;
+  const handleConsole = async (type: 'vmrc' | 'html5') => {
+    const vmToUse = selectedVM;
     if (!vmToUse || !vmToUse.id) {
       showSnackbar(t('vmList.selectVM'), 'error');
       handleMenuClose();
@@ -1087,12 +1086,7 @@ const VMList: React.FC = () => {
     }
     setOpenContextMenuId(null);
     handleMenuClose();
-    
-    // Text console kaldırıldı - artık desteklenmiyor
-    if (type === 'text') {
-      return;
-    }
-    
+
     // HTML5 Console için direkt yeni sekmede aç (customer panel ile aynı)
     if (type === 'html5') {
       try {
@@ -1136,7 +1130,7 @@ const VMList: React.FC = () => {
   };
 
   const handleDisconnectISO = async () => {
-    const vmToUse = selectedVM || hoveredVM;
+    const vmToUse = selectedVM;
     if (!vmToUse || !vmToUse.id) {
       showSnackbar(t('vmList.selectVM'), 'error');
       return;
@@ -1194,7 +1188,7 @@ const VMList: React.FC = () => {
   };
 
   const handleHTML5Console = async () => {
-    const vmToUse = selectedVM || hoveredVM;
+    const vmToUse = selectedVM;
     if (!vmToUse || !vmToUse.id) {
       showSnackbar(t('vmList.selectVM'), 'error');
       return;
@@ -1826,15 +1820,6 @@ const VMList: React.FC = () => {
                     ).filter(Boolean);
                     const tagsJoined = tagLabels.length ? tagLabels.join(', ') : '-';
 
-                    const actionsBg =
-                      selectedVM?.id === vm.id
-                        ? hoveredVM?.id === vm.id
-                          ? 'rgba(25, 118, 210, 0.16)'
-                          : 'rgba(25, 118, 210, 0.12)'
-                        : hoveredVM?.id === vm.id
-                          ? 'rgba(25, 118, 210, 0.08)'
-                          : null;
-
                     return (
                     <VMContextMenu
                       key={vm.id}
@@ -1865,21 +1850,31 @@ const VMList: React.FC = () => {
                       hostPermissions={{ console: true, power: true, iso: true, snapshot: true }}
                     >
                       <TableRow 
-                        onMouseEnter={() => setHoveredVM(vm)}
-                        onMouseLeave={() => setHoveredVM(null)}
                         onClick={() => setSelectedVM(vm)}
-                        selected={selectedVM?.id === vm.id || hoveredVM?.id === vm.id}
+                        selected={selectedVM?.id === vm.id}
                         sx={{ 
                           cursor: 'context-menu',
+                          '&:hover:not(.Mui-selected)': {
+                            backgroundColor: 'rgba(25, 118, 210, 0.08)',
+                          },
                           '&.Mui-selected': {
                             backgroundColor: 'rgba(25, 118, 210, 0.12)',
                             '&:hover': {
                               backgroundColor: 'rgba(25, 118, 210, 0.16)',
                             },
                           },
-                          ...(hoveredVM?.id === vm.id && selectedVM?.id !== vm.id && {
+                          '& .vm-list-actions-cell': {
+                            backgroundColor: theme.palette.background.paper,
+                          },
+                          '&:hover:not(.Mui-selected) .vm-list-actions-cell': {
                             backgroundColor: 'rgba(25, 118, 210, 0.08)',
-                          }),
+                          },
+                          '&.Mui-selected .vm-list-actions-cell': {
+                            backgroundColor: 'rgba(25, 118, 210, 0.12)',
+                          },
+                          '&.Mui-selected:hover .vm-list-actions-cell': {
+                            backgroundColor: 'rgba(25, 118, 210, 0.16)',
+                          },
                         }}
                       >
                         {columnVisibility.vcenter_name && <TableCell align="center">{vm.vcenter_name || '-'}</TableCell>}
@@ -1985,12 +1980,12 @@ const VMList: React.FC = () => {
                         )}
                         {columnVisibility.vm_tools_version && <TableCell align="center">{vm.vm_tools_version || 'None'}</TableCell>}
                         <TableCell
+                          className="vm-list-actions-cell"
                           sx={{
                             position: 'sticky',
                             right: 0,
                             zIndex: 2,
                             whiteSpace: 'nowrap',
-                            backgroundColor: actionsBg ?? theme.palette.background.paper,
                             borderLeft: (t) => `1px solid ${t.palette.divider}`,
                             boxShadow: theme.palette.mode === 'dark' ? '-4px 0 12px rgba(0,0,0,0.35)' : '-4px 0 12px rgba(0,0,0,0.08)',
                           }}
