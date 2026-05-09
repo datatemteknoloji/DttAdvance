@@ -1199,10 +1199,9 @@ const VMList: React.FC = () => {
         return;
       }
 
-      // Backend'den HTML5 console sayfasını fetch et (vCenter REST API session ile)
-      // Token olarak user ID kullan (basit token)
+      // Backend'den HTML5 console sayfasını fetch et; access token URL'e yazılmaz.
       const token = localStorage.getItem('token') || '';
-      const html5ConsolePageUrl = `/api/v1/vms/${vmToUse.id}/html5-console-page?token=${token}`;
+      const html5ConsolePageUrl = `/api/v1/vms/${vmToUse.id}/html5-console-page`;
       
       // HTML5 console sayfasını fetch et
       const htmlResponse = await fetch(html5ConsolePageUrl, {

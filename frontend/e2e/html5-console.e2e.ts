@@ -235,8 +235,13 @@ test.describe('HTML5 Console E2E Tests', () => {
     
     // Proxy endpoint'ine direkt istek yap
     const response = await page.request.get(
-      `/api/v1/vms/${TEST_VM_ID}/html5-console-proxy?token=${token}`,
-      { timeout: 30000 }
+      `/api/v1/vms/${TEST_VM_ID}/html5-console-proxy`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        timeout: 30000,
+      }
     );
     
     // Response status kontrolü

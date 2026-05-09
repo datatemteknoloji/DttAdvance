@@ -62,8 +62,13 @@ test.describe('HTML5 Console API Tests', () => {
     test.skip(!vmId, 'VM bulunamadı');
 
     const response = await request.get(
-      `${API_BASE_URL}/api/v1/vms/${vmId}/html5-console-proxy?token=${authToken}`,
-      { timeout: 30000 }
+      `${API_BASE_URL}/api/v1/vms/${vmId}/html5-console-proxy`,
+      {
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+        timeout: 30000,
+      }
     );
 
     // Response status kontrolü
@@ -124,8 +129,13 @@ test.describe('HTML5 Console API Tests', () => {
     test.skip(!vmId, 'VM bulunamadı');
 
     const response = await request.get(
-      `${API_BASE_URL}/api/v1/vms/${vmId}/html5-console-proxy?token=invalid-token`,
-      { timeout: 30000 }
+      `${API_BASE_URL}/api/v1/vms/${vmId}/html5-console-proxy`,
+      {
+        headers: {
+          Authorization: 'Bearer invalid-token',
+        },
+        timeout: 30000,
+      }
     );
 
     // Geçersiz token ile 401 dönmeli

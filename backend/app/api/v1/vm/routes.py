@@ -12,9 +12,15 @@ from app.repositories.vcenter_repository import VCenterRepository
 from app.services.prometheus_service import PrometheusService
 from app.services.iso_upload_service import ISOUploadService
 from app.services.host_target_service import HostTargetService
+from app.services.html5_console_ticket_service import (
+    Html5ConsoleTicketError,
+    consume_html5_console_ticket,
+    create_html5_console_ticket,
+)
 from app.core.audit import AuditService
 from app.core.logging import get_logger
 import json
+import html
 import paramiko
 import asyncio
 import ssl
@@ -85,11 +91,18 @@ def _get_vm_list_cache_buster() -> str:
     return get_vm_list_cache_buster()
 
 
+def _get_bearer_token_from_request(request: Request) -> Optional[str]:
+    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        return auth_header[7:]
+    return None
+
+
 @router.websocket("/{vm_id}/html5-console-ws")
 async def html5_console_ws_proxy(
     websocket: WebSocket,
     vm_id: int,
-    token: str = Query(...),
+    ticket: str = Query(...),
 ):
     """
     WebMKS WebSocket proxy.
@@ -127,21 +140,19 @@ async def html5_console_ws_proxy(
         f"requested_subprotocols={subprotocols}, chosen_subprotocol={chosen_subprotocol}"
     )
 
-    # Authenticate (same pattern as /ws)
+    # Authenticate with the short-lived, VM-bound ticket from the generated console page.
     try:
-        from app.core.security import decode_access_token
-        if token.startswith("Bearer "):
-            token = token[7:]
-        payload = decode_access_token(token)
-        if payload is None:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
+        console_ticket = consume_html5_console_ticket(ticket, vm_id=vm_id)
+        if console_ticket is None:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid console ticket")
             return
-        username: str = payload.get("sub")
-        if not username:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Missing user in token")
-            return
+        username = console_ticket.username
+    except Html5ConsoleTicketError as e:
+        logger.warning(f"[HTML5 WS PROXY] ticket validation failed: {e}")
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Ticket validation failed")
+        return
     except Exception as e:
-        logger.warning(f"[HTML5 WS PROXY] token decode failed: {e}")
+        logger.warning(f"[HTML5 WS PROXY] ticket validation failed: {e}")
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Auth failed")
         return
 
@@ -1927,18 +1938,14 @@ async def get_console_ticket(
 async def get_html5_console_page(
     request: Request,
     vm_id: int,
-    token: Optional[str] = Query(None, description="Authentication token"),
     db: Session = Depends(get_db),
 ):
     """
     HTML5 Console sayfasını WMKS client ile yeni sekmede açmak için HTML sayfası oluştur
     WMKS client doğrudan WebSocket bağlantısı kurar (vCenter üzerinden)
     """
-    # Token kontrolü (query param veya Authorization header)
-    if not token:
-        auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-        if auth_header and auth_header.lower().startswith("bearer "):
-            token = auth_header[7:]
+    # Token kontrolü: access token URL'den değil, Authorization header'dan alınır.
+    token = _get_bearer_token_from_request(request)
 
     if not token:
         raise HTTPException(
@@ -2014,8 +2021,17 @@ async def get_html5_console_page(
         logger.error(f"Audit log failed for HTML5 console page access (VM {vm_id}): {e}", exc_info=True)
         # Devam et, HTML sayfası döndür
 
+    try:
+        ws_ticket = create_html5_console_ticket(username=username, vm_id=vm_id)
+    except Html5ConsoleTicketError as e:
+        logger.warning(f"HTML5 console ticket creation failed for VM {vm_id}, user {username}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="HTML5 console ticket oluşturulamadı",
+        ) from e
+
     # Browser asla ESXi host'a bağlanmasın: WMKS bağlantısını backend WebSocket proxy üzerinden yapacağız
-    # Proxy endpoint: /api/v1/vms/{vm_id}/html5-console-ws?token=...
+    # Proxy endpoint: /api/v1/vms/{vm_id}/html5-console-ws?ticket=...
     public_scheme = (request.headers.get("x-forwarded-proto") or request.headers.get("X-Forwarded-Proto") or request.url.scheme)
     public_host = (
         request.headers.get("x-forwarded-host")
@@ -2028,7 +2044,7 @@ async def get_html5_console_page(
         public_host = public_host.split(",")[0].strip()
 
     ws_scheme = "wss" if public_scheme == "https" else "ws"
-    proxy_ws_url = f"{ws_scheme}://{public_host}/api/v1/vms/{vm_id}/html5-console-ws?token={token}"
+    proxy_ws_url = f"{ws_scheme}://{public_host}/api/v1/vms/{vm_id}/html5-console-ws?ticket={ws_ticket}"
     
     # Frontend base URL'ini al (request'ten veya config'ten)
     # WMKS SDK absolute URL için gerekli (blob URL'den açılan sayfada relative path çalışmaz)
@@ -2050,6 +2066,9 @@ async def get_html5_console_page(
     
     # WMKS SDK absolute URL
     wmks_sdk_url = f"{frontend_base_url}/wmks/wmks.min.js"
+    vm_name_html = html.escape(vm_name)
+    proxy_ws_url_js = json.dumps(proxy_ws_url)
+    vm_name_js = json.dumps(vm_name)
     
     # HTML sayfası oluştur (WMKS client ile)
     html_content = f"""<!DOCTYPE html>
@@ -2057,7 +2076,7 @@ async def get_html5_console_page(
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HTML5 Console - {vm_name}</title>
+    <title>HTML5 Console - {vm_name_html}</title>
     <style>
         * {{
             margin: 0;
@@ -2200,7 +2219,7 @@ async def get_html5_console_page(
 <body>
     <div id="header">
         <div id="header-left">
-            <h1>HTML5 Console - {vm_name}</h1>
+            <h1>HTML5 Console - {vm_name_html}</h1>
             <div id="status">
                 <div id="status-indicator"></div>
                 <span id="status-text">Bağlanıyor...</span>
@@ -2222,13 +2241,13 @@ async def get_html5_console_page(
     </div>
     <script>
         (function() {{
-            const wsUrl = '{proxy_ws_url}';
-            const vmName = '{vm_name}';
+            const wsUrl = {proxy_ws_url_js};
+            const vmName = {vm_name_js};
             let wmksInstance = null;
             let enforceUsKeyboard = false;
             
             console.log('HTML5 Console Page Initialized');
-            console.log('WebSocket URL:', wsUrl);
+            console.log('WebSocket proxy ticket created');
             bindToolbarHandlers();
             
             // WMKS client başlat
@@ -2284,7 +2303,7 @@ async def get_html5_console_page(
                     }});
                     
                     // WebSocket bağlantısı kur (backend proxy)
-                    console.log('[WMKS] Connecting (backend proxy) to:', wsUrl);
+                    console.log('[WMKS] Connecting through backend proxy');
                     wmksInstance.connect(wsUrl);
                     
                     // Timeout (15 saniye)
@@ -2435,15 +2454,15 @@ async def get_html5_console_page(
 
 @router.get("/{vm_id}/html5-console")
 async def get_html5_console(
+    request: Request,
     vm_id: int,
-    token: Optional[str] = Query(None, description="Authentication token"),
     db: Session = Depends(get_db),
 ):
     """
     HTML5 Console için authenticated HTML sayfası döndür
-    Token ile authentication yapılır, session cookie'leri gerekmez
+    Authorization header ile authentication yapılır, session cookie'leri gerekmez
     """
-    # Token kontrolü (zorunlu - token yoksa hata döndür)
+    token = _get_bearer_token_from_request(request)
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -2757,15 +2776,16 @@ async def get_html5_console_auth(
 
 @router.get("/{vm_id}/html5-console-proxy")
 async def proxy_html5_console(
+    request: Request,
     vm_id: int,
-    token: Optional[str] = Query(None, description="Authentication token"),
     db: Session = Depends(get_db),
 ):
     """
     HTML5 Console proxy endpoint - X-Frame-Options header'ını kaldırarak iframe içinde göstermek için
     Session Manager kullanarak cached vCenter session ile HTML5 Console'u proxy eder
     """
-    # Token kontrolü
+    # Token kontrolü: access token URL'den değil, Authorization header'dan alınır.
+    token = _get_bearer_token_from_request(request)
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
