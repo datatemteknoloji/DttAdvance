@@ -136,9 +136,9 @@ const SecuritySettings: React.FC = () => {
   // MFA Config
   const [mfaConfig, setMfaConfig] = useState<MFAConfig | null>(null);
   const [mfaForm, setMfaForm] = useState({
-    mfa_enabled: true,
+    mfa_enabled: false,
     remember_days: 7,
-    issuer_name: 'DataCop',
+    issuer_name: 'DttAdvance Enterprise Platform',
   });
   
 

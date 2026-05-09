@@ -39,7 +39,7 @@ class MFAService:
         ).first()
         if setting:
             return setting.get_typed_value() or False
-        return True  # Default to enabled
+        return False  # Default to disabled (admin enables explicitly)
     
     def get_remember_days(self) -> int:
         """Get the number of days to remember a device"""
@@ -57,7 +57,7 @@ class MFAService:
         ).first()
         if setting and setting.value:
             return setting.value
-        return "DataCop"  # Default issuer name
+        return "DttAdvance Enterprise Platform"  # Default issuer name
     
     # ==================== Secret Management ====================
     

@@ -3,7 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DataCop Enterprise Platform</title>
+    <title>dttAdvance platform</title>
+    <script>
+      // Sync browser tab title with the active app_name from localStorage
+      // before React mounts. Eliminates the brief "stale title" flash on refresh.
+      try {
+        var __an = localStorage.getItem('app_name');
+        if (__an) document.title = __an;
+      } catch (e) { /* ignore */ }
+    </script>
     <link rel="icon" type="image/png" href="/favicon.png" />
     <!-- xterm.js for terminal emulation -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
