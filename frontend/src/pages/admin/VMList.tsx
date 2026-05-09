@@ -221,7 +221,7 @@ const VMList: React.FC = () => {
   const [vms, setVms] = useState<VM[]>([]);
   const [totalVmCount, setTotalVmCount] = useState(0);
   const { disconnectedCount, disconnectedVcenters } = useConnectionStatus();
-  const { addUpload, updateProgress, removeUpload } = useUploadProgress();
+  const { addUpload } = useUploadProgress();
   const { addSnapshot } = useSnapshotProgress();
   const [selectedVM, setSelectedVM] = useState<VM | null>(null);
   const [hoveredVM, setHoveredVM] = useState<VM | null>(null);
@@ -1283,11 +1283,6 @@ const VMList: React.FC = () => {
     });
     
     showSnackbar(t('vmList.isoUploadStarted'), 'success');
-  };
-
-  const handleUploadUpdate = (uploadId: string, progress: any) => {
-    // Sadece progress güncellemesi yap, notification AdminDashboard.tsx'te ekleniyor
-    updateProgress(uploadId, progress);
   };
 
   const handleExport = async (format: string) => {

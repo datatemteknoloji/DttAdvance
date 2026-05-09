@@ -34,7 +34,9 @@ function App() {
         path="/customer/*" 
         element={
           <ProtectedRoute requiredRole="customer">
+          <UploadProgressProvider>
             <CustomerDashboard />
+          </UploadProgressProvider>
           </ProtectedRoute>
         } 
       />

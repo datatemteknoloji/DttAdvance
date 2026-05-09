@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   Box,
@@ -276,8 +276,8 @@ const AdminDashboard: React.FC = () => {
   // Connection status hook - health check 1 dakikada bir
   const { disconnectedCount } = useConnectionStatus();
   
-  // Upload progress context
-  const { activeUploads, uploadProgresses, updateProgress, removeUpload } = useUploadProgress();
+  // Upload progress context (polling artık Provider içinde merkezi)
+  const { activeUploads, uploadProgresses } = useUploadProgress();
   
   // Backup import context
   const { activeImports, importProgresses } = useBackupImport();
@@ -324,71 +324,46 @@ const AdminDashboard: React.FC = () => {
     return unsubscribe;
   }, [disconnectedCount, snackbarHistory, t]);
 
-  // Upload progress polling
+  // Upload progress notification - polling artık UploadProgressContext içinde merkezi yapılıyor.
+  // Burada sadece status değişimlerine reaktif olarak snackbar history'ye not düşüyoruz.
+  const previousUploadStatusesRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
-    if (activeUploads.size === 0) return;
+    for (const [uploadId, progress] of uploadProgresses.entries()) {
+      const previousStatus = previousUploadStatusesRef.current.get(uploadId);
+      if (previousStatus === progress.status) continue;
 
-    // Upload durumlarını takip et (notification'ı sadece bir kez göstermek için)
-    const uploadStatuses = new Map<string, string>();
+      previousUploadStatusesRef.current.set(uploadId, progress.status);
 
-    const interval = setInterval(async () => {
-      for (const [uploadId] of activeUploads.entries()) {
-        try {
-          const response = await api.get(`/vms/upload-iso/${uploadId}/progress`);
-          const progress = response.data;
-          const previousStatus = uploadStatuses.get(uploadId);
-          uploadStatuses.set(uploadId, progress.status);
-          updateProgress(uploadId, progress);
-          
-          // Status değişikliğini kontrol et (sadece ilk kez tamamlandığında notification göster)
-          if (previousStatus !== progress.status) {
-            if (progress.status === 'completed') {
-              // Upload tamamlandı - notification ekle
-              const uploadInfo = uploadProgresses.get(uploadId);
-              const vmName = uploadInfo?.vmName || 'VM';
-              const message = t('vmList.isoUploadSuccess');
-              setSnackbarHistory((prev) => [
-                { message, severity: 'success' as const, timestamp: new Date() },
-                ...prev
-              ]);
-            } else if (progress.status === 'error') {
-              // Upload hatası - notification ekle
-              const uploadInfo = uploadProgresses.get(uploadId);
-              const vmName = uploadInfo?.vmName || 'VM';
-              const errorMessage = progress.message || t('common.error');
-              const message = `${t('vmList.isoUploadError')}: ${errorMessage}`;
-              setSnackbarHistory((prev) => [
-                { message, severity: 'error' as const, timestamp: new Date() },
-                ...prev
-              ]);
-            } else if (progress.status === 'cancelled') {
-              // Upload iptal edildi - notification ekle
-              const message = t('vmList.isoUploadCancelled');
-              setSnackbarHistory((prev) => [
-                { message, severity: 'error' as const, timestamp: new Date() },
-                ...prev
-              ]);
-            }
-          }
-          
-          // Tamamlanan veya hata alan upload'ları 3 saniye sonra kaldır
-          if (progress.status === 'completed' || progress.status === 'error' || progress.status === 'cancelled') {
-            setTimeout(() => {
-              removeUpload(uploadId);
-              uploadStatuses.delete(uploadId);
-            }, 3000);
-          }
-        } catch (error) {
-          console.error(`Upload progress kontrolü hatası (${uploadId}):`, error);
-        }
+      if (progress.status === 'completed') {
+        const message = t('vmList.isoUploadSuccess');
+        setSnackbarHistory((prev) => [
+          { message, severity: 'success' as const, timestamp: new Date() },
+          ...prev,
+        ]);
+      } else if (progress.status === 'error') {
+        const errorMessage = progress.message || t('common.error');
+        const message = `${t('vmList.isoUploadError')}: ${errorMessage}`;
+        setSnackbarHistory((prev) => [
+          { message, severity: 'error' as const, timestamp: new Date() },
+          ...prev,
+        ]);
+      } else if (progress.status === 'cancelled') {
+        const message = t('vmList.isoUploadCancelled');
+        setSnackbarHistory((prev) => [
+          { message, severity: 'error' as const, timestamp: new Date() },
+          ...prev,
+        ]);
       }
-    }, 1000); // Her saniye kontrol et
+    }
 
-    return () => {
-      clearInterval(interval);
-      uploadStatuses.clear();
-    };
-  }, [activeUploads, updateProgress, removeUpload, uploadProgresses, t]);
+    // Context tarafında removeUpload çağrıldığında (REMOVE_AFTER_FINAL_MS sonrası),
+    // ref'teki ilgili kaydı da temizle ki aynı uploadId tekrar kullanılırsa stale kalmasın.
+    for (const uploadId of previousUploadStatusesRef.current.keys()) {
+      if (!uploadProgresses.has(uploadId)) {
+        previousUploadStatusesRef.current.delete(uploadId);
+      }
+    }
+  }, [uploadProgresses, t]);
 
   // Snapshot progress polling
   useEffect(() => {

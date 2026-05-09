@@ -76,6 +76,7 @@ import {
 import api from '../../services/api';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useUploadProgress } from '../../contexts/UploadProgressContext';
 import ISOMountDialog from '../../components/ISOMountDialog';
 import ExistingISOMountDialog from '../../components/ExistingISOMountDialog';
 import ISOUploadDialog from '../../components/ISOUploadDialog';
@@ -220,7 +221,8 @@ const VMList: React.FC = () => {
   const [isoDialogOpen, setIsoDialogOpen] = useState(false);
   const [existingIsoDialogOpen, setExistingIsoDialogOpen] = useState(false);
   const [isoUploadDialogOpen, setIsoUploadDialogOpen] = useState(false);
-  const [activeUploads, setActiveUploads] = useState<Map<string, { vmId: number; vmName: string; uploadId: string }>>(new Map());
+  // Upload state artık merkezi context içinde (polling dahil)
+  const { activeUploads, uploadProgresses, addUpload } = useUploadProgress();
   const [uploadProgressDialogOpen, setUploadProgressDialogOpen] = useState(false);
   const [snapshotDialogOpen, setSnapshotDialogOpen] = useState(false);
   const [snapshotProgressDialogOpen, setSnapshotProgressDialogOpen] = useState(false);
@@ -1255,48 +1257,39 @@ const VMList: React.FC = () => {
 
   const handleUploadStart = (uploadId: string) => {
     if (!selectedVM) return;
-    
-    const newUploads = new Map(activeUploads);
-    newUploads.set(uploadId, {
+    addUpload(uploadId, {
       vmId: selectedVM.id,
       vmName: selectedVM.name,
       uploadId,
     });
-    setActiveUploads(newUploads);
-    
     showSnackbar(t('vmList.isoUploadStarted'), 'success');
   };
 
-  const handleUploadUpdate = (uploadId: string, progress: any) => {
-    if (progress.status === 'completed') {
-      showSnackbar(t('vmList.isoUploadSuccess'), 'success');
-      setTimeout(() => {
-        const uploads = new Map(activeUploads);
-        uploads.delete(uploadId);
-        setActiveUploads(uploads);
-      }, 3000);
-    } else if (progress.status === 'cancelled') {
-      showSnackbar(t('vmList.isoUploadCancelled'), 'error');
-      setTimeout(() => {
-        const uploads = new Map(activeUploads);
-        uploads.delete(uploadId);
-        setActiveUploads(uploads);
-      }, 3000);
-    } else if (progress.status === 'error') {
-      showSnackbar(`${t('vmList.isoUploadError')}: ${progress.message || t('common.error')}`, 'error');
-      setTimeout(() => {
-        const uploads = new Map(activeUploads);
-        uploads.delete(uploadId);
-        setActiveUploads(uploads);
-      }, 3000);
-    }
-  };
+  // Upload progress notification - polling ve auto-remove artık UploadProgressContext'in
+  // sorumluluğunda. Burada sadece status değişimini izleyip kullanıcıya snackbar gösteriyoruz.
+  const previousUploadStatusesRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    for (const [uploadId, progress] of uploadProgresses.entries()) {
+      const previousStatus = previousUploadStatusesRef.current.get(uploadId);
+      if (previousStatus === progress.status) continue;
 
-  const handleUploadRemove = (uploadId: string) => {
-    const uploads = new Map(activeUploads);
-    uploads.delete(uploadId);
-    setActiveUploads(uploads);
-  };
+      previousUploadStatusesRef.current.set(uploadId, progress.status);
+
+      if (progress.status === 'completed') {
+        showSnackbar(t('vmList.isoUploadSuccess'), 'success');
+      } else if (progress.status === 'cancelled') {
+        showSnackbar(t('vmList.isoUploadCancelled'), 'error');
+      } else if (progress.status === 'error') {
+        showSnackbar(`${t('vmList.isoUploadError')}: ${progress.message || t('common.error')}`, 'error');
+      }
+    }
+
+    for (const uploadId of previousUploadStatusesRef.current.keys()) {
+      if (!uploadProgresses.has(uploadId)) {
+        previousUploadStatusesRef.current.delete(uploadId);
+      }
+    }
+  }, [uploadProgresses, t]);
 
   const getSortIcon = (field: SortField) => {
     if (sortField !== field) return null;
@@ -2173,9 +2166,6 @@ const VMList: React.FC = () => {
       <UploadProgressDialog
         open={uploadProgressDialogOpen}
         onClose={() => setUploadProgressDialogOpen(false)}
-        uploads={activeUploads}
-        onUploadUpdate={handleUploadUpdate}
-        onUploadRemove={handleUploadRemove}
       />
 
       {/* Kolon Göster/Gizle Dialog */}

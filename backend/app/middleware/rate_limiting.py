@@ -65,6 +65,7 @@ class RateLimitingMiddleware(BaseHTTPMiddleware):
     # Endpoints to skip rate limiting (whitelist)
     SKIP_RATE_LIMIT_PATHS = [
         "/api/v1/vms/snapshot/status",  # Snapshot status endpoint (progress polling için çok fazla request)
+        "/api/v1/vms/upload-iso",  # ISO upload progress polling + cancel (büyük dosyada uzun süre polling)
         "/api/v1/vmperformance/internal/vcenter-metrics",  # Prometheus scrape (60s)
     ]
     
