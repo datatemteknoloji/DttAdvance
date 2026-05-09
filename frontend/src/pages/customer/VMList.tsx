@@ -431,9 +431,11 @@ const VMList: React.FC = () => {
 
   const handleExport = async (format: string) => {
     try {
-      const visibleColumns = Object.entries(columnVisibility)
-        .filter(([_, visible]) => visible)
-        .map(([key, _]) => key);
+      // Use canonical column order from columnDefinitions so exports
+      // match the on-screen table order regardless of object key insertion order.
+      const visibleColumns = columnDefinitions
+        .map((c) => c.key)
+        .filter((key) => columnVisibility[key]);
 
       const response = await api.post(`/export/${format === 'excel' ? 'excel' : format === 'word' ? 'word' : format}`, {
         columns: visibleColumns,
