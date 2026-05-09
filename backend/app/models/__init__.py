@@ -4,7 +4,6 @@ from app.models.vm import VM, VMTag
 from app.models.audit import AuditLog
 from app.models.admin_audit import AdminAuditLog
 from app.models.customer_audit import CustomerAuditLog
-from app.models.job import ScheduledJob, JobType, JobStatus
 from app.models.problem import SystemProblem, ProblemType, ProblemStatus
 from app.models.ad_user import ADUser, ADUserRole
 from app.models.ad_config import ADConfig
@@ -35,9 +34,6 @@ __all__ = [
     "AuditLog",
     "AdminAuditLog",
     "CustomerAuditLog",
-    "ScheduledJob",
-    "JobType",
-    "JobStatus",
     "SystemProblem",
     "ProblemType",
     "ProblemStatus",

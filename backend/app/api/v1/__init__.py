@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1 import auth, vcenter, vm, export, grafana, logs, problems, jobs, iam, settings, announcements, mfa, sso, docs, profile, backup, email, vmperformance, license, about, dev_tools
+from app.api.v1 import auth, vcenter, vm, export, grafana, logs, problems, iam, settings, announcements, mfa, sso, docs, profile, backup, email, vmperformance, license, about, dev_tools
 
 api_router = APIRouter()
 
@@ -29,7 +29,6 @@ api_router.add_api_route(
     response_model=dict
 )
 api_router.include_router(problems.router, prefix="/problems", tags=["problems"])
-api_router.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 api_router.include_router(iam.router)
 api_router.include_router(settings.router, prefix="/settings", tags=["settings"])
 api_router.include_router(announcements.router, tags=["announcements"])

@@ -2,11 +2,9 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
-from app.core.database import SessionLocal, engine, Base
+from app.core.database import SessionLocal, engine
 from app.models.user import User, UserRole, UserType
-from app.models.job import ScheduledJob, JobType, JobStatus
 from app.core.security import get_password_hash
-import os
 import time
 
 def wait_for_database(max_retries=30, retry_interval=2):
@@ -63,51 +61,8 @@ def init_db():
                 print(f"✓ Updated existing root user to ROOT type")
             else:
                 print("✓ Admin user already exists")
-        
-        # Load default jobs (skip if there are enum issues)
-        try:
-            init_default_jobs(db, admin.id)
-        except Exception as e:
-            print(f"⚠ Warning: Could not create default jobs: {e}")
-            print("⚠ You can create jobs manually from the admin panel.")
     finally:
         db.close()
 
-
-def init_default_jobs(db: Session, admin_id: int):
-    """Create default scheduled jobs"""
-    # Default jobs removed:
-    # - Node Exporter Kontrolü ve Yükleme: Removed (Node Exporter feature deprecated)
-    # - Yüksek CPU/Memory Kullanım Raporu: Removed (not implemented, requires Prometheus which was removed)
-    default_jobs = []
-    
-    for job_info in default_jobs:
-        # Check if job already exists
-        existing = db.query(ScheduledJob).filter(
-            ScheduledJob.name == job_info["name"]
-        ).first()
-        
-        if existing:
-            print(f"✓ Job already exists: {job_info['name']}")
-        else:
-            job_type_enum = job_info["job_type"]
-            
-            # Use enum's value (string) directly to avoid PostgreSQL enum issues
-            job_type_str = job_type_enum.value if isinstance(job_type_enum, JobType) else str(job_type_enum)
-            
-            job = ScheduledJob(
-                name=job_info["name"],
-                description=job_info["description"],
-                job_type=JobType(job_type_str),  # Create enum from string value
-                schedule_cron=job_info["schedule_cron"],
-                is_active=True,
-                config=job_info["config"],
-                created_by=admin_id,
-            )
-            db.add(job)
-            db.commit()
-            print(f"✓ Created default job: {job_info['name']}")
-
 if __name__ == "__main__":
     init_db()
-

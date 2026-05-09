@@ -32,8 +32,9 @@ Bu dosya **özet ve yönlendirme** içerir. Alan modelleri, endpoint imzaları v
 - **Admin dashboard** üst istatistik kart sırası (`frontend/src/pages/admin/Dashboard.tsx`): vCenter sayısı → toplam ESXi host → toplam VM → açık VM → kapalı VM.
 - **VM Monitoring** yalnızca admin: `/admin/vm-monitoring`. Müşteri panelinde bu rota yok.
 - **Vulnerability taraması** üründen kaldırıldı; ilgili tablo migration ile düşürülür (`backend/migrations/versions/` içinde `vulnerability` araması).
-- **Ansible job çalıştırma** kaldırıldı; `ScheduledJob` içinde `script_id` legacy. `ansible_scripts` / `ansible_executions` tabloları `20260509_drop_ansible` migration ile düşürülür — yeni özellik buraya bağlanmamalı.
-- **Node Exporter** kurulum / `NODE_EXPORTER_CHECK` job tipi ve `NODE_EXPORTER_NOT_INSTALLED` problem tipi kaldırılmıştır (`job.py`, `problem.py`). `NodeExporterService` deprecated uyarılıdır.
+- **Ansible job çalıştırma** kaldırıldı. `ansible_scripts` / `ansible_executions` tabloları `20260509_drop_ansible` migration ile düşürülür — yeni özellik buraya bağlanmamalı.
+- **Planlı görevler (Jobs API / `scheduled_jobs`)** kaldırıldı; `20260509_drop_scheduled_jobs` migration ile tablo düşer.
+- **Node Exporter** kurulum / `NODE_EXPORTER_CHECK` job tipi ve `NODE_EXPORTER_NOT_INSTALLED` problem tipi kaldırılmıştır (`problem.py`). `NodeExporterService` deprecated uyarılıdır.
 
 ---
 
