@@ -2013,15 +2013,12 @@ async def get_user_vm_permissions(
         # User has direct targets, use only user permissions
         if not user_permissions:
             # Create default permissions: console=True, iso=True, power=False
-            from app.models.host_permissions import MatchMode
             user_permissions = ADUserHostPermissions(
                 ad_user_id=ad_user.id,
                 console_permission=True,
                 power_permission=False,
                 iso_permission=True,  # Default: console + iso
                 snapshot_permission=False,
-                user_only=True,
-                match_mode=MatchMode.ANY.value,
             )
             db.add(user_permissions)
             db.commit()
@@ -2379,14 +2376,12 @@ async def remove_host_target_from_user(
             )
         else:
             # Create permissions record with all False
-            from app.models.host_permissions import MatchMode
             user_permissions = ADUserHostPermissions(
                 ad_user_id=ad_user.id,
                 console_permission=False,
                 power_permission=False,
                 iso_permission=False,
-                user_only=True,
-                match_mode=MatchMode.ANY.value,
+                snapshot_permission=False,
             )
             db.add(user_permissions)
             db.commit()
@@ -2494,14 +2489,12 @@ async def assign_host_targets_to_group(
                         ).first()
                         
                         if group_perm:
-                            from app.models.host_permissions import MatchMode
                             user_permissions = ADUserHostPermissions(
                                 ad_user_id=member.id,
                                 console_permission=group_perm.console_permission,
                                 power_permission=group_perm.power_permission,
                                 iso_permission=group_perm.iso_permission,
-                                user_only=True,
-                                match_mode=MatchMode.ANY.value,
+                                snapshot_permission=group_perm.snapshot_permission,
                             )
                             db.add(user_permissions)
                             
@@ -3029,15 +3022,12 @@ async def get_user_host_permissions(
         permissions = ad_user.host_permissions
         if not permissions:
             # Create default permissions: console=True, iso=True, power=False
-            from app.models.host_permissions import MatchMode
             permissions = ADUserHostPermissions(
                 ad_user_id=user_id,
                 console_permission=True,
                 power_permission=False,
                 iso_permission=True,  # Default: console + iso
                 snapshot_permission=False,
-                user_only=True,
-                match_mode=MatchMode.ANY.value,
             )
             db.add(permissions)
             db.commit()
@@ -3060,24 +3050,28 @@ async def get_user_host_permissions(
         # DB'e yaz (önce DB - Kural 7)
         permissions = ad_user.host_permissions
         if not permissions:
-            from app.models.host_permissions import MatchMode
             permissions = ADUserHostPermissions(
                 ad_user_id=user_id,
                 console_permission=False,
                 power_permission=False,
                 iso_permission=False,
-                user_only=True,
-                match_mode=MatchMode.ANY.value,
+                snapshot_permission=False,
             )
             db.add(permissions)
             db.commit()
             db.refresh(permissions)
         else:
             # Update existing permissions to False if not already
-            if permissions.console_permission or permissions.power_permission or permissions.iso_permission:
+            if (
+                permissions.console_permission
+                or permissions.power_permission
+                or permissions.iso_permission
+                or permissions.snapshot_permission
+            ):
                 permissions.console_permission = False
                 permissions.power_permission = False
                 permissions.iso_permission = False
+                permissions.snapshot_permission = False
                 db.commit()
                 db.refresh(permissions)
         
@@ -3098,6 +3092,7 @@ async def get_user_host_permissions(
     console_permission = False
     power_permission = False
     iso_permission = False
+    snapshot_permission = False
     
     if ad_user.groups:
         for group in ad_user.groups:
@@ -3108,7 +3103,58 @@ async def get_user_host_permissions(
                 console_permission = console_permission or group_perm.console_permission
                 power_permission = power_permission or group_perm.power_permission
                 iso_permission = iso_permission or group_perm.iso_permission
+                snapshot_permission = snapshot_permission or group_perm.snapshot_permission
     
+    return HostPermissionsResponse(
+        console_permission=console_permission,
+        power_permission=power_permission,
+        iso_permission=iso_permission,
+        snapshot_permission=snapshot_permission,
+    )
+
+
+def _empty_host_permissions_response() -> HostPermissionsResponse:
+    return HostPermissionsResponse(
+        console_permission=False,
+        power_permission=False,
+        iso_permission=False,
+        snapshot_permission=False,
+    )
+
+
+def _get_or_create_ad_user_row_host_permissions(db: Session, ad_user: ADUser) -> ADUserHostPermissions:
+    """AD user has direct host targets: host function flags come only from ``ADUserHostPermissions``."""
+    row = ad_user.host_permissions
+    if row:
+        return row
+    row = ADUserHostPermissions(
+        ad_user_id=ad_user.id,
+        console_permission=True,
+        power_permission=False,
+        iso_permission=True,
+        snapshot_permission=False,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _merge_ad_group_host_permissions(db: Session, ad_user: ADUser) -> HostPermissionsResponse:
+    """AD user has no direct targets: OR-merge each group's host function flags (Kural 5)."""
+    console_permission = False
+    power_permission = False
+    iso_permission = False
+    snapshot_permission = False
+    for group in ad_user.groups or []:
+        group_permissions = db.query(ADGroupHostPermissions).filter(
+            ADGroupHostPermissions.ad_group_id == group.id
+        ).first()
+        if group_permissions:
+            console_permission = console_permission or group_permissions.console_permission
+            power_permission = power_permission or group_permissions.power_permission
+            iso_permission = iso_permission or group_permissions.iso_permission
+            snapshot_permission = snapshot_permission or group_permissions.snapshot_permission
     return HostPermissionsResponse(
         console_permission=console_permission,
         power_permission=power_permission,
@@ -3123,138 +3169,83 @@ async def get_current_user_host_permissions(
     current_user: User = Depends(get_current_user),
 ):
     """Get host permissions for the current logged-in user (combines user and group permissions)"""
-    from app.models.ad_user import ADUser
     from sqlalchemy.orm import joinedload
     from app.models.host_target import ADUserHostTarget, ADGroupHostTarget
-    
-    # Check if user is local or AD
-    from app.services.user_service import UserService
-    from app.core.logging import get_logger
-    logger = get_logger(__name__)
-    
-    logger.info(f"[ENDPOINT] get_current_user_host_permissions called for user: {current_user.username} (id: {current_user.id}, type: {current_user.user_type.value})")
-    
+
+    logger.info(
+        "[ENDPOINT] get_current_user_host_permissions called for user: %s (id: %s, type: %s)",
+        current_user.username,
+        current_user.id,
+        current_user.user_type.value,
+    )
+
     if current_user.user_type == UserType.LOCAL:
-        # Local user - get permissions from UserService
-        logger.info(f"Getting host permissions for local user: {current_user.username} (id: {current_user.id})")
+        logger.info(
+            "Getting host permissions for local user: %s (id: %s)",
+            current_user.username,
+            current_user.id,
+        )
         user_service = UserService(db)
         user_permissions = user_service.get_user_host_permissions(current_user.id)
-        logger.info(f"Retrieved permissions from UserService: {user_permissions}")
-        
-        # Check if user has any host targets
+        logger.info("Retrieved permissions from UserService: %s", user_permissions)
+
         user_targets = user_service.get_user_host_targets(current_user.id)
-        logger.info(f"User host targets: {user_targets}")
+        logger.info("User host targets: %s", user_targets)
         if not user_targets:
-            # No host targets, return all false
-            logger.warning(f"User {current_user.username} has no host targets, returning all False permissions")
-            return HostPermissionsResponse(
-                console_permission=False,
-                power_permission=False,
-                iso_permission=False,
-                snapshot_permission=False,
+            logger.warning(
+                "User %s has no host targets, returning all False permissions",
+                current_user.username,
             )
-        
-        # Return local user permissions
+            return _empty_host_permissions_response()
+
         response = HostPermissionsResponse(
             console_permission=user_permissions.get("console_permission", True),
             power_permission=user_permissions.get("power_permission", False),
             iso_permission=user_permissions.get("iso_permission", False),
             snapshot_permission=user_permissions.get("snapshot_permission", False),
         )
-        logger.info(f"Returning permissions for user {current_user.username}: console={response.console_permission}, power={response.power_permission}, iso={response.iso_permission}")
-        return response
-    
-    # AD user - existing logic
-    ad_user_repo = ADUserRepository(db)
-    # Eager load relationships
-    ad_user = db.query(ADUser).options(
-        joinedload(ADUser.host_targets).joinedload(ADUserHostTarget.host_target),
-        joinedload(ADUser.groups).joinedload(ADGroup.host_targets).joinedload(ADGroupHostTarget.host_target),
-        joinedload(ADUser.host_permissions)
-    ).filter(ADUser.username == current_user.username).first()
-    
-    if not ad_user:
-        # Not an AD user, return default permissions (all false for non-AD users)
-        return HostPermissionsResponse(
-            console_permission=False,
-            power_permission=False,
-            iso_permission=False,
-            snapshot_permission=False,
+        logger.info(
+            "Returning permissions for user %s: console=%s, power=%s, iso=%s",
+            current_user.username,
+            response.console_permission,
+            response.power_permission,
+            response.iso_permission,
         )
-    
-    # 1. Bu user için host targetların tamamı silinir ve hiçbir host kalmaz ise 
-    # o usera atanan bütün host functionlarda sıfırlanmalıdır.
+        return response
+
+    ad_user = (
+        db.query(ADUser)
+        .options(
+            joinedload(ADUser.host_targets).joinedload(ADUserHostTarget.host_target),
+            joinedload(ADUser.groups)
+            .joinedload(ADGroup.host_targets)
+            .joinedload(ADGroupHostTarget.host_target),
+            joinedload(ADUser.host_permissions),
+        )
+        .filter(ADUser.username == current_user.username)
+        .first()
+    )
+
+    if not ad_user:
+        return _empty_host_permissions_response()
+
     service = HostTargetService(db)
     effective_targets = service.get_effective_host_targets_for_ad_user(ad_user)
-    
-    # Eğer effective target'lar boşsa, tüm permissions False döndür
     if not effective_targets:
-        return HostPermissionsResponse(
-            console_permission=False,
-            power_permission=False,
-            iso_permission=False,
-            snapshot_permission=False,
-        )
-    
-    # User has effective targets, check if user has direct permissions
-    # 5. Grup bazında yapılan yetkilendirmeler user bazında yapılan yetkilendirmeleri 
-    # birtek eğer userda hiçbir host target mevcut değilse override edebilmelidir.
-    # Burada user'ın direct target'ı varsa, sadece user permissions kullanılır
-    # Eğer user'ın direct target'ı yoksa, grup permissions kullanılır
-    
+        return _empty_host_permissions_response()
+
+    # Kural 5: group-level host functions apply only when the user has no direct host targets.
     user_has_direct_targets = ad_user.host_targets is not None and len(ad_user.host_targets) > 0
-    
     if user_has_direct_targets:
-        # User has direct targets, use only user permissions
-        user_permissions = ad_user.host_permissions
-        if not user_permissions:
-            # Create default permissions: console=True, iso=True, power=False
-            from app.models.host_permissions import MatchMode
-            user_permissions = ADUserHostPermissions(
-                ad_user_id=ad_user.id,
-                console_permission=True,
-                power_permission=False,
-                iso_permission=True,  # Default: console + iso
-                snapshot_permission=False,
-                user_only=True,
-                match_mode=MatchMode.ANY.value,
-            )
-            db.add(user_permissions)
-            db.commit()
-            db.refresh(user_permissions)
-        
+        user_permissions = _get_or_create_ad_user_row_host_permissions(db, ad_user)
         return HostPermissionsResponse(
             console_permission=user_permissions.console_permission,
             power_permission=user_permissions.power_permission,
             iso_permission=user_permissions.iso_permission,
             snapshot_permission=user_permissions.snapshot_permission,
         )
-    else:
-        # User has no direct targets, use group permissions (Kural 5)
-        console_permission = False
-        power_permission = False
-        iso_permission = False
-        snapshot_permission = False
-        
-    if ad_user.groups:
-        for group in ad_user.groups:
-            group_permissions = db.query(ADGroupHostPermissions).filter(
-                ADGroupHostPermissions.ad_group_id == group.id
-            ).first()
-            
-            if group_permissions:
-                # OR logic: if group has permission, user has it
-                console_permission = console_permission or group_permissions.console_permission
-                power_permission = power_permission or group_permissions.power_permission
-                iso_permission = iso_permission or group_permissions.iso_permission
-                snapshot_permission = snapshot_permission or group_permissions.snapshot_permission
-    
-    return HostPermissionsResponse(
-        console_permission=console_permission,
-        power_permission=power_permission,
-        iso_permission=iso_permission,
-        snapshot_permission=snapshot_permission,
-    )
+
+    return _merge_ad_group_host_permissions(db, ad_user)
 
 
 @router.put("/users/{user_id}/host-permissions", response_model=HostPermissionsResponse)

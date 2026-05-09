@@ -529,7 +529,6 @@ class ADService:
         """Yeni kullanıcı için grup host permissions'larını uygula"""
         try:
             from app.models.host_permissions import ADUserHostPermissions, ADGroupHostPermissions
-            from app.models.host_permissions import MatchMode
             
             # Kullanıcının zaten host permissions'ı varsa, işlem yapma
             existing_permissions = self.db.query(ADUserHostPermissions).filter(
@@ -543,6 +542,7 @@ class ADService:
             console_permission = False
             power_permission = False
             iso_permission = False
+            snapshot_permission = False
             
             if user.groups:
                 for group in user.groups:
@@ -553,16 +553,16 @@ class ADService:
                         console_permission = console_permission or group_perm.console_permission
                         power_permission = power_permission or group_perm.power_permission
                         iso_permission = iso_permission or group_perm.iso_permission
+                        snapshot_permission = snapshot_permission or group_perm.snapshot_permission
             
             # Eğer grup yetkileri varsa, kullanıcıya uygula
-            if console_permission or power_permission or iso_permission:
+            if console_permission or power_permission or iso_permission or snapshot_permission:
                 user_permissions = ADUserHostPermissions(
                     ad_user_id=user.id,
                     console_permission=console_permission,
                     power_permission=power_permission,
                     iso_permission=iso_permission,
-                    user_only=True,
-                    match_mode=MatchMode.ANY.value,
+                    snapshot_permission=snapshot_permission,
                 )
                 self.db.add(user_permissions)
                 self.db.commit()
@@ -573,7 +573,8 @@ class ADService:
                     username=user.username,
                     console_permission=console_permission,
                     power_permission=power_permission,
-                    iso_permission=iso_permission
+                    iso_permission=iso_permission,
+                    snapshot_permission=snapshot_permission,
                 )
         except Exception as e:
             logger.warning(f"Failed to apply group host permissions to new user {user.username}: {e}")
