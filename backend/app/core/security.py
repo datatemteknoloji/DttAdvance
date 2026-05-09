@@ -108,7 +108,7 @@ def decrypt_secret(encrypted_secret: str) -> str:
 
 def encrypt_json(data: dict) -> str:
     """JSON verisini şifreleme (audit log details için)"""
-    if not data:
+    if data is None:
         return ""
     try:
         import json
@@ -139,6 +139,38 @@ def decrypt_json(encrypted_json: str) -> dict:
     except Exception as e:
         logger.error(f"decrypt_json: Failed to decrypt JSON: {e}", exc_info=True)
         return {}
+
+
+def try_decrypt_json(encrypted_json: Optional[str]) -> Optional[dict]:
+    """
+    Audit geçişi için: şifre çözülemezse None döner; çağıran legacy `details` kolonuna düşebilir.
+    Boş dict geçerli bir çözüm sonucudur (None değildir).
+    """
+    if not encrypted_json or not str(encrypted_json).strip():
+        return None
+    try:
+        import json
+        key = get_encryption_key()
+        f = Fernet(key)
+        decrypted = f.decrypt(base64.b64decode(encrypted_json.encode()))
+        return json.loads(decrypted.decode())
+    except Exception:
+        logger.debug("try_decrypt_json: decrypt failed")
+        return None
+
+
+def try_decrypt_secret(encrypted_secret: Optional[str]) -> Optional[str]:
+    """Audit geçişi için: şifre çözülemezse None; başarılı çözüm boş string olabilir."""
+    if not encrypted_secret or not str(encrypted_secret).strip():
+        return None
+    try:
+        key = get_encryption_key()
+        f = Fernet(key)
+        decrypted = f.decrypt(base64.b64decode(encrypted_secret.encode()))
+        return decrypted.decode()
+    except Exception:
+        logger.debug("try_decrypt_secret: decrypt failed")
+        return None
 
 
 def get_token_hash(token: str) -> str:

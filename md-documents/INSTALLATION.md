@@ -298,6 +298,16 @@ sleep 5
 docker compose exec fastapi-backend alembic upgrade head
 ```
 
+Depo kökünde (`/datacop`) tek `docker-compose.yml` kullanıyorsanız veya host’ta Python 3.9 gibi imajdaki (3.11) ortamdan farklı bir sürüm varken Alembic’i **doğrudan host’ta** çalıştırmak istemiyorsanız, aynı işi sarmalayan betik:
+
+```bash
+cd /datacop
+./backend/scripts/run_alembic_docker.sh          # varsayılan: upgrade head
+./backend/scripts/run_alembic_docker.sh current
+```
+
+İsteğe bağlı: `DATACOP_COMPOSE_FILE` (compose dosya yolu), `DATACOP_BACKEND_CONTAINER` (varsayılan `fastapi-backend`).
+
 ## 8. Servisleri Başlatma
 
 ### 8.1. Tüm Servisleri Başlat

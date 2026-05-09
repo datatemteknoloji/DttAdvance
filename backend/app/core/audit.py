@@ -220,8 +220,8 @@ class AuditService:
             encrypted_ip_address = None
             encrypted_user_agent = None
             
-            if details:
-                encrypted_details = encrypt_json(details)
+            if details is not None:
+                encrypted_details = encrypt_json(details) or None
             if ip_address:
                 encrypted_ip_address = encrypt_secret(ip_address)
             if user_agent:

@@ -24,24 +24,30 @@ class CustomerAuditLog(Base):
     user = relationship("User", foreign_keys=[user_id])
 
     def get_details(self):
-        """Şifrelenmiş details'i çöz ve döndür"""
+        """
+        Okuma politikası: önce `encrypted_details`; çözüm başarısızsa veya yoksa legacy `details`.
+        """
         if self.encrypted_details:
-            from app.core.security import decrypt_json
-            return decrypt_json(self.encrypted_details)
+            from app.core.security import try_decrypt_json
+            decrypted = try_decrypt_json(self.encrypted_details)
+            if decrypted is not None:
+                return decrypted
         return self.details or {}
     
     def get_ip_address(self):
-        """Şifrelenmiş IP adresini çöz ve döndür"""
         if self.encrypted_ip_address:
-            from app.core.security import decrypt_secret
-            return decrypt_secret(self.encrypted_ip_address)
+            from app.core.security import try_decrypt_secret
+            decrypted = try_decrypt_secret(self.encrypted_ip_address)
+            if decrypted is not None:
+                return decrypted
         return self.ip_address
     
     def get_user_agent(self):
-        """Şifrelenmiş user agent'i çöz ve döndür"""
         if self.encrypted_user_agent:
-            from app.core.security import decrypt_secret
-            return decrypt_secret(self.encrypted_user_agent)
+            from app.core.security import try_decrypt_secret
+            decrypted = try_decrypt_secret(self.encrypted_user_agent)
+            if decrypted is not None:
+                return decrypted
         return self.user_agent
 
 
