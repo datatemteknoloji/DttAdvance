@@ -1,4 +1,4 @@
-"""Database initialization script - creates default admin user and default playbooks"""
+"""Database initialization script — creates default admin user."""
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
@@ -90,8 +90,6 @@ def init_default_jobs(db: Session, admin_id: int):
         if existing:
             print(f"✓ Job already exists: {job_info['name']}")
         else:
-            # SQLAlchemy needs the enum value (string), not the enum name
-            # JobType.NODE_EXPORTER_CHECK.value returns "node_exporter_check"
             job_type_enum = job_info["job_type"]
             
             # Use enum's value (string) directly to avoid PostgreSQL enum issues

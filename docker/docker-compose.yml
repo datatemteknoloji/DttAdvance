@@ -178,28 +178,6 @@ services:
       - datacop-network
     command: sh -c "cd /app && celery -A celery_app beat --loglevel=info"
 
-  # Ansible Worker
-  ansible-worker:
-    build:
-      context: ./ansible-worker
-      dockerfile: Dockerfile
-    container_name: ansible-worker
-    environment:
-      FASTAPI_BACKEND_URL: http://fastapi-backend:8000
-      INTERNAL_API_TOKEN: datacop-internal-token
-    volumes:
-      - ansible_workspace:/tmp/ansible
-      # Mount SSH keys for passwordless SSH to target VMs
-      - /root/.ssh:/root/.ssh:ro
-      - /root/.ssh/known_hosts:/root/.ssh/known_hosts
-      # Mount backend templates directory so Ansible can find template files
-      - ../backend/ansible_playbooks/templates:/app/templates:ro
-    ports:
-      - "8080:8080"
-    networks:
-      - datacop-network
-    privileged: true
-
   # Grafana
   grafana:
     image: grafana/grafana:latest
@@ -325,6 +303,5 @@ volumes:
   postgres_grafana_data:
   redis_data:
   grafana_data:
-  ansible_workspace:
   prometheus_data:
 

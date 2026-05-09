@@ -123,7 +123,7 @@ const AuditLogs: React.FC = () => {
             vmIds.add(vmId);
           }
         }
-        // Ansible execution ve node exporter gibi action'lardan target_vms'leri topla
+        // Bazı audit action'larından target_vms'leri topla
         if (log.details && log.details.target_vms && Array.isArray(log.details.target_vms)) {
           log.details.target_vms.forEach((vmId: number) => {
             if (!isNaN(vmId) && !vmCache.has(vmId)) {

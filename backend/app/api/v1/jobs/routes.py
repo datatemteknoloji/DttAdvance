@@ -174,10 +174,9 @@ async def run_job(
         }
     
     elif job.job_type == JobType.CUSTOM and job.script_id:
-        # Ansible execution removed - return error
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Ansible execution özelliği kaldırıldı. Custom script execution artık desteklenmiyor.",
+            detail="Özel script ile çalıştırma kaldırıldı; bu job artık desteklenmiyor.",
         )
     
     else:

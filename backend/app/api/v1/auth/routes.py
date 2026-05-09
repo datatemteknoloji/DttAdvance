@@ -784,33 +784,8 @@ async def login(
         except Exception as e:
             logger.warning(f"Failed to start audit log task for login: {e}")
         
-        # Check node-exporter status (non-blocking, skip if takes too long)
-        # NOTE: This check is disabled during login to prevent timeout issues
-        # Node exporter status can be checked separately via /api/v1/vms/monitoring endpoints
-        node_exporter_check = None
-        # Temporarily disabled to prevent login timeout
-        # try:
-        #     import asyncio
-        #     node_exporter_service = NodeExporterService(db)
-        #     try:
-        #         check_results = await asyncio.wait_for(
-        #             node_exporter_service.check_multiple_vms(user=user),
-        #             timeout=0.5  # Very short timeout
-        #         )
-        #         vms_without_exporter = node_exporter_service.get_vms_without_node_exporter(check_results)
-        #         
-        #         if vms_without_exporter:
-        #             node_exporter_check = {
-        #                 "vms_without_exporter": vms_without_exporter,
-        #                 "count": len(vms_without_exporter)
-        #             }
-        #     except asyncio.TimeoutError:
-        #         logger.debug("Node-exporter check timeout during login, skipping")
-        #     except Exception as e:
-        #         logger.debug(f"Node-exporter check failed during login: {e}")
-        # except Exception as e:
-        #     logger.debug(f"Node-exporter check error during login: {e}")
-        
+        node_exporter_check = None  # legacy response field; VM monitoring uses dedicated endpoints
+
         # Transaction'ı commit et (idle transaction'ları önlemek için)
         try:
             db.commit()

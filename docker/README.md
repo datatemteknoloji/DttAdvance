@@ -7,9 +7,6 @@ Bu klasör Docker Compose dosyalarını ve Docker konfigürasyonlarını içerir
 ```
 /datacop/docker/
 ├── docker-compose.yml      # Ana compose dosyası
-├── ansible-worker/         # Ansible worker Dockerfile ve kodu
-│   ├── Dockerfile
-│   └── ansible_worker.py
 └── nginx/                  # Nginx konfigürasyonu (opsiyonel)
     └── nginx.conf
 ```
@@ -31,7 +28,6 @@ docker compose down
 Docker-compose.yml dosyası `/datacop/docker` klasöründen çalıştırıldığı için:
 - `../backend` -> `/datacop/backend`
 - `../frontend` -> `/datacop/frontend`
-- `./ansible-worker` -> `/datacop/docker/ansible-worker`
 - `./nginx/nginx.conf` -> `/datacop/docker/nginx/nginx.conf`
 
 ## Environment Variables

@@ -25,7 +25,7 @@ class ScheduledJob(Base):
     name = Column(String, nullable=False)
     description = Column(Text, nullable=True)
     job_type = Column(Enum(JobType, native_enum=False, length=50), nullable=False)
-    script_id = Column(Integer, nullable=True)  # For custom jobs (Ansible removed - kept for backward compatibility)
+    script_id = Column(Integer, nullable=True)  # Legacy column; unused for new jobs
     schedule_cron = Column(String, nullable=True)  # Cron expression (e.g., "0 0 * * 0" for weekly)
     is_active = Column(Boolean, default=True)
     last_run_at = Column(DateTime(timezone=True), nullable=True)
@@ -38,5 +38,4 @@ class ScheduledJob(Base):
     config = Column(JSON, nullable=True)  # e.g., {"cpu_threshold": 80, "memory_threshold": 80}
     
     # Relationships
-    # AnsibleScript relationship removed - Ansible execution feature removed
 

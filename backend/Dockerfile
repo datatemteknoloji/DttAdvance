@@ -7,7 +7,7 @@ ARG OFFLINE_BUILD=false
 ARG PIP_CACHE_DIR=.pip-cache
 
 # System dependencies
-# libffi-dev / python3-dev: ansible-core; libkrb5-dev: gssapi (SSO)
+# libffi-dev / python3-dev: native wheels; libkrb5-dev: gssapi (SSO)
 # cairo/pango/gdk-pixbuf: WeasyPrint
 # APT requires registry access during docker build unless using a pre-built application image from the offline package.
 RUN if [ "$OFFLINE_BUILD" = "true" ]; then \

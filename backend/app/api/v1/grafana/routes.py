@@ -60,7 +60,7 @@ async def update_prometheus_targets_internal(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Prometheus hedeflerini güncelle (Internal - Ansible'dan çağrılır, X-Internal-Token ile korunur)"""
+    """Prometheus hedeflerini güncelle (Internal; X-Internal-Token ile korunur)"""
     # Check internal token
     internal_token = request.headers.get("X-Internal-Token")
     if settings.INTERNAL_API_TOKEN and internal_token != settings.INTERNAL_API_TOKEN:
@@ -102,7 +102,7 @@ async def add_prometheus_target_internal(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Tek bir VM target'ı Prometheus vms.json dosyasına ekle (Internal - Ansible'dan çağrılır, X-Internal-Token ile korunur)"""
+    """Tek bir VM target'ı Prometheus vms.json dosyasına ekle (Internal; X-Internal-Token ile korunur)"""
     # Check internal token
     internal_token = request.headers.get("X-Internal-Token")
     if settings.INTERNAL_API_TOKEN and internal_token != settings.INTERNAL_API_TOKEN:
@@ -175,7 +175,7 @@ async def reload_prometheus_internal(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Prometheus konfigürasyonunu reload et (Internal - Ansible'dan çağrılır, X-Internal-Token ile korunur)"""
+    """Prometheus konfigürasyonunu reload et (Internal; X-Internal-Token ile korunur)"""
     # Check internal token
     internal_token = request.headers.get("X-Internal-Token")
     if settings.INTERNAL_API_TOKEN and internal_token != settings.INTERNAL_API_TOKEN:

@@ -9,7 +9,6 @@ from app.models.problem import SystemProblem, ProblemType, ProblemStatus
 from app.services.problem_service import ProblemService
 from app.core.audit import AuditService
 from app.core.logging import get_logger
-import os
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -98,18 +97,5 @@ async def acknowledge_problem(
         description=problem.description,
         metadata=problem.problem_metadata,
         created_at=problem.created_at.isoformat(),
-    )
-
-
-@router.post("/problems/node-exporter/install")
-async def install_node_exporter_for_problems(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin),
-):
-    """Node-exporter yüklü olmayan tüm VM'lere node-exporter yükle (Admin only) - REMOVED"""
-    # Node-exporter feature removed
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Node Exporter özelliği kaldırıldı. Bu endpoint artık desteklenmiyor.",
     )
 

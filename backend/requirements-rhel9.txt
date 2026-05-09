@@ -1,5 +1,5 @@
 # RHEL 9.4 Compatible Requirements
-# This file is optimized for RHEL 9.4 with ansible-core support
+# This file is optimized for RHEL 9.4 (Python 3.11 app runtime).
 
 # Core FastAPI dependencies
 fastapi==0.104.1
@@ -26,11 +26,6 @@ celery==5.3.4
 # VMware Integration
 pyvmomi==8.0.2.0.1
 
-# Ansible - RHEL 9.4 uses ansible-core (not ansible package)
-# ansible-core 2.14.x is stable and compatible with RHEL 9.4
-ansible-core==2.14.10
-ansible-runner==2.3.4
-
 # WebSocket
 websockets==12.0
 
@@ -51,11 +46,6 @@ ldap3==2.9.1
 python-dotenv==1.0.0
 structlog==23.2.0
 prometheus-client==0.19.0
-
-# Note: If installing on RHEL 9.4 host (not container):
-# 1. Install ansible-core from EPEL: sudo dnf install ansible-core
-# 2. Or use: pip install ansible-core==2.14.10
-# 3. ansible-runner can be installed via pip
 
 
 

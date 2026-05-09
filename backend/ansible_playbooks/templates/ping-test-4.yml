@@ -1,5 +1,0 @@
----
-- hosts: linux
-  tasks:
-    - name: Test bağlantı
-      ping:
