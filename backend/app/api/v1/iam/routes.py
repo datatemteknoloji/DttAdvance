@@ -1013,6 +1013,10 @@ class LocalGroupCreateRequest(BaseModel):
     description: Optional[str] = None
 
 
+class UpdateLocalGroupRoleRequest(BaseModel):
+    role: str  # "none", "admin", "customer"
+
+
 class LocalGroupResponse(BaseModel):
     id: int
     group_name: str
@@ -1191,7 +1195,7 @@ async def create_local_user(
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
-            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role=g.group_role.value)
             for g in (user.local_groups or [])
         ],
     )
@@ -1268,7 +1272,7 @@ async def get_local_users(
                 is_unlimited_access=user.is_unlimited_access,
                 access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
                 groups=[
-                    ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+                    ADGroupBasicResponse(id=g.id, group_name=g.name, group_role=g.group_role.value)
                     for g in (user.local_groups or [])
                 ],
             )
@@ -1317,7 +1321,7 @@ async def get_local_user(
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
-            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role=g.group_role.value)
             for g in (user.local_groups or [])
         ],
     )
@@ -1421,7 +1425,7 @@ async def update_local_user(
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
-            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role="none")
+            ADGroupBasicResponse(id=g.id, group_name=g.name, group_role=g.group_role.value)
             for g in (user.local_groups or [])
         ],
     )
@@ -1760,6 +1764,63 @@ async def create_local_group(
         group_name=group.name,
         member_count=len(group.users or []),
         host_targets=[],
+        group_role=group.group_role.value,
+    )
+
+
+@router.put("/local-groups/{group_id}/role", response_model=LocalGroupResponse)
+async def update_local_group_role(
+    group_id: int,
+    request: UpdateLocalGroupRoleRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Local grup rolünü güncelle; üyelerin users.role değeri tüm local gruplarına göre yeniden hesaplanır."""
+    try:
+        role = ADGroupRole(request.role.lower())
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Geçersiz rol: {request.role}. Geçerli roller: none, admin, customer",
+        )
+
+    from sqlalchemy.orm import joinedload
+
+    group = (
+        db.query(LocalGroup)
+        .options(joinedload(LocalGroup.users))
+        .filter(LocalGroup.id == group_id)
+        .first()
+    )
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+
+    group.group_role = role
+
+    user_service = UserService(db)
+    member_ids = [u.id for u in (group.users or [])]
+    for uid in member_ids:
+        user_service.recalculate_local_user_role_from_local_groups(uid, do_commit=False)
+
+    db.commit()
+    db.refresh(group)
+
+    hts = HostTargetService(db)
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_group_role_updated",
+        resource_type="local_group",
+        resource_id=str(group.id),
+        details={"group_name": group.name, "group_role": role.value, "member_count": len(member_ids)},
+    )
+
+    return LocalGroupResponse(
+        id=group.id,
+        group_name=group.name,
+        member_count=len(group.users or []),
+        host_targets=[t.name for t in hts.get_local_group_targets(group.id)],
+        group_role=group.group_role.value,
     )
 
 
@@ -1768,7 +1829,9 @@ async def get_local_groups(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     search: Optional[str] = Query(None),
-    sort_by: Optional[str] = Query(None, description="Sort by: group_name, member_count, created_at"),
+    sort_by: Optional[str] = Query(
+        None, description="Sort by: group_name, group_role, member_count, created_at"
+    ),
     sort_order: Optional[str] = Query("asc"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin),
@@ -1784,6 +1847,8 @@ async def get_local_groups(
         all_groups.sort(key=lambda g: len(g.users or []), reverse=is_desc)
     elif sort_by == "created_at":
         all_groups.sort(key=lambda g: g.created_at or datetime.min, reverse=is_desc)
+    elif sort_by == "group_role":
+        all_groups.sort(key=lambda g: (g.group_role or ADGroupRole.NONE).value, reverse=is_desc)
     else:
         all_groups.sort(key=lambda g: (g.name or "").lower(), reverse=is_desc)
 
@@ -1796,6 +1861,7 @@ async def get_local_groups(
             group_name=g.name,
             member_count=len(g.users or []),
             host_targets=[t.name for t in hts.get_local_group_targets(g.id)],
+            group_role=g.group_role.value,
         )
         for g in page_items
     ]
@@ -2120,12 +2186,25 @@ async def delete_local_group(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin),
 ):
-    group = db.query(LocalGroup).filter(LocalGroup.id == group_id).first()
+    from sqlalchemy.orm import joinedload
+
+    group = (
+        db.query(LocalGroup)
+        .options(joinedload(LocalGroup.users))
+        .filter(LocalGroup.id == group_id)
+        .first()
+    )
     if not group:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
 
     group_name = group.name
+    member_ids = [u.id for u in (group.users or [])]
     db.delete(group)
+    db.commit()
+
+    user_service = UserService(db)
+    for uid in member_ids:
+        user_service.recalculate_local_user_role_from_local_groups(uid, do_commit=False)
     db.commit()
 
     AuditService().log_action(

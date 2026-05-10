@@ -1,8 +1,9 @@
-from sqlalchemy import Column, Integer, String, DateTime, Table, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, Table, ForeignKey, Enum
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from app.core.database import Base
+from app.models.ad_group import ADGroupRole
 
 
 local_group_members = Table(
@@ -19,6 +20,11 @@ class LocalGroup(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, unique=True, index=True, nullable=False)
     description = Column(String, nullable=True)
+    group_role = Column(
+        Enum(ADGroupRole, values_callable=lambda x: [e.value for e in x], native_enum=False),
+        default=ADGroupRole.NONE,
+        nullable=False,
+    )
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 from app.models.user import User, UserRole, UserType
 from app.models.iam_settings import IAMSettings
 from app.models.local_group import LocalGroup
+from app.models.ad_group import ADGroupRole
 from app.models.user_host_target import UserHostTarget
 from app.models.host_target import LocalGroupHostTarget
 from app.repositories.user_repository import UserRepository
@@ -83,6 +84,7 @@ class UserService:
 
         user = self.user_repo.create(user)
         self._sync_local_user_groups(user, group_names or [])
+        self.recalculate_local_user_role_from_local_groups(user.id)
         logger.info(f"Local user created: {username} (id: {user.id})")
         return user
 
@@ -184,6 +186,7 @@ class UserService:
         user = self.user_repo.update(user)
         if group_names is not None:
             self._sync_local_user_groups(user, group_names)
+            self.recalculate_local_user_role_from_local_groups(user_id)
         logger.info(f"Local user updated: {user.username} (id: {user_id})")
         return user
 
@@ -544,6 +547,58 @@ class UserService:
                 if self.delete_local_user(user.id):
                     deleted_count += 1
         return deleted_count
+
+    @staticmethod
+    def highest_user_role_from_local_groups(groups: Optional[List[LocalGroup]]) -> UserRole:
+        """ADMIN > CUSTOMER > NONE — AD grup rolü önceliği ile aynı."""
+        if not groups:
+            return UserRole.NONE
+        has_customer = False
+        for g in groups:
+            gr = getattr(g, "group_role", None) or ADGroupRole.NONE
+            if gr == ADGroupRole.ADMIN:
+                return UserRole.ADMIN
+            if gr == ADGroupRole.CUSTOMER:
+                has_customer = True
+        if has_customer:
+            return UserRole.CUSTOMER
+        return UserRole.NONE
+
+    def _clear_local_user_host_targets_and_permissions(self, user_id: int) -> None:
+        existing_targets = self.user_host_target_repo.get_for_user(user_id)
+        for rel in existing_targets:
+            self.db.delete(rel)
+        permissions = self.user_host_permissions_repo.get_for_user(user_id)
+        if permissions:
+            self.db.delete(permissions)
+
+    def recalculate_local_user_role_from_local_groups(self, user_id: int, *, do_commit: bool = True) -> None:
+        """Üyenin tüm local gruplarına göre users.role güncellenir (AD update_group_role ile aynı fikir)."""
+        user = (
+            self.db.query(User)
+            .options(joinedload(User.local_groups))
+            .filter(User.id == user_id, User.user_type == UserType.LOCAL)
+            .first()
+        )
+        if not user or user.user_type == UserType.ROOT or user.username == "root":
+            return
+        old_role = user.role
+        new_role = self.highest_user_role_from_local_groups(user.local_groups)
+        if new_role == old_role:
+            return
+        user.role = new_role
+        if new_role == UserRole.NONE and old_role != UserRole.NONE:
+            self._clear_local_user_host_targets_and_permissions(user_id)
+        if do_commit:
+            self.db.commit()
+            self.db.refresh(user)
+        logger.info(
+            "local_user_role_recalculated_from_groups",
+            user_id=user_id,
+            username=user.username,
+            old_role=old_role.value,
+            new_role=new_role.value,
+        )
 
     def _sync_local_user_groups(self, user: User, group_names: List[str]) -> None:
         if user.user_type != UserType.LOCAL:

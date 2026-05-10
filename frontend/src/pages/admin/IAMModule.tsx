@@ -1053,7 +1053,14 @@ const IAMModule: React.FC = () => {
 
   const handleUpdateGroupRole = async (group: ADGroup, newRole: string) => {
     if (group.source === 'local') {
-      showSnackbar(t('iam.groupRoleUpdateFailed') || 'Local groups do not support role updates', 'error');
+      try {
+        await api.put(`/iam/local-groups/${group.id}/role`, { role: newRole });
+        showSnackbar(t('iam.groupRoleUpdated', { name: group.group_name }), 'success');
+        fetchGroups();
+        fetchUsers();
+      } catch (err: any) {
+        showSnackbar(err.response?.data?.detail || t('iam.groupRoleUpdateFailed'), 'error');
+      }
       return;
     }
     try {
@@ -1517,11 +1524,6 @@ const IAMModule: React.FC = () => {
     setHostTargetDialogOpen(true);
   };
 
-  /** Grup satırındaki tıklanabilir ikonlar + context menü (local grupta disabled Select tıklanamaz olduğu için) */
-  const openGroupHostTargetsFromRow = (group: ADGroup) => {
-    handleOpenHostTargetDialogForGroup(group);
-  };
-
   const openGroupHostPermissionsFromRow = async (group: ADGroup) => {
     handleCloseContextMenu();
     setHostTargetDialogOpen(false);
@@ -1570,7 +1572,9 @@ const IAMModule: React.FC = () => {
       const g = groups.find(
         (gr) => gr.id === target.id && (target.groupSource ? gr.source === target.groupSource : true),
       );
-      if (g) await openGroupHostPermissionsFromRow(g);
+      if (g && (g.host_targets?.length ?? 0) > 0) {
+        await openGroupHostPermissionsFromRow(g);
+      }
       return;
     }
 
@@ -1621,6 +1625,28 @@ const IAMModule: React.FC = () => {
     setHostPermissionsDialogUserType(target.user_type || null);
     setHostPermissionsDialogGroupSource(null);
     setHostPermissionsDialogOpen(true);
+  };
+
+  /** Sağ tık menüsünde host function: kullanıcıda veya grupta en az bir host target yoksa kapalı */
+  const isContextAuthorizeHostFunctionDisabled = (): boolean => {
+    if (!contextMenuTarget) return true;
+    if (contextMenuTarget.type === 'user') {
+      const u = allUsers.find(
+        (x) =>
+          x.id === contextMenuTarget.id &&
+          (contextMenuTarget.user_type ? x.user_type === contextMenuTarget.user_type : true),
+      );
+      return !((u?.host_targets?.length ?? 0) > 0);
+    }
+    if (contextMenuTarget.type === 'group') {
+      const g = groups.find(
+        (gr) =>
+          gr.id === contextMenuTarget.id &&
+          (contextMenuTarget.groupSource ? gr.source === contextMenuTarget.groupSource : true),
+      );
+      return !((g?.host_targets?.length ?? 0) > 0);
+    }
+    return true;
   };
 
   const handleSaveHostTargets = async () => {
@@ -2280,19 +2306,9 @@ const IAMModule: React.FC = () => {
                               </Typography>
                             </Box>
                           </StyledContextMenuItem>
-                          <StyledContextMenuItem 
+                          <StyledContextMenuItem
                             onClick={handleContextHostAuthorizeFunction}
-                            disabled={
-                              !contextMenuTarget ||
-                              (contextMenuTarget.type === 'user' &&
-                                !(
-                                  allUsers.find(
-                                    (u) =>
-                                      u.id === contextMenuTarget.id &&
-                                      u.user_type === contextMenuTarget.user_type,
-                                  )?.host_targets?.length ?? 0
-                                ))
-                            }
+                            disabled={isContextAuthorizeHostFunctionDisabled()}
                           >
                             <SecurityIcon />
                             <Box>
@@ -2754,73 +2770,17 @@ const IAMModule: React.FC = () => {
                             )}
                           </Box>
                         </TableCell>
-                        <TableCell align="center">
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: 0.5,
-                              flexWrap: 'wrap',
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {isLocalGroup ? (
-                              <Chip
-                                label={getRoleLabel(group.group_role)}
-                                color={getRoleColor(group.group_role) as any}
-                                size="small"
-                                sx={{
-                                  height: 32,
-                                  ...(isDarkMode && {
-                                    backgroundColor:
-                                      group.group_role === 'admin'
-                                        ? '#d32f2f'
-                                        : group.group_role === 'customer'
-                                          ? '#1976d2'
-                                          : '#616161',
-                                    color: '#ffffff',
-                                    fontWeight: 600,
-                                  }),
-                                }}
-                              />
-                            ) : (
-                              <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
-                                <Select
-                                  value={group.group_role}
-                                  onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
-                                >
-                                  <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                  <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                  <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                                </Select>
-                              </FormControl>
-                            )}
-                            <Tooltip title={t('iam.hostAuthorize')}>
-                              <IconButton
-                                size="small"
-                                color="primary"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openGroupHostTargetsFromRow(group);
-                                }}
-                              >
-                                <ServerIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                            <Tooltip title={t('iam.authorizeHostFunction')}>
-                              <IconButton
-                                size="small"
-                                color="primary"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void openGroupHostPermissionsFromRow(group);
-                                }}
-                              >
-                                <SecurityIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                          </Box>
+                        <TableCell align="center" onClick={(e) => e.stopPropagation()}>
+                          <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
+                            <Select
+                              value={group.group_role}
+                              onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
+                            >
+                              <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
+                              <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
+                              <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+                            </Select>
+                          </FormControl>
                         </TableCell>
                         <TableCell align="center">
                           <IconButton
@@ -2846,19 +2806,9 @@ const IAMModule: React.FC = () => {
                                   </Typography>
                                 </Box>
                               </StyledContextMenuItem>
-                              <StyledContextMenuItem 
+                              <StyledContextMenuItem
                                 onClick={handleContextHostAuthorizeFunction}
-                                disabled={
-                                  !contextMenuTarget ||
-                                  (contextMenuTarget.type === 'user' &&
-                                    !(
-                                      allUsers.find(
-                                        (u) =>
-                                          u.id === contextMenuTarget.id &&
-                                          u.user_type === contextMenuTarget.user_type,
-                                      )?.host_targets?.length ?? 0
-                                    ))
-                                }
+                                disabled={isContextAuthorizeHostFunctionDisabled()}
                               >
                                 <SecurityIcon />
                                 <Box>
