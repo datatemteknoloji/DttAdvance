@@ -3,11 +3,13 @@ from sqlalchemy.orm import Session
 from app.models.vm import VM
 from app.models.ad_user import ADUser
 from app.models.ad_group import ADGroup
+from app.models.user import User
 from app.models.host_target import HostTarget
 from app.repositories.host_target_repository import (
     HostTargetRepository,
     ADUserHostTargetRepository,
     ADGroupHostTargetRepository,
+    LocalGroupHostTargetRepository,
 )
 from app.repositories.ad_repository import ADUserRepository
 from app.repositories.ad_group_repository import ADGroupRepository
@@ -25,6 +27,7 @@ class HostTargetService:
         self.host_target_repo = HostTargetRepository(db)
         self.user_target_repo = ADUserHostTargetRepository(db)
         self.group_target_repo = ADGroupHostTargetRepository(db)
+        self.local_group_target_repo = LocalGroupHostTargetRepository(db)
         self.ad_user_repo = ADUserRepository(db)
         self.ad_group_repo = ADGroupRepository(db)
 
@@ -123,6 +126,47 @@ class HostTargetService:
                 target=target_name,
             )
         return removed
+
+    def assign_targets_to_local_group(self, local_group_id: int, target_names: List[str]) -> List[HostTarget]:
+        targets = self.host_target_repo.ensure_targets(target_names)
+        self.local_group_target_repo.add_targets(local_group_id, targets)
+        logger.info(
+            "host_targets_assigned_to_local_group",
+            local_group_id=local_group_id,
+            targets=[t.name for t in targets],
+        )
+        return targets
+
+    def remove_target_from_local_group(self, local_group_id: int, target_name: str) -> bool:
+        target = self.host_target_repo.get_by_name(target_name)
+        if not target:
+            return False
+        removed = self.local_group_target_repo.remove_target(local_group_id, target.id)
+        if removed:
+            logger.info(
+                "host_target_removed_from_local_group",
+                local_group_id=local_group_id,
+                target=target_name,
+            )
+        return removed
+
+    def get_local_group_targets(self, local_group_id: int) -> List[HostTarget]:
+        return self.local_group_target_repo.get_targets_for_group(local_group_id)
+
+    def get_effective_host_targets_for_local_user(self, user: User) -> Set[str]:
+        """AD kullanıcı kuralı ile aynı: doğrudan hedef varsa sadece o; yoksa local grup hedeflerinin birleşimi."""
+        direct_names: Set[str] = set()
+        if user.host_targets and len(user.host_targets) > 0:
+            for rel in user.host_targets:
+                if rel.host_target and rel.host_target.name:
+                    direct_names.add(rel.host_target.name)
+            return direct_names
+        group_names: Set[str] = set()
+        for group in user.local_groups or []:
+            for rel in group.host_targets or []:
+                if rel.host_target and rel.host_target.name:
+                    group_names.add(rel.host_target.name)
+        return group_names
 
     def get_user_targets(self, ad_user_id: int) -> List[HostTarget]:
         """Get all host targets assigned to a user"""

@@ -8,8 +8,12 @@ from app.models.problem import SystemProblem, ProblemType, ProblemStatus
 from app.models.ad_user import ADUser, ADUserRole
 from app.models.ad_config import ADConfig
 from app.models.ad_group import ADGroup, ADGroupRole
-from app.models.host_target import HostTarget, ADUserHostTarget, ADGroupHostTarget
-from app.models.host_permissions import ADUserHostPermissions, ADGroupHostPermissions
+from app.models.host_target import HostTarget, ADUserHostTarget, ADGroupHostTarget, LocalGroupHostTarget
+from app.models.host_permissions import (
+    ADUserHostPermissions,
+    ADGroupHostPermissions,
+    LocalGroupHostPermissions,
+)
 from app.models.user_host_target import UserHostTarget
 from app.models.user_host_permissions import UserHostPermissions
 from app.models.announcement import Announcement
@@ -45,10 +49,12 @@ __all__ = [
     "HostTarget",
     "ADUserHostTarget",
     "ADGroupHostTarget",
+    "LocalGroupHostTarget",
     "UserHostTarget",
     "UserHostPermissions",
     "ADUserHostPermissions",
     "ADGroupHostPermissions",
+    "LocalGroupHostPermissions",
     "Announcement",
     "AnnouncementRead",
     "IAMSettings",

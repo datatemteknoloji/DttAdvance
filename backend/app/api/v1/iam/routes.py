@@ -27,7 +27,14 @@ from app.models.ad_user import ADUser, ADUserRole
 from app.models.ad_config import ADConfig
 from app.models.ad_group import ADGroup, ADGroupRole
 from app.models.iam_settings import IAMSettings
-from app.models.host_permissions import ADUserHostPermissions, ADGroupHostPermissions
+from app.models.host_permissions import (
+    ADUserHostPermissions,
+    ADGroupHostPermissions,
+    LocalGroupHostPermissions,
+)
+from app.models.user_host_permissions import UserHostPermissions
+from app.models.user_host_target import UserHostTarget
+from app.models.host_target import LocalGroupHostTarget
 from app.services.ad_service import ADService
 from app.services.ad_group_service import ADGroupService
 from app.services.user_service import UserService
@@ -1595,7 +1602,7 @@ async def get_local_user_host_permissions(
             detail="Local user not found",
         )
     
-    permissions = user_service.get_user_host_permissions(user_id)
+    permissions = user_service.get_resolved_local_user_host_permissions(user_id)
     return permissions
 
 
@@ -1738,6 +1745,7 @@ async def create_local_group(
         id=group.id,
         group_name=group.name,
         member_count=len(group.users or []),
+        host_targets=[],
     )
 
 
@@ -1767,11 +1775,13 @@ async def get_local_groups(
 
     total = len(all_groups)
     page_items = all_groups[skip:skip + limit]
+    hts = HostTargetService(db)
     groups = [
         LocalGroupResponse(
             id=g.id,
             group_name=g.name,
             member_count=len(g.users or []),
+            host_targets=[t.name for t in hts.get_local_group_targets(g.id)],
         )
         for g in page_items
     ]
@@ -1824,6 +1834,270 @@ async def get_local_group_members(
             )
         )
     return result
+
+
+@router.get("/local-groups/{group_id}/host-targets", response_model=UserHostTargetsResponse)
+async def get_local_group_host_targets(
+    group_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    group = db.query(LocalGroup).filter(LocalGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+    service = HostTargetService(db)
+    targets = service.get_local_group_targets(group_id)
+    return UserHostTargetsResponse(targets=[t.name for t in targets])
+
+
+@router.put("/local-groups/{group_id}/host-targets", response_model=List[str])
+async def assign_host_targets_to_local_group(
+    group_id: int,
+    request: HostTargetUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    from sqlalchemy.orm import joinedload
+
+    group = db.query(LocalGroup).filter(LocalGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+
+    service = HostTargetService(db)
+    targets = service.assign_targets_to_local_group(group.id, request.targets)
+
+    group = (
+        db.query(LocalGroup)
+        .options(joinedload(LocalGroup.users))
+        .filter(LocalGroup.id == group_id)
+        .first()
+    )
+    if group.users:
+        for u in group.users:
+            if u.user_type != UserType.LOCAL:
+                continue
+            member = (
+                db.query(User)
+                .options(
+                    joinedload(User.host_targets).joinedload(UserHostTarget.host_target),
+                    joinedload(User.local_groups)
+                    .joinedload(LocalGroup.host_targets)
+                    .joinedload(LocalGroupHostTarget.host_target),
+                )
+                .filter(User.id == u.id)
+                .first()
+            )
+            if not member:
+                continue
+            user_has_direct = member.host_targets is not None and len(member.host_targets) > 0
+            if not user_has_direct:
+                effective_targets = service.get_effective_host_targets_for_local_user(member)
+                if not member.host_permissions and effective_targets:
+                    group_perm = (
+                        db.query(LocalGroupHostPermissions)
+                        .filter(LocalGroupHostPermissions.local_group_id == group.id)
+                        .first()
+                    )
+                    console = group_perm.console_permission if group_perm else True
+                    power = group_perm.power_permission if group_perm else False
+                    iso = group_perm.iso_permission if group_perm else False
+                    snapshot = group_perm.snapshot_permission if group_perm else False
+                    db.add(
+                        UserHostPermissions(
+                            user_id=member.id,
+                            console_permission=console,
+                            power_permission=power,
+                            iso_permission=iso,
+                            snapshot_permission=snapshot,
+                        )
+                    )
+                    logger.info(
+                        "Created local user host permissions from local group",
+                        user_id=member.id,
+                        local_group_id=group.id,
+                    )
+        db.commit()
+
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_group_host_targets_assigned",
+        resource_type="local_group_host_target",
+        resource_id=str(group.id),
+        details={"group_name": group.name, "targets": request.targets},
+    )
+
+    if group.users:
+        for u in group.users:
+            if u.user_type == UserType.LOCAL:
+                await _notify_rbac_change(
+                    username=u.username,
+                    event_type="host_targets_updated",
+                    data={"local_group_id": group.id, "group_name": group.name},
+                )
+
+    return [t.name for t in targets]
+
+
+@router.delete("/local-groups/{group_id}/host-targets/{target_name}")
+async def remove_host_target_from_local_group(
+    group_id: int,
+    target_name: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    from sqlalchemy.orm import joinedload
+
+    group = db.query(LocalGroup).filter(LocalGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+
+    service = HostTargetService(db)
+    removed = service.remove_target_from_local_group(group.id, target_name)
+    if not removed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Host target bulunamadı veya gruba atanmış değil",
+        )
+
+    group = (
+        db.query(LocalGroup)
+        .options(joinedload(LocalGroup.users))
+        .filter(LocalGroup.id == group_id)
+        .first()
+    )
+
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_group_host_target_removed",
+        resource_type="local_group_host_target",
+        resource_id=str(group.id),
+        details={"group_name": group.name, "removed_target": target_name},
+    )
+
+    if group.users:
+        for u in group.users:
+            if u.user_type == UserType.LOCAL:
+                await _notify_rbac_change(
+                    username=u.username,
+                    event_type="host_targets_updated",
+                    data={
+                        "local_group_id": group.id,
+                        "group_name": group.name,
+                        "removed_target": target_name,
+                    },
+                )
+
+    return {"success": True}
+
+
+@router.get("/local-groups/{group_id}/host-permissions", response_model=HostPermissionsResponse)
+async def get_local_group_host_permissions(
+    group_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    group = db.query(LocalGroup).filter(LocalGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+
+    permissions = (
+        db.query(LocalGroupHostPermissions)
+        .filter(LocalGroupHostPermissions.local_group_id == group_id)
+        .first()
+    )
+    if not permissions:
+        permissions = LocalGroupHostPermissions(
+            local_group_id=group_id,
+            console_permission=True,
+            power_permission=False,
+            iso_permission=False,
+            snapshot_permission=False,
+        )
+        db.add(permissions)
+        db.commit()
+        db.refresh(permissions)
+
+    return HostPermissionsResponse(
+        console_permission=permissions.console_permission,
+        power_permission=permissions.power_permission,
+        iso_permission=permissions.iso_permission,
+        snapshot_permission=permissions.snapshot_permission,
+    )
+
+
+@router.put("/local-groups/{group_id}/host-permissions", response_model=HostPermissionsResponse)
+async def update_local_group_host_permissions(
+    group_id: int,
+    request: HostPermissionsUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    group = db.query(LocalGroup).filter(LocalGroup.id == group_id).first()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
+
+    permissions = (
+        db.query(LocalGroupHostPermissions)
+        .filter(LocalGroupHostPermissions.local_group_id == group_id)
+        .first()
+    )
+    old_permissions: Dict[str, Any] = {}
+    if permissions:
+        old_permissions = {
+            "console_permission": permissions.console_permission,
+            "power_permission": permissions.power_permission,
+            "iso_permission": permissions.iso_permission,
+            "snapshot_permission": permissions.snapshot_permission,
+        }
+
+    if not permissions:
+        permissions = LocalGroupHostPermissions(
+            local_group_id=group_id,
+            console_permission=request.console_permission,
+            power_permission=request.power_permission,
+            iso_permission=request.iso_permission,
+            snapshot_permission=request.snapshot_permission,
+        )
+        db.add(permissions)
+    else:
+        permissions.console_permission = request.console_permission
+        permissions.power_permission = request.power_permission
+        permissions.iso_permission = request.iso_permission
+        permissions.snapshot_permission = request.snapshot_permission
+
+    db.commit()
+    db.refresh(permissions)
+
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_group_host_permissions_updated",
+        resource_type="local_group_host_permissions",
+        resource_id=str(group.id),
+        details={
+            "group_name": group.name,
+            "old_permissions": old_permissions,
+            "new_permissions": request.dict(),
+        },
+    )
+
+    if group.users:
+        for u in group.users:
+            if u.user_type == UserType.LOCAL:
+                await _notify_rbac_change(
+                    username=u.username,
+                    event_type="host_permissions_updated",
+                    data={"local_group_id": group.id},
+                )
+
+    return HostPermissionsResponse(
+        console_permission=permissions.console_permission,
+        power_permission=permissions.power_permission,
+        iso_permission=permissions.iso_permission,
+        snapshot_permission=permissions.snapshot_permission,
+    )
 
 
 @router.delete("/local-groups/{group_id}")
@@ -3186,30 +3460,37 @@ async def get_current_user_host_permissions(
             current_user.id,
         )
         user_service = UserService(db)
-        user_permissions = user_service.get_user_host_permissions(current_user.id)
-        logger.info("Retrieved permissions from UserService: %s", user_permissions)
+        local_user = user_service.load_local_user_for_host_rbac(current_user.id)
+        if not local_user:
+            return _empty_host_permissions_response()
 
-        user_targets = user_service.get_user_host_targets(current_user.id)
-        logger.info("User host targets: %s", user_targets)
-        if not user_targets:
+        host_target_service = HostTargetService(db)
+        effective_targets = host_target_service.get_effective_host_targets_for_local_user(local_user)
+        logger.info("Effective host targets for local user: %s", effective_targets)
+        if not effective_targets:
             logger.warning(
-                "User %s has no host targets, returning all False permissions",
+                "User %s has no effective host targets, returning all False permissions",
                 current_user.username,
             )
             return _empty_host_permissions_response()
 
+        if local_user.host_targets and len(local_user.host_targets) > 0:
+            perms_map = user_service.get_user_host_permissions(current_user.id)
+        else:
+            perms_map = user_service.merge_local_group_host_permissions_for_user(local_user)
         response = HostPermissionsResponse(
-            console_permission=user_permissions.get("console_permission", True),
-            power_permission=user_permissions.get("power_permission", False),
-            iso_permission=user_permissions.get("iso_permission", False),
-            snapshot_permission=user_permissions.get("snapshot_permission", False),
+            console_permission=perms_map.get("console_permission", True),
+            power_permission=perms_map.get("power_permission", False),
+            iso_permission=perms_map.get("iso_permission", False),
+            snapshot_permission=perms_map.get("snapshot_permission", False),
         )
         logger.info(
-            "Returning permissions for user %s: console=%s, power=%s, iso=%s",
+            "Returning permissions for user %s: console=%s, power=%s, iso=%s, snapshot=%s",
             current_user.username,
             response.console_permission,
             response.power_permission,
             response.iso_permission,
+            response.snapshot_permission,
         )
         return response
 

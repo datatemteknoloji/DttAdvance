@@ -1,6 +1,6 @@
 from typing import List, Optional, Iterable
 from sqlalchemy.orm import Session
-from app.models.host_target import HostTarget, ADUserHostTarget, ADGroupHostTarget
+from app.models.host_target import HostTarget, ADUserHostTarget, ADGroupHostTarget, LocalGroupHostTarget
 from app.models.user_host_target import UserHostTarget
 from app.models.user_host_permissions import UserHostPermissions
 
@@ -155,6 +155,55 @@ class ADGroupHostTargetRepository:
             self.db.query(ADGroupHostTarget)
             .filter(ADGroupHostTarget.ad_group_id == ad_group_id)
             .options(joinedload(ADGroupHostTarget.host_target))
+            .all()
+        )
+        return [rel.host_target for rel in rels if rel.host_target]
+
+
+class LocalGroupHostTargetRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get_for_group(self, local_group_id: int) -> List[LocalGroupHostTarget]:
+        return (
+            self.db.query(LocalGroupHostTarget)
+            .filter(LocalGroupHostTarget.local_group_id == local_group_id)
+            .all()
+        )
+
+    def add_targets(self, local_group_id: int, targets: List[HostTarget]) -> None:
+        existing = {(rel.host_target_id) for rel in self.get_for_group(local_group_id)}
+        new_rels = []
+        for t in targets:
+            if t.id not in existing:
+                rel = LocalGroupHostTarget(local_group_id=local_group_id, host_target_id=t.id)
+                self.db.add(rel)
+                new_rels.append(rel)
+        if new_rels:
+            self.db.commit()
+
+    def remove_target(self, local_group_id: int, host_target_id: int) -> bool:
+        rel = (
+            self.db.query(LocalGroupHostTarget)
+            .filter(
+                LocalGroupHostTarget.local_group_id == local_group_id,
+                LocalGroupHostTarget.host_target_id == host_target_id,
+            )
+            .first()
+        )
+        if rel:
+            self.db.delete(rel)
+            self.db.commit()
+            return True
+        return False
+
+    def get_targets_for_group(self, local_group_id: int) -> List[HostTarget]:
+        from sqlalchemy.orm import joinedload
+
+        rels = (
+            self.db.query(LocalGroupHostTarget)
+            .filter(LocalGroupHostTarget.local_group_id == local_group_id)
+            .options(joinedload(LocalGroupHostTarget.host_target))
             .all()
         )
         return [rel.host_target for rel in rels if rel.host_target]

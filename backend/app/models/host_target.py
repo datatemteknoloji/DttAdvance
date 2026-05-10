@@ -42,6 +42,20 @@ class ADGroupHostTarget(Base):
     host_target = relationship("HostTarget")
 
 
+class LocalGroupHostTarget(Base):
+    """Local gruplar için host target (tag) eşlemesi."""
+
+    __tablename__ = "local_group_host_targets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    local_group_id = Column(Integer, ForeignKey("local_groups.id", ondelete="CASCADE"), nullable=False)
+    host_target_id = Column(Integer, ForeignKey("host_targets.id", ondelete="CASCADE"), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    local_group = relationship("LocalGroup", back_populates="host_targets")
+    host_target = relationship("HostTarget")
+
+
 
 
 

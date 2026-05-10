@@ -27,3 +27,16 @@ class LocalGroup(Base):
         secondary=local_group_members,
         back_populates="local_groups",
     )
+
+    host_targets = relationship(
+        "LocalGroupHostTarget",
+        back_populates="local_group",
+        cascade="all, delete-orphan",
+    )
+
+    host_permissions = relationship(
+        "LocalGroupHostPermissions",
+        back_populates="local_group",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )

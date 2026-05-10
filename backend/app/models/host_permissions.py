@@ -35,3 +35,20 @@ class ADGroupHostPermissions(Base):
 
     ad_group = relationship("ADGroup", back_populates="host_permissions")
 
+
+class LocalGroupHostPermissions(Base):
+    """Local gruplar için host function yetkileri (Console, Power, ISO, Snapshot)."""
+
+    __tablename__ = "local_group_host_permissions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    local_group_id = Column(Integer, ForeignKey("local_groups.id", ondelete="CASCADE"), nullable=False, unique=True)
+    console_permission = Column(Boolean, default=True, nullable=False)
+    power_permission = Column(Boolean, default=False, nullable=False)
+    iso_permission = Column(Boolean, default=False, nullable=False)
+    snapshot_permission = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    local_group = relationship("LocalGroup", back_populates="host_permissions")
+

@@ -1,8 +1,11 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional, Dict, Tuple
 from app.models.vm import VM
 from app.models.vm import PowerState
 from app.models.user import User, UserRole
+from app.models.user_host_target import UserHostTarget
+from app.models.local_group import LocalGroup
+from app.models.host_target import LocalGroupHostTarget
 from app.models.ad_user import ADUser
 from app.repositories.vm_repository import VMRepository
 from app.repositories.vcenter_repository import VCenterRepository
@@ -29,7 +32,6 @@ class VMService:
     def _resolve_host_target_names(self, user: Optional[User]) -> Tuple[Optional[List[str]], bool]:
         """RBAC filtrelemesi için host target setini döndürür."""
         from app.models.user import UserType
-        from app.repositories.user_repository import UserRepository
 
         if user and user.role == UserRole.ADMIN:
             return None, True
@@ -37,13 +39,21 @@ class VMService:
         host_target_names: Optional[List[str]] = None
 
         if user and user.user_type == UserType.LOCAL:
-            user_repo = UserRepository(self.db)
-            local_user = user_repo.get_by_id(user.id)
+            local_user = (
+                self.db.query(User)
+                .options(
+                    joinedload(User.host_targets).joinedload(UserHostTarget.host_target),
+                    joinedload(User.local_groups)
+                    .joinedload(LocalGroup.host_targets)
+                    .joinedload(LocalGroupHostTarget.host_target),
+                )
+                .filter(User.id == user.id)
+                .first()
+            )
             if local_user:
-                effective_targets = set()
-                for rel in local_user.host_targets or []:
-                    if rel.host_target and rel.host_target.name:
-                        effective_targets.add(rel.host_target.name)
+                effective_targets = self.host_target_service.get_effective_host_targets_for_local_user(
+                    local_user
+                )
 
                 if not effective_targets:
                     return [], False

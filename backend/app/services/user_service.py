@@ -1,9 +1,11 @@
-from sqlalchemy.orm import Session
-from typing import Optional, List, Dict, Any
+from sqlalchemy.orm import Session, joinedload
+from typing import Optional, List, Dict, Any, Set
 from datetime import datetime, timezone, timedelta
 from app.models.user import User, UserRole, UserType
 from app.models.iam_settings import IAMSettings
 from app.models.local_group import LocalGroup
+from app.models.user_host_target import UserHostTarget
+from app.models.host_target import LocalGroupHostTarget
 from app.repositories.user_repository import UserRepository
 from app.repositories.ad_repository import ADUserRepository
 from app.repositories.host_target_repository import (
@@ -357,6 +359,60 @@ class UserService:
             "snapshot_permission": perms.snapshot_permission,
         }
 
+    def load_local_user_for_host_rbac(self, user_id: int) -> Optional[User]:
+        """Local kullanıcıyı doğrudan / grup host hedefleri ile eager-load eder."""
+        return (
+            self.db.query(User)
+            .options(
+                joinedload(User.host_targets).joinedload(UserHostTarget.host_target),
+                joinedload(User.local_groups)
+                .joinedload(LocalGroup.host_targets)
+                .joinedload(LocalGroupHostTarget.host_target),
+            )
+            .filter(User.id == user_id, User.user_type == UserType.LOCAL)
+            .first()
+        )
+
+    def get_effective_local_user_host_target_names(self, user: User) -> Set[str]:
+        from app.services.host_target_service import HostTargetService
+
+        return HostTargetService(self.db).get_effective_host_targets_for_local_user(user)
+
+    def merge_local_group_host_permissions_for_user(self, user: User) -> Dict[str, bool]:
+        """Doğrudan kullanıcı hedefi yokken: üye olunan local grupların host function bayrakları OR birleşimi."""
+        from app.models.host_permissions import LocalGroupHostPermissions
+
+        console_permission = False
+        power_permission = False
+        iso_permission = False
+        snapshot_permission = False
+        for g in user.local_groups or []:
+            row = (
+                self.db.query(LocalGroupHostPermissions)
+                .filter(LocalGroupHostPermissions.local_group_id == g.id)
+                .first()
+            )
+            if row:
+                console_permission = console_permission or row.console_permission
+                power_permission = power_permission or row.power_permission
+                iso_permission = iso_permission or row.iso_permission
+                snapshot_permission = snapshot_permission or row.snapshot_permission
+        return {
+            "console_permission": console_permission,
+            "power_permission": power_permission,
+            "iso_permission": iso_permission,
+            "snapshot_permission": snapshot_permission,
+        }
+
+    def get_resolved_local_user_host_permissions(self, user_id: int) -> Dict[str, bool]:
+        """Admin görünümü ve self: doğrudan hedef varsa kullanıcı satırı; yoksa local grup birleşimi."""
+        user = self.load_local_user_for_host_rbac(user_id)
+        if not user:
+            raise ValueError("Local user not found")
+        if user.host_targets and len(user.host_targets) > 0:
+            return self.get_user_host_permissions(user_id)
+        return self.merge_local_group_host_permissions_for_user(user)
+
     def update_user_host_permissions(
         self,
         user_id: int,
@@ -395,19 +451,18 @@ class UserService:
         from app.services.vm_service import VMService
         from app.models.vm import VM
 
-        user = self.user_repo.get_by_id(user_id)
+        user = self.load_local_user_for_host_rbac(user_id)
         if not user:
             raise ValueError("User not found")
 
         if user.user_type != UserType.LOCAL:
             raise ValueError("Only local users can have VM permissions")
 
-        # Get host targets
-        host_targets = self.get_user_host_targets(user_id)
-        host_target_names = set(host_targets)
-
-        # Get host permissions
-        host_perms = self.get_user_host_permissions(user_id)
+        host_target_names = self.get_effective_local_user_host_target_names(user)
+        if user.host_targets and len(user.host_targets) > 0:
+            host_perms = self.get_user_host_permissions(user_id)
+        else:
+            host_perms = self.merge_local_group_host_permissions_for_user(user)
 
         # If user is admin, return all VMs
         if user.role == UserRole.ADMIN:

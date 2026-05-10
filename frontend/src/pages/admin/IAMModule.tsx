@@ -276,6 +276,7 @@ const IAMModule: React.FC = () => {
   const [hostTargetDialogType, setHostTargetDialogType] = useState<'user' | 'group' | null>(null);
   const [hostTargetDialogTargetId, setHostTargetDialogTargetId] = useState<number | null>(null);
   const [hostTargetDialogUserType, setHostTargetDialogUserType] = useState<'ad' | 'local' | 'root' | null>(null);
+  const [hostTargetDialogGroupSource, setHostTargetDialogGroupSource] = useState<'ad' | 'local' | null>(null);
   const [selectedHostTargets, setSelectedHostTargets] = useState<string[]>([]);
   const [contextMenu, setContextMenu] = useState<{
     mouseX: number;
@@ -890,11 +891,10 @@ const IAMModule: React.FC = () => {
         const g = groups.find(
           (gr) => gr.id === target.id && (target.groupSource ? gr.source === target.groupSource : true),
         );
-        if (g?.source === 'local') {
-          showSnackbar(t('iam.localGroupHostPermissionsUnsupported'), 'error');
-          return;
-        }
-        endpoint = `/iam/groups/${target.id}/host-permissions`;
+        endpoint =
+          g?.source === 'local'
+            ? `/iam/local-groups/${target.id}/host-permissions`
+            : `/iam/groups/${target.id}/host-permissions`;
       }
       const response = await api.get(endpoint);
       if (response.data) {
@@ -942,10 +942,6 @@ const IAMModule: React.FC = () => {
 
   const handleSaveHostPermissions = async () => {
     if (!hostPermissionsDialogType || hostPermissionsDialogTargetId == null) return;
-    if (hostPermissionsDialogType === 'group' && hostPermissionsDialogGroupSource === 'local') {
-      showSnackbar(t('iam.localGroupHostPermissionsUnsupported'), 'error');
-      return;
-    }
     try {
       // Always use allUsers (not users) to ensure we get the user regardless of current page
       // Use user_type to ensure we get the correct user (AD vs local can have same ID)
@@ -956,11 +952,14 @@ const IAMModule: React.FC = () => {
             (hostPermissionsDialogUserType ? u.user_type === hostPermissionsDialogUserType : true)
           )
         : null;
-      const endpoint = hostPermissionsDialogType === 'user'
-        ? (user?.user_type === 'local'
+      const endpoint =
+        hostPermissionsDialogType === 'user'
+          ? user?.user_type === 'local'
             ? `/iam/local-users/${hostPermissionsDialogTargetId}/host-permissions`
-            : `/iam/users/${hostPermissionsDialogTargetId}/host-permissions`)
-        : `/iam/groups/${hostPermissionsDialogTargetId}/host-permissions`;
+            : `/iam/users/${hostPermissionsDialogTargetId}/host-permissions`
+          : hostPermissionsDialogGroupSource === 'local'
+            ? `/iam/local-groups/${hostPermissionsDialogTargetId}/host-permissions`
+            : `/iam/groups/${hostPermissionsDialogTargetId}/host-permissions`;
       await api.put(endpoint, {
         console_permission: hostPermissions.console,
         power_permission: hostPermissions.power,
@@ -1480,7 +1479,8 @@ const IAMModule: React.FC = () => {
     setHostPermissionsDialogOpen(false);
     setUserPermissionsViewDialogOpen(false);
     setHostTargetDialogType('user');
-    
+    setHostTargetDialogGroupSource(null);
+
     // Accept either user object or user ID - always resolve to ID for consistency
     const userId = typeof user === 'number' ? user : user.id;
     const userType = typeof user === 'object' ? user.user_type : null;
@@ -1519,18 +1519,12 @@ const IAMModule: React.FC = () => {
   };
 
   const handleOpenHostTargetDialogForGroup = (group: ADGroup) => {
-    if (group.source === 'local') {
-      handleCloseContextMenu();
-      showSnackbar(t('iam.localGroupHostTargetsUnsupported'), 'warning');
-      return;
-    }
-    // Host target'lar AD'den bağımsız, config kontrolü gerekmez
     handleCloseContextMenu();
-    // Diğer dialog'ları kapat
     setHostPermissionsDialogOpen(false);
     setUserPermissionsViewDialogOpen(false);
     setHostTargetDialogType('group');
     setHostTargetDialogTargetId(group.id);
+    setHostTargetDialogGroupSource(group.source === 'local' ? 'local' : 'ad');
     setSelectedHostTargets(group.host_targets || []);
     setHostTargetDialogOpen(true);
   };
@@ -1561,7 +1555,11 @@ const IAMModule: React.FC = () => {
         showSnackbar(t('iam.hostTargetUserUpdated'), 'success');
         fetchUsers();
       } else {
-        await api.put(`/iam/groups/${hostTargetDialogTargetId}/host-targets`, {
+        const gEndpoint =
+          hostTargetDialogGroupSource === 'local'
+            ? `/iam/local-groups/${hostTargetDialogTargetId}/host-targets`
+            : `/iam/groups/${hostTargetDialogTargetId}/host-targets`;
+        await api.put(gEndpoint, {
           targets: selectedHostTargets,
         });
         showSnackbar(t('iam.hostTargetGroupUpdated'), 'success');
@@ -1571,6 +1569,7 @@ const IAMModule: React.FC = () => {
       setHostTargetDialogType(null);
       setHostTargetDialogTargetId(null);
       setHostTargetDialogUserType(null);
+      setHostTargetDialogGroupSource(null);
       setSelectedHostTargets([]);
     } catch (err: any) {
       const msg = err.response?.data?.detail || t('iam.hostTargetUpdateFailed');
@@ -1601,15 +1600,15 @@ const IAMModule: React.FC = () => {
   };
 
   const handleRemoveGroupHostTarget = async (group: ADGroup, targetName: string) => {
-    if (group.source === 'local') {
-      showSnackbar(t('iam.localGroupHostTargetsUnsupported'), 'warning');
-      return;
-    }
     if (!window.confirm(t('iam.removeGroupHostTargetConfirm', { group: group.group_name, target: targetName }))) {
       return;
     }
     try {
-      await api.delete(`/iam/groups/${group.id}/host-targets/${encodeURIComponent(targetName)}`);
+      const delUrl =
+        group.source === 'local'
+          ? `/iam/local-groups/${group.id}/host-targets/${encodeURIComponent(targetName)}`
+          : `/iam/groups/${group.id}/host-targets/${encodeURIComponent(targetName)}`;
+      await api.delete(delUrl);
       showSnackbar(t('iam.hostTargetRemovedFromGroup'), 'success');
       fetchGroups();
     } catch (err: any) {
@@ -3364,6 +3363,7 @@ const IAMModule: React.FC = () => {
           setHostTargetDialogType(null);
           setHostTargetDialogTargetId(null);
           setHostTargetDialogUserType(null);
+          setHostTargetDialogGroupSource(null);
           setSelectedHostTargets([]);
         }}
         maxWidth="md"
@@ -3581,6 +3581,7 @@ const IAMModule: React.FC = () => {
               setHostTargetDialogType(null);
               setHostTargetDialogTargetId(null);
               setHostTargetDialogUserType(null);
+              setHostTargetDialogGroupSource(null);
               setSelectedHostTargets([]);
               setHostTargetSearchTerm('');
             }}
