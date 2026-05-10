@@ -84,6 +84,15 @@ interface VCenterSummary {
   };
 }
 
+type VCenterVmSummary = NonNullable<VCenterSummary['summary']['vms']>;
+
+const EMPTY_VM_SUMMARY: VCenterVmSummary = {
+  total: 0,
+  powered_on: 0,
+  powered_off: 0,
+  suspended: 0,
+};
+
 interface TopTalker {
   vm_id: string;
   vm_name: string;
@@ -329,7 +338,7 @@ const Dashboard: React.FC = () => {
       const vmCounts: { [vcenterName: string]: number } = {};
       summaries.forEach((s: VCenterSummary) => {
         const key = s.environment_name || s.hostname || 'Unknown';
-        const vms = s.summary?.vms || {};
+        const vms: VCenterVmSummary = { ...EMPTY_VM_SUMMARY, ...s.summary?.vms };
         vmCounts[key] = vms.total || 0;
         poweredOnByVcenter[key] = vms.powered_on || 0;
         poweredOffByVcenter[key] = vms.powered_off || 0;
