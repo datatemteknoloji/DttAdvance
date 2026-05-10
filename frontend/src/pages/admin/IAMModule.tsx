@@ -94,8 +94,25 @@ interface ADUser {
   last_sync_at: string | null;
   groups?: ADGroup[];  // User's groups
   host_targets?: string[];
+  /** Local kullanıcı: gruptan gelen hedefler dahil RBAC kümesi (admin liste kolonu). AD satırlarında genelde yok/boş. */
+  effective_host_targets?: string[];
   is_unlimited_access?: boolean;
   access_expires_at?: string | null;
+}
+
+function userHostTargetsForAdminDisplay(user: ADUser): string[] {
+  if (
+    user.user_type === 'local' &&
+    user.effective_host_targets &&
+    user.effective_host_targets.length > 0
+  ) {
+    return user.effective_host_targets;
+  }
+  return user.host_targets || [];
+}
+
+function userHasHostTargetsForIamContext(user: ADUser): boolean {
+  return userHostTargetsForAdminDisplay(user).length > 0;
 }
 
 interface ADGroup {
@@ -583,6 +600,12 @@ const IAMModule: React.FC = () => {
           if (user.display_name?.toLowerCase().includes(searchLower)) return true;
           // Search in groups
           if (user.groups && user.groups.some(g => g.group_name?.toLowerCase().includes(searchLower))) return true;
+          if (
+            user.user_type === 'local' &&
+            (user.effective_host_targets || []).some((ht) => ht.toLowerCase().includes(searchLower))
+          ) {
+            return true;
+          }
           // Search in user_type (Local, AD, Root)
           const userTypeLabel = user.user_type === 'local' ? 'local' : user.user_type === 'root' ? 'root' : 'ad';
           if (userTypeLabel.includes(searchLower)) return true;
@@ -1636,7 +1659,7 @@ const IAMModule: React.FC = () => {
           x.id === contextMenuTarget.id &&
           (contextMenuTarget.user_type ? x.user_type === contextMenuTarget.user_type : true),
       );
-      return !((u?.host_targets?.length ?? 0) > 0);
+      return !userHasHostTargetsForIamContext(u);
     }
     if (contextMenuTarget.type === 'group') {
       const g = groups.find(
@@ -1698,6 +1721,13 @@ const IAMModule: React.FC = () => {
   };
 
   const handleRemoveUserHostTarget = async (user: ADUser, targetName: string) => {
+    if (!(user.host_targets || []).includes(targetName)) {
+      showSnackbar(
+        'Bu hedef doğrudan kullanıcıya atanmıyor (yalnızca gruptan). Kaldırmak için grup host atamasını düzenleyin.',
+        'warning',
+      );
+      return;
+    }
     if (!window.confirm(t('iam.removeUserHostTargetConfirm', { user: user.username, target: targetName }))) {
       return;
     }
@@ -2171,13 +2201,17 @@ const IAMModule: React.FC = () => {
                                   <Typography variant="body2" sx={{ fontWeight: 600 }}>ALL</Typography>
                                 ) : (
                                   <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
-                                    {user.host_targets && user.host_targets.length > 0 ? (
-                                      user.host_targets.map((ht) => (
+                                    {userHostTargetsForAdminDisplay(user).length > 0 ? (
+                                      userHostTargetsForAdminDisplay(user).map((ht) => (
                                         <Chip
                                           key={ht}
                                           label={ht}
                                           size="small"
-                                          onDelete={() => handleRemoveUserHostTarget(user, ht)}
+                                          onDelete={
+                                            (user.host_targets || []).includes(ht)
+                                              ? () => handleRemoveUserHostTarget(user, ht)
+                                              : undefined
+                                          }
                                           sx={{
                                             mr: 0.5,
                                             mb: 0.5,
@@ -2376,13 +2410,17 @@ const IAMModule: React.FC = () => {
                           <Typography variant="body2" sx={{ fontWeight: 600 }}>ALL</Typography>
                         ) : (
                           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
-                            {user.host_targets && user.host_targets.length > 0 ? (
-                              user.host_targets.map((ht) => (
+                            {userHostTargetsForAdminDisplay(user).length > 0 ? (
+                              userHostTargetsForAdminDisplay(user).map((ht) => (
                                 <Chip
                                   key={ht}
                                   label={ht}
                                   size="small"
-                                  onDelete={() => handleRemoveUserHostTarget(user, ht)}
+                                  onDelete={
+                                    (user.host_targets || []).includes(ht)
+                                      ? () => handleRemoveUserHostTarget(user, ht)
+                                      : undefined
+                                  }
                                   sx={{
                                     mr: 0.5,
                                     mb: 0.5,

@@ -52,6 +52,16 @@ from app.services.cache_service import invalidate_vm_list_cache
 router = APIRouter()
 
 
+def _local_user_direct_and_effective_host_targets(user_rbac: User, db: Session) -> tuple[list[str], list[str]]:
+    """Local kullanıcı için doğrudan atanan hedef isimleri + RBAC efektif kümesi (sıralı liste).
+    `user_rbac` genelde `UserService.load_local_user_for_host_rbac` çıktısı olmalıdır."""
+    us = UserService(db)
+    hts = HostTargetService(db)
+    direct = us.get_user_host_targets(user_rbac.id)
+    effective_sorted = sorted(hts.get_effective_host_targets_for_local_user(user_rbac))
+    return direct, effective_sorted
+
+
 async def _notify_rbac_change(username: str, event_type: str, data: dict) -> None:
     """RBAC değişiklik bildirimini WebSocket üzerinden yayınlar ve
     /api/v1/vms response cache namespace'ini invalidate eder.
@@ -119,6 +129,8 @@ class ADUserResponse(BaseModel):
     last_sync_at: Optional[str]
     groups: Optional[List[ADGroupBasicResponse]] = []
     host_targets: Optional[List[str]] = []
+    # Yalnızca local kullanıcı satırlarında doldurulur (ör. grup üyesi listesi); AD kullanıcılarında boş kalır.
+    effective_host_targets: Optional[List[str]] = []
     user_type: Optional[str] = "ad"  # Always "ad" for AD users
     
     class Config:
@@ -663,8 +675,8 @@ async def get_ad_users(
     # Handle local users
     if user_type == "local":
         user_service = UserService(db)
-        user_repo = UserRepository(db)
         from sqlalchemy import or_, asc, desc
+        from sqlalchemy.orm import joinedload
         from app.models.user import User as UserModel
         
         query = db.query(UserModel).filter(UserModel.user_type == UserType.LOCAL)
@@ -698,24 +710,33 @@ async def get_ad_users(
         # Count total
         total = query.count()
         
-        # Pagination
-        users = query.offset(skip).limit(limit).all()
+        users = (
+            query.options(
+                joinedload(UserModel.host_targets).joinedload(UserHostTarget.host_target),
+                joinedload(UserModel.local_groups)
+                .joinedload(LocalGroup.host_targets)
+                .joinedload(LocalGroupHostTarget.host_target),
+            )
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
         
-        # Build response
         result = []
         for user in users:
-            host_targets = user_service.get_user_host_targets(user.id)
+            direct_ht, effective_ht = _local_user_direct_and_effective_host_targets(user, db)
             result.append(
                 ADUserResponse(
                     id=user.id,
                     username=user.username,
                     email=user.get_email if hasattr(user, 'get_email') else None,
                     display_name=None,  # Local users don't have display_name
-                    user_role=user.role.value,
+                    user_role=user.role.value.lower(),
                     is_active=user.is_active,
                     last_sync_at=None,  # Local users don't have last_sync_at
                     groups=[],
-                    host_targets=host_targets,
+                    host_targets=direct_ht,
+                    effective_host_targets=effective_ht,
                     user_type="local",
                 )
             )
@@ -991,7 +1012,9 @@ class LocalUserResponse(BaseModel):
     is_active: bool
     created_at: Optional[str]
     updated_at: Optional[str]
+    # host_targets: doğrudan atama; effective_host_targets: RBAC birleşimi (grup dahil)
     host_targets: Optional[List[str]] = []
+    effective_host_targets: Optional[List[str]] = []
     is_unlimited_access: bool = False
     access_expires_at: Optional[str] = None
     groups: Optional[List[ADGroupBasicResponse]] = []
@@ -1179,9 +1202,11 @@ async def create_local_user(
         },
     )
     
-    # Get host targets
-    host_targets = user_service.get_user_host_targets(user.id)
-    
+    rbac_user = user_service.load_local_user_for_host_rbac(user.id)
+    if not rbac_user:
+        rbac_user = user
+    direct_ht, effective_ht = _local_user_direct_and_effective_host_targets(rbac_user, db)
+
     return LocalUserResponse(
         id=user.id,
         username=user.username,
@@ -1191,7 +1216,8 @@ async def create_local_user(
         is_active=user.is_active,
         created_at=user.created_at.isoformat() if user.created_at else None,
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
-        host_targets=host_targets,
+        host_targets=direct_ht,
+        effective_host_targets=effective_ht,
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
@@ -1213,6 +1239,7 @@ async def get_local_users(
 ):
     """Get all local users with pagination, search, and sorting"""
     from sqlalchemy import or_, asc, desc, func
+    from sqlalchemy.orm import joinedload
     from app.models.user import User as UserModel
     
     query = db.query(UserModel).filter(UserModel.user_type == UserType.LOCAL)
@@ -1250,14 +1277,23 @@ async def get_local_users(
     # Count total
     total = query.count()
     
-    # Pagination
-    users = query.offset(skip).limit(limit).all()
+    # Pagination (RBAC efektif hedef için host + local grup hedefleri eager-load)
+    users = (
+        query.options(
+            joinedload(UserModel.host_targets).joinedload(UserHostTarget.host_target),
+            joinedload(UserModel.local_groups)
+            .joinedload(LocalGroup.host_targets)
+            .joinedload(LocalGroupHostTarget.host_target),
+        )
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
     
-    # Get host targets for each user
     user_service = UserService(db)
     user_responses = []
     for user in users:
-        host_targets = user_service.get_user_host_targets(user.id)
+        direct_ht, effective_ht = _local_user_direct_and_effective_host_targets(user, db)
         user_responses.append(
             LocalUserResponse(
                 id=user.id,
@@ -1268,7 +1304,8 @@ async def get_local_users(
                 is_active=user.is_active,
                 created_at=user.created_at.isoformat() if user.created_at else None,
                 updated_at=user.updated_at.isoformat() if user.updated_at else None,
-                host_targets=host_targets,
+                host_targets=direct_ht,
+                effective_host_targets=effective_ht,
                 is_unlimited_access=user.is_unlimited_access,
                 access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
                 groups=[
@@ -1297,8 +1334,7 @@ async def get_local_user(
 ):
     """Get a specific local user"""
     user_service = UserService(db)
-    user_repo = UserRepository(db)
-    user = user_repo.get_by_id(user_id)
+    user = user_service.load_local_user_for_host_rbac(user_id)
     
     if not user or user.user_type != UserType.LOCAL:
         raise HTTPException(
@@ -1306,7 +1342,7 @@ async def get_local_user(
             detail="Local user not found",
         )
     
-    host_targets = user_service.get_user_host_targets(user.id)
+    direct_ht, effective_ht = _local_user_direct_and_effective_host_targets(user, db)
     
     return LocalUserResponse(
         id=user.id,
@@ -1317,7 +1353,8 @@ async def get_local_user(
         is_active=user.is_active,
         created_at=user.created_at.isoformat() if user.created_at else None,
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
-        host_targets=host_targets,
+        host_targets=direct_ht,
+        effective_host_targets=effective_ht,
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
@@ -1410,7 +1447,8 @@ async def update_local_user(
         },
     )
     
-    host_targets = user_service.get_user_host_targets(user.id)
+    rbac_user = user_service.load_local_user_for_host_rbac(user.id) or user
+    direct_ht, effective_ht = _local_user_direct_and_effective_host_targets(rbac_user, db)
     
     return LocalUserResponse(
         id=user.id,
@@ -1421,7 +1459,8 @@ async def update_local_user(
         is_active=user.is_active,
         created_at=user.created_at.isoformat() if user.created_at else None,
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
-        host_targets=host_targets,
+        host_targets=direct_ht,
+        effective_host_targets=effective_ht,
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
@@ -1895,21 +1934,27 @@ async def get_local_group_members(
     if not group:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local group not found")
 
+    user_service = UserService(db)
     result: List[ADUserResponse] = []
     for m in group.users or []:
         if m.user_type != UserType.LOCAL:
             continue
+        rbac_u = user_service.load_local_user_for_host_rbac(m.id)
+        if not rbac_u:
+            continue
+        direct_ht, effective_ht = _local_user_direct_and_effective_host_targets(rbac_u, db)
         result.append(
             ADUserResponse(
-                id=m.id,
-                username=m.username,
-                email=m.get_email,
+                id=rbac_u.id,
+                username=rbac_u.username,
+                email=rbac_u.get_email,
                 display_name=None,
-                user_role=m.role.value.lower(),
-                is_active=m.is_active,
+                user_role=rbac_u.role.value.lower(),
+                is_active=rbac_u.is_active,
                 last_sync_at=None,
                 groups=[],
-                host_targets=[],
+                host_targets=direct_ht,
+                effective_host_targets=effective_ht,
                 user_type="local",
             )
         )
@@ -3553,7 +3598,10 @@ async def get_current_user_host_permissions(
             )
             return _empty_host_permissions_response()
 
-        if local_user.host_targets and len(local_user.host_targets) > 0:
+        direct_named = HostTargetService.named_target_strings_from_local_user_host_rels(
+            local_user.host_targets
+        )
+        if direct_named:
             perms_map = user_service.get_user_host_permissions(current_user.id)
         else:
             perms_map = user_service.merge_local_group_host_permissions_for_user(local_user)

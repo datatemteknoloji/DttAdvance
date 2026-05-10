@@ -44,6 +44,7 @@ Bu dosya **özet ve yönlendirme** içerir. Alan modelleri, endpoint imzaları v
 - **Host function yetkileri** (`console`, `power`, `iso`, `snapshot`): **AD kullanıcı / AD grup / local kullanıcı başına tek satır** (`ad_user_host_permissions`, `ad_group_host_permissions`, `user_host_permissions`). **Host target başına ayrı izin satırı yoktur.** Bu yüzden örneğin `power_permission` açıksa, kullanıcının erişebildiği **tüm** ilgili VM’lerde power kontrolü aynı bayrakla değerlendirilir.
 - Alan adları (model): `console_permission`, `power_permission`, `iso_permission`, `snapshot_permission` — `can_*` değil. Kaynak: `backend/app/models/host_permissions.py`, `backend/app/models/user_host_permissions.py`.
 - **Local kullanıcılar:** `users` tablosu `user_type` (ROOT/LOCAL/AD meta), `UserHostTarget` / `UserHostPermissions`, `LocalGroup` — IAM ve auth akışı `backend/app/models/user.py`, `user_host_target.py`, `local_group.py`.
+- **Local kullanıcı API (`LocalUserResponse` / `GET /iam/local-users` vb.):** `host_targets` yalnızca **doğrudan** kullanıcıya atanan isimler; **`effective_host_targets`** doğrudan + üye olunan **local grupların** host hedeflerinin RBAC birleşimi (admin Users tablosunda Host Target kolonu bunu gösterir). `PUT /iam/local-users/{id}/host-targets` yalnızca `host_targets` ile çalışır. AD kullanıcı listesi ve `get_effective_host_targets_for_ad_user` davranışı bilinçli olarak değiştirilmez; `ADUserResponse.effective_host_targets` yalnızca local grup üyesi listesi gibi local-only satırlarda doldurulur, AD kullanıcılarında boş kalır.
 
 ---
 

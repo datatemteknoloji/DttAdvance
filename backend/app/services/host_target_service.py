@@ -1,4 +1,4 @@
-from typing import Iterable, List, Set
+from typing import Any, Iterable, List, Optional, Set
 from sqlalchemy.orm import Session
 from app.models.vm import VM
 from app.models.ad_user import ADUser
@@ -21,6 +21,16 @@ logger = get_logger(__name__)
 
 class HostTargetService:
     """VM tag'lerinden host target üretimi ve IAM atamaları için servis."""
+
+    @staticmethod
+    def named_target_strings_from_local_user_host_rels(rels: Optional[Iterable[Any]]) -> Set[str]:
+        """UserHostTarget ilişkilerinden isim kümesi (yalnızca local kullanıcı / admin IAM yardımı)."""
+        names: Set[str] = set()
+        for rel in rels or []:
+            ht = getattr(rel, "host_target", None)
+            if ht is not None and getattr(ht, "name", None):
+                names.add(ht.name)
+        return names
 
     def __init__(self, db: Session):
         self.db = db
