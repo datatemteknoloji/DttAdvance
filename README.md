@@ -5,7 +5,7 @@
 
 <!-- GitHub Actions CI/CD test -->
 
-Container-native, modüler monolit yapıda (microservice-ready), VMware/vCenter entegrasyonlu, Ansible destekli, FastAPI + React tabanlı enterprise platform.
+Container-native, modüler monolit yapıda (microservice-ready), VMware/vCenter entegrasyonlu, FastAPI + React tabanlı enterprise platform.
 
 ## 📋 İçindekiler
 
@@ -21,9 +21,7 @@ Container-native, modüler monolit yapıda (microservice-ready), VMware/vCenter 
 
 - **vCenter/vSphere Entegrasyonu**: pyVmomi ile tam VMware entegrasyonu
 - **RBAC**: Role-based access control (Admin/Customer) + IAM (Active Directory)
-- **VM Yönetimi**: Power on/off, snapshot, console (VMRC/HTML5/SSH), ISO mount/disconnect/upload
-- **Ansible Automation**: Script yönetimi ve execution
-- **Patch Automation**: OS patch workflow (snapshot → patch → reboot)
+- **VM Yönetimi**: Power on/off, snapshot, console (VMRC/HTML5), ISO mount/disconnect/upload
 - **Grafana Integration**: VM monitoring ve metrics (Prometheus-vmware)
 - **Export**: PDF, Word, Excel, CSV formatlarında export
 - **Audit Logging**: Tüm işlemlerin loglanması (DB + Syslog)
