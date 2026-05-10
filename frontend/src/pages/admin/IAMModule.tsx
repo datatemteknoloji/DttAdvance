@@ -200,15 +200,15 @@ const IAMModule: React.FC = () => {
     boxShadow: (th: Theme) => `-8px 0 14px -6px ${alpha(th.palette.common.black, isDarkMode ? 0.45 : 0.12)}`,
     verticalAlign: 'middle' as const,
   };
-  /** İlk 7 kolon genişlikleri (%); İşlemler ayrı min-width ile büyür */
+  /** İlk 7 kolon genişlikleri (%); İşlemler ayrı min-width ile büyür (sıra: username, groups, email, …) */
   const usersTableColPct = {
-    username: '14%',
-    email: '13%',
+    username: '12%',
+    groups: '15%',
+    email: '12%',
     user_role: '8%',
     user_type: '8%',
-    groups: '16%',
     account_status: '11%',
-    host_target: '13%',
+    host_target: '12%',
   } as const;
   /** Smaller chips for Role / User type columns in Users table */
   const usersTableRoleTypeChipSx = {
@@ -620,6 +620,16 @@ const IAMModule: React.FC = () => {
             else cmp = ae.localeCompare(be, undefined, { sensitivity: 'base' });
           } else if (sortBy === 'user_type') {
             cmp = userTypeRank(a) - userTypeRank(b);
+          } else if (sortBy === 'groups') {
+            const groupsSortKey = (u: ADUser) => {
+              const parts = (u.groups || [])
+                .map((g) => (g.group_name || '').toLowerCase())
+                .sort((x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' }));
+              if (parts.length === 0) return '\uffff\uffff\uffff';
+              return parts.join('\u0001');
+            };
+            cmp = groupsSortKey(a).localeCompare(groupsSortKey(b), undefined, { sensitivity: 'base' });
+            if (cmp === 0) cmp = usernameCmp(a, b);
           } else {
             cmp = 0;
           }
@@ -1260,6 +1270,53 @@ const IAMModule: React.FC = () => {
     }
   };
 
+  const renderUserGroupsCell = useCallback(
+    (user: ADUser) => (
+      <TableCell align="center">
+        {user.groups && user.groups.length > 0 ? (
+          <Tooltip
+            title={user.groups.length > 3 ? user.groups.map((g) => g.group_name).join(', ') : ''}
+            arrow
+            placement="top"
+          >
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', justifyContent: 'center' }}>
+              {user.groups.slice(0, 3).map((group) => (
+                <Chip
+                  key={group.id}
+                  label={group.group_name}
+                  size="small"
+                  variant="outlined"
+                  sx={{
+                    maxWidth: '100px',
+                    '& .MuiChip-label': {
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    },
+                  }}
+                />
+              ))}
+              {user.groups.length > 3 && (
+                <Chip
+                  label={`+${user.groups.length - 3} ${t('iam.more')}`}
+                  size="small"
+                  variant="outlined"
+                  color="primary"
+                  sx={{
+                    fontWeight: 500,
+                  }}
+                />
+              )}
+            </Box>
+          </Tooltip>
+        ) : (
+          '-'
+        )}
+      </TableCell>
+    ),
+    [t],
+  );
+
   // User MFA Management Functions
   const fetchMFAUsers = useCallback(async () => {
     try {
@@ -1879,10 +1936,10 @@ const IAMModule: React.FC = () => {
         >
           <colgroup>
             <col style={{ width: usersTableColPct.username }} />
+            <col style={{ width: usersTableColPct.groups }} />
             <col style={{ width: usersTableColPct.email }} />
             <col style={{ width: usersTableColPct.user_role }} />
             <col style={{ width: usersTableColPct.user_type }} />
-            <col style={{ width: usersTableColPct.groups }} />
             <col style={{ width: usersTableColPct.account_status }} />
             <col style={{ width: usersTableColPct.host_target }} />
             <col style={{ minWidth: usersTableActionsColMinPx, width: 'auto' }} />
@@ -1896,6 +1953,18 @@ const IAMModule: React.FC = () => {
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
                   {t('iam.username')}
                   {sortBy === 'username' && (
+                    sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
+                  )}
+                </Box>
+              </TableCell>
+              <TableCell
+                align="center"
+                sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
+                onClick={() => handleSort('groups')}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, color: 'primary.contrastText' }}>
+                  {t('iam.groupsColumn')}
+                  {sortBy === 'groups' && (
                     sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
                   )}
                 </Box>
@@ -1934,9 +2003,6 @@ const IAMModule: React.FC = () => {
                     sortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
                   )}
                 </Box>
-              </TableCell>
-              <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>
-                {t('iam.groupsColumn')}
               </TableCell>
               <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>
                 {t('iam.accountStatus')}
@@ -1998,6 +2064,7 @@ const IAMModule: React.FC = () => {
                                   {user.username}
                                 </Typography>
                               </TableCell>
+                              {renderUserGroupsCell(user)}
                               <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {user.email || '-'}
                               </TableCell>
@@ -2032,47 +2099,6 @@ const IAMModule: React.FC = () => {
                                     }),
                                   }}
                                 />
-                              </TableCell>
-                              <TableCell align="center">
-                                {user.groups && user.groups.length > 0 ? (
-                              <Tooltip
-                                title={user.groups.length > 3 ? user.groups.map(g => g.group_name).join(', ') : ''}
-                                arrow
-                                placement="top"
-                              >
-                                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', justifyContent: 'center' }}>
-                                  {user.groups.slice(0, 3).map((group) => (
-                                      <Chip
-                                        key={group.id}
-                                        label={group.group_name}
-                                        size="small"
-                                        variant="outlined"
-                                        sx={{ 
-                                        maxWidth: '100px',
-                                          '& .MuiChip-label': {
-                                          overflow: 'hidden',
-                                          textOverflow: 'ellipsis',
-                                          whiteSpace: 'nowrap',
-                                          }
-                                        }}
-                                      />
-                                    ))}
-                                  {user.groups.length > 3 && (
-                                    <Chip
-                                      label={`+${user.groups.length - 3} ${t('iam.more')}`}
-                                      size="small"
-                                      variant="outlined"
-                                      color="primary"
-                                      sx={{ 
-                                        fontWeight: 500,
-                                      }}
-                                    />
-                                  )}
-                                  </Box>
-                              </Tooltip>
-                                ) : (
-                                  '-'
-                                )}
                               </TableCell>
                               <TableCell align="left" sx={{ whiteSpace: 'normal', maxWidth: 200, fontSize: '0.8125rem', lineHeight: 1.35 }}>
                                 {formatLocalAccountStatus(user)}
@@ -2263,6 +2289,7 @@ const IAMModule: React.FC = () => {
                           {user.username}
                         </Typography>
                       </TableCell>
+                      {renderUserGroupsCell(user)}
                       <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {user.email || '-'}
                       </TableCell>
@@ -2297,47 +2324,6 @@ const IAMModule: React.FC = () => {
                             }),
                           }}
                         />
-                      </TableCell>
-                      <TableCell align="center">
-                        {user.groups && user.groups.length > 0 ? (
-                          <Tooltip
-                            title={user.groups.length > 3 ? user.groups.map(g => g.group_name).join(', ') : ''}
-                            arrow
-                            placement="top"
-                          >
-                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', justifyContent: 'center' }}>
-                              {user.groups.slice(0, 3).map((group) => (
-                                <Chip
-                                  key={group.id}
-                                  label={group.group_name}
-                                  size="small"
-                                  variant="outlined"
-                                  sx={{ 
-                                    maxWidth: '100px',
-                                    '& .MuiChip-label': {
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap',
-                                    }
-                                  }}
-                                />
-                              ))}
-                              {user.groups.length > 3 && (
-                                <Chip
-                                  label={`+${user.groups.length - 3} ${t('iam.more')}`}
-                                  size="small"
-                                  variant="outlined"
-                                  color="primary"
-                                  sx={{ 
-                                    fontWeight: 500,
-                                  }}
-                                />
-                              )}
-                            </Box>
-                          </Tooltip>
-                        ) : (
-                          '-'
-                        )}
                       </TableCell>
                       <TableCell align="left" sx={{ whiteSpace: 'normal', maxWidth: 200, fontSize: '0.8125rem', lineHeight: 1.35 }}>
                         {formatLocalAccountStatus(user)}
