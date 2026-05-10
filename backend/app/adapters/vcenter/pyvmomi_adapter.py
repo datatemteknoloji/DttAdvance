@@ -98,6 +98,89 @@ def get_redis_client_progress():
     return _redis_client_progress
 
 
+class UploadCancelledError(Exception):
+    """ISO upload kullanıcı tarafından iptal edildiğinde fırlatılır.
+
+    Servis tarafında except bloğunda bu mesaj prefix'i ile yakalanıp
+    progress state'i ``cancelled`` olarak işaretlenir.
+    """
+
+    def __init__(self, message: str = "UPLOAD_CANCELLED: user cancelled the upload"):
+        if not message.startswith("UPLOAD_CANCELLED"):
+            message = f"UPLOAD_CANCELLED: {message}"
+        super().__init__(message)
+
+
+class _ProgressFileReader:
+    """File-like wrapper requests'a verilen ``data=...`` için.
+
+    requests, file-benzeri obje verildiğinde otomatik olarak ``read()``
+    çağırarak streaming yapar; ``__len__`` tanımlıysa Content-Length
+    header'ını da otomatik set eder. Buna güvenerek tüm dosyayı RAM'e
+    yüklemeden:
+
+    - her chunk'ta gerçek progress callback'i tetikliyoruz,
+    - her N chunk'ta cancel flag'ını kontrol edip ``UploadCancelledError``
+      fırlatarak in-flight PUT'u durdurabiliyoruz.
+    """
+
+    def __init__(
+        self,
+        file_path: str,
+        chunk_size: int,
+        on_progress: Optional[Callable[[int, int], None]],
+        cancel_check: Optional[Callable[[], bool]],
+        cancel_check_every_chunks: int = 32,
+    ) -> None:
+        self._file_size = os.path.getsize(file_path)
+        self._fp = open(file_path, "rb")
+        self._sent = 0
+        self._chunk_size = chunk_size
+        self._on_progress = on_progress
+        self._cancel_check = cancel_check
+        self._cancel_check_every_chunks = max(1, cancel_check_every_chunks)
+        self._chunk_counter = 0
+        self._closed = False
+
+    def __len__(self) -> int:
+        return self._file_size
+
+    def read(self, size: int = -1) -> bytes:
+        if self._closed:
+            return b""
+        # requests bazen büyük chunk ister; chunk_size'ı cap'liyoruz ki
+        # progress callback ve cancel kontrolü sık tetiklensin.
+        if size is None or size < 0 or size > self._chunk_size:
+            size = self._chunk_size
+        chunk = self._fp.read(size)
+        if not chunk:
+            return chunk
+        self._sent += len(chunk)
+        if self._on_progress:
+            try:
+                self._on_progress(self._sent, self._file_size)
+            except Exception:
+                # Progress callback'in upload'u kırmasına asla izin verme.
+                logger.exception("progress_callback raised; ignoring")
+        self._chunk_counter += 1
+        if (
+            self._cancel_check
+            and self._chunk_counter % self._cancel_check_every_chunks == 0
+            and self._cancel_check()
+        ):
+            self.close()
+            raise UploadCancelledError()
+        return chunk
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            try:
+                self._fp.close()
+            except Exception:
+                pass
+
+
 class PyVmomiAdapter(VCenterAdapter):
     """pyVmomi ile vCenter entegrasyonu"""
     
@@ -2944,44 +3027,51 @@ class PyVmomiAdapter(VCenterAdapter):
         file_path: str,
         local_file_path: str,
         progress_callback: Optional[Callable[[int, int], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> bool:
-        """
-        vCenter HTTP API kullanarak datastore'a dosya upload et (SSH gerektirmez)
-        
+        """vCenter HTTP API ile datastore'a dosya upload et (streaming).
+
         Args:
-            datastore_name: Datastore adı (örn: "datastore1")
-            file_path: Datastore içindeki hedef path (örn: "ISOS/filename.iso")
-            local_file_path: Yerel dosya yolu
-            progress_callback: Progress callback fonksiyonu (sent, total) -> None
-        
+            datastore_name: Datastore adı (örn: "datastore1").
+            file_path: Datastore içindeki hedef path (örn: "ISOS/filename.iso").
+            local_file_path: Yerel dosya yolu.
+            progress_callback: ``(sent, total)`` çağırılır, gerçek bayt sayılarına dayanır.
+            cancel_check: ``True`` döndüğünde upload kesilir; her ~32 MB'da bir
+                kontrol edilir, ``UploadCancelledError`` fırlatılır.
+
         Returns:
-            bool: Upload başarılı ise True
+            bool: Upload başarılı ise True. Aksi halde Exception fırlatır.
+
+        Notes:
+            Dosya tamamı RAM'e yüklenmez; ``_ProgressFileReader`` üzerinden
+            requests'a stream edilir. Bu sayede 5+ GB ISO'lar bile sabit
+            (~birkaç MB) bellekle upload edilebilir, gerçek progress
+            görünür ve in-flight PUT cancel edilebilir.
         """
         if not self.service_instance:
             if not self.connect():
                 raise Exception("vCenter'a bağlanılamadı")
-        
+
         try:
-            # vCenter HTTP upload URL'i oluştur
-            # Format: https://vcenter-host/folder/[datastore]path?dcPath=datacenter&dsName=datastore
+            # vCenter HTTP upload endpoint formatı:
+            # https://vcenter-host/folder/path/to/file?dcPath=datacenter&dsName=datastore
             protocol = "https" if self.port == 443 else "http"
             base_url = f"{protocol}://{self.hostname}:{self.port}"
-            
-            # Datastore'u bul
+
+            # Datastore + datacenter eşleşmesini bul.
             datastore = None
             datacenter = None
             container = self.content.rootFolder
             view_type = [vim.Datastore]
             recursive = True
-            
+
             container_view = self.content.viewManager.CreateContainerView(
                 container, view_type, recursive
             )
-            
+
             for ds in container_view.view:
                 if ds.name == datastore_name:
                     datastore = ds
-                    # Datastore'un parent'ı datacenter olmalı
                     parent = ds.parent
                     while parent:
                         if isinstance(parent, vim.Datacenter):
@@ -2989,197 +3079,128 @@ class PyVmomiAdapter(VCenterAdapter):
                             break
                         parent = parent.parent if hasattr(parent, 'parent') else None
                     break
-            
+
             container_view.Destroy()
-            
+
             if not datastore:
                 raise Exception(f"Datastore '{datastore_name}' bulunamadı")
-            
+
             if not datacenter:
                 raise Exception(f"Datastore '{datastore_name}' için datacenter bulunamadı")
-            
-            # vSphere 8.0 HTTP upload için doğru endpoint formatı
-            # Format: https://vcenter-host/folder/[datastore]path/to/file?dcPath=datacenter&dsName=datastore
-            # NOT: file_path zaten "ISOS/filename.iso" formatında geliyor
-            # vSphere'de path formatı: [datastore]folder/file.iso
-            # URL'de: /folder/[datastore]folder/file.iso
+
             from urllib.parse import quote, urlencode
-            
-            # Path'i oluştur: vSphere HTTP upload için path formatı
-            # NOT: Path'te [datastore] prefix'i OLMAMALI, sadece klasör/dosya yolu olmalı
-            # dsName query parametresi ile datastore belirtiliyor
-            # Format: /folder/ISOS/filename.iso?dcPath=datacenter&dsName=datastore1
+
+            # Path'te [datastore] prefix'i varsa temizle; URL'de olmamalı,
+            # dsName query parametresi datastore'u belirtir.
             if file_path.startswith('['):
-                # [datastore] prefix'i varsa kaldır
-                # [datastore1]ISOS/filename.iso -> ISOS/filename.iso
                 import re
                 file_path = re.sub(r'^\[.*?\]', '', file_path).lstrip('/')
                 logger.warning(f"File path'ten [datastore] prefix'i kaldırıldı: {file_path}")
-            
-            # Path'i encode et - sadece klasör/dosya yolu
+
             encoded_path = quote(file_path, safe='/')
-            
-            # URL oluştur - path formatı: /folder/ISOS/filename.iso (datastore prefix'i YOK)
             upload_url = f"{base_url}/folder/{encoded_path}"
-            
-            logger.info(f"Upload URL oluşturuldu: {upload_url}")
+
+            logger.info(f"Upload URL: {upload_url}")
             logger.info(f"Datastore: {datastore_name}, File path: {file_path}")
-            logger.info(f"Encoded path: {encoded_path}")
-            
-            # Query parametreleri
+
             params = {
                 "dcPath": datacenter.name,
                 "dsName": datastore_name,
             }
-            
-            # Session oluştur ve authentication yap
+
+            # Session + SSL ayarları.
             session = requests.Session()
-            # CA sertifikası varsa kullan, yoksa doğrulama yapma (mevcut davranış)
             cert_path = self._get_vcenter_cert_path()
             if cert_path:
                 logger.info(f"vCenter CA sertifikası kullanılıyor: {cert_path}")
-                # SSL context oluştur ve hostname kontrolünü devre dışı bırak
                 ssl_context = ssl.create_default_context()
                 ssl_context.load_verify_locations(cert_path)
-                ssl_context.check_hostname = False  # IP adresi ile bağlanıldığında hostname eşleşmesi kontrolünü atla
-                # requests için custom SSL adapter oluştur
+                # IP ile bağlanıldığında hostname eşleşmesi sıkıntı çıkarır.
+                ssl_context.check_hostname = False
+
                 from requests.adapters import HTTPAdapter
-                from urllib3.poolmanager import PoolManager
-                
+
                 class CustomHTTPAdapter(HTTPAdapter):
                     def init_poolmanager(self, *args, **kwargs):
                         kwargs['ssl_context'] = ssl_context
                         return super().init_poolmanager(*args, **kwargs)
-                
-                adapter = CustomHTTPAdapter()
-                session.mount('https://', adapter)
+
+                http_adapter = CustomHTTPAdapter()
+                session.mount('https://', http_adapter)
             else:
-                logger.debug(f"vCenter CA sertifikası bulunamadı (SSL doğrulama devre dışı)")
-            session.verify = False  # Self-signed certs için
+                logger.debug("vCenter CA sertifikası bulunamadı (SSL doğrulama devre dışı)")
+            session.verify = False
             urllib3.disable_warnings(InsecureRequestWarning)
-            
-            # vSphere 8.0 için authentication
-            # Önce Basic auth dene
+
+            # vSphere /folder endpoint'i HTTP Basic auth ile çalışır;
+            # eski kodda yer alan /ui/login session cookie denemesi sahte
+            # 200 dönebiliyor ve gereksiz round-trip ekliyordu, kaldırıldı.
             session.auth = (self.username, self.password)
-            
-            # Alternatif: Session cookie için /ui/login endpoint'ini dene
-            try:
-                login_url = f"{base_url}/ui/login"
-                login_data = {
-                    "username": self.username,
-                    "password": self.password,
-                }
-                login_response = session.post(
-                    login_url,
-                    json=login_data,
-                    timeout=30,
-                )
-                if login_response.status_code in [200, 201]:
-                    logger.info("Session cookie başarıyla alındı")
-            except Exception as login_error:
-                logger.warning(f"Session login denenemedi, Basic auth kullanılıyor: {login_error}")
-            
-            # Dosya bilgilerini al
+
             file_size = os.path.getsize(local_file_path)
-            
-            # Progress callback başlangıcı
+            chunk_size = 1024 * 1024  # 1 MB
+
             if progress_callback:
                 progress_callback(0, file_size)
-            
-            # vSphere 8.0 HTTP upload için POST kullanılır
-            # Headers
+
             headers = {
                 "Content-Type": "application/octet-stream",
+                # File-like objeyle Content-Length otomatik gelir, ama bazı
+                # vCenter sürümleri Expect: 100-continue beklemekte takılabiliyor;
+                # explicit kapatıyoruz.
+                "Expect": "",
             }
-            
-            # Dosyayı chunk'lar halinde oku ve upload et (progress tracking için)
-            chunk_size = 1024 * 1024  # 1MB chunks
-            uploaded = 0
-            
-            with open(local_file_path, 'rb') as f:
-                full_url = f"{upload_url}?{urlencode(params)}"
-                logger.info(f"Upload başlatılıyor: {full_url}")
-                logger.info(f"Datastore: {datastore_name}, Path: {file_path}, Size: {file_size} bytes")
-                
-                # Chunked upload için dosyayı parçalara böl
-                chunks = []
-                while True:
-                    chunk = f.read(chunk_size)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                
-                # Tüm chunk'ları birleştir (vCenter API genellikle tüm dosyayı bir seferde bekler)
-                # Ancak progress tracking için chunk'ları tek tek işleyebiliriz
-                all_data = b''.join(chunks)
-                
-                # Progress callback - başlangıç
-                if progress_callback:
-                    progress_callback(0, file_size)
-                
-                # Chunked upload simülasyonu - her chunk'tan sonra progress güncelle
-                # Not: vCenter API'si chunked upload'ı desteklemeyebilir, bu yüzden
-                # tüm dosyayı gönderiyoruz ama progress'i simüle ediyoruz
-                def upload_with_progress():
-                    nonlocal uploaded
-                    # Dosyayı chunk'lara böl ve progress callback'i çağır
-                    chunk_count = len(chunks)
-                    for i, chunk in enumerate(chunks):
-                        uploaded += len(chunk)
-                        if progress_callback:
-                            # Progress'i güncelle (gerçek upload henüz başlamadı)
-                            progress_callback(uploaded, file_size)
-                        # Küçük bir gecikme ekle (UI'nin güncellenmesi için)
-                        time.sleep(0.1)
-                
-                # Progress tracking'i başlat (thread'de çalıştır)
-                import threading
-                progress_thread = threading.Thread(target=upload_with_progress, daemon=True)
-                progress_thread.start()
-                
-                # Önce PUT dene
+
+            logger.info(
+                f"Upload başlatılıyor (streaming): {upload_url}?{urlencode(params)} | "
+                f"size={file_size} bytes"
+            )
+
+            file_reader = _ProgressFileReader(
+                file_path=local_file_path,
+                chunk_size=chunk_size,
+                on_progress=progress_callback,
+                cancel_check=cancel_check,
+            )
+
+            try:
+                # vSphere /folder endpoint'i hem PUT hem POST kabul eder; PUT
+                # idempotent ve tek tetik, doğru olan budur. POST fallback'i
+                # eski kod kalıntısıydı; in-flight cancel ile bütün stream
+                # mantığını ikiye bölmemek için tek istek bırakıyoruz.
                 response = session.put(
                     upload_url,
                     params=params,
-                    data=all_data,
+                    data=file_reader,
                     headers=headers,
-                    timeout=600,  # 10 dakika timeout (büyük dosyalar için)
+                    timeout=(30, 1800),  # (connect, read): 30 sn bağlanma, 30 dk veri akışı
                     stream=False,
                 )
-                
-                logger.info(f"PUT response: HTTP {response.status_code}")
-                
-                # PUT başarısızsa POST dene
-                if response.status_code not in [200, 201, 204]:
-                    logger.warning(f"PUT başarısız, POST deneniyor...")
-                    response = session.post(
-                        upload_url,
-                        params=params,
-                        data=all_data,
-                        headers=headers,
-                        timeout=600,
-                        stream=False,
-                    )
-                    logger.info(f"POST response: HTTP {response.status_code}")
-                
-                # Progress'i %100'e güncelle
-                if progress_callback:
-                    progress_callback(file_size, file_size)
-                
-                if response.status_code not in [200, 201, 204]:
-                    logger.error(f"Response headers: {dict(response.headers)}")
-                    logger.error(f"Response text: {response.text[:1000]}")
-                
-                if response.status_code in [200, 201, 204]:
-                    logger.info(f"ISO dosyası başarıyla upload edildi: {file_path}")
-                    return True
-                else:
-                    error_msg = f"Upload başarısız: HTTP {response.status_code}"
-                    if response.text:
-                        error_msg += f" - {response.text[:500]}"
-                    logger.error(error_msg)
-                    raise Exception(error_msg)
-                    
+            except UploadCancelledError:
+                # _ProgressFileReader cancel sırasında raise eder; aynen yukarı taşı.
+                raise
+            finally:
+                file_reader.close()
+
+            logger.info(f"PUT response: HTTP {response.status_code}")
+
+            if response.status_code not in [200, 201, 204]:
+                logger.error(f"Response headers: {dict(response.headers)}")
+                logger.error(f"Response text: {response.text[:1000]}")
+                error_msg = f"Upload başarısız: HTTP {response.status_code}"
+                if response.text:
+                    error_msg += f" - {response.text[:500]}"
+                raise Exception(error_msg)
+
+            # PUT başarılı; final progress'i 100'e çek.
+            if progress_callback:
+                progress_callback(file_size, file_size)
+
+            logger.info(f"ISO dosyası başarıyla upload edildi: {file_path}")
+            return True
+
+        except UploadCancelledError:
+            raise
         except Exception as e:
             logger.error(f"HTTP upload hatası: {e}", exc_info=True)
             raise
