@@ -26,7 +26,8 @@ jest.mock('../../contexts/LanguageContext', () => ({
       const translations: Record<string, string> = {
         'help.title': 'Help',
         'help.setupGuides': 'Setup Guides',
-        'help.ssoGuide': 'SSO Setup Guide',
+        'help.ssoAdminGuide': 'SSO Admin Setup Guide',
+        'help.ssoCustomerGuide': 'SSO Customer Setup Guide',
         'help.mfaGuide': 'MFA Setup Guide',
       };
       return translations[key] || key;
@@ -98,30 +99,32 @@ describe('HelpMenu', () => {
     }
   });
 
-  it('shows SSO guide for admin users', async () => {
+  it('shows SSO admin and customer guides for admin users', async () => {
     const user = userEvent.setup();
     renderComponent({ isCustomer: false });
-    
+
     const helpButton = screen.getByText('Help').closest('div');
     if (helpButton) {
       await user.click(helpButton);
-      
+
       await waitFor(() => {
-        expect(screen.getByText('SSO Setup Guide')).toBeInTheDocument();
+        expect(screen.getByText('SSO Admin Setup Guide')).toBeInTheDocument();
+        expect(screen.getByText('SSO Customer Setup Guide')).toBeInTheDocument();
       });
     }
   });
 
-  it('hides SSO guide for customer users', async () => {
+  it('hides SSO guides for customer users', async () => {
     const user = userEvent.setup();
     renderComponent({ isCustomer: true });
-    
+
     const helpButton = screen.getByText('Help').closest('div');
     if (helpButton) {
       await user.click(helpButton);
-      
+
       await waitFor(() => {
-        expect(screen.queryByText('SSO Setup Guide')).not.toBeInTheDocument();
+        expect(screen.queryByText('SSO Admin Setup Guide')).not.toBeInTheDocument();
+        expect(screen.queryByText('SSO Customer Setup Guide')).not.toBeInTheDocument();
       });
     }
   });
