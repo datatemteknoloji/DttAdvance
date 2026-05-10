@@ -1042,6 +1042,20 @@ class HostTargetUpdateRequest(BaseModel):
     targets: List[str]
 
 
+class HostPermissionsResponse(BaseModel):
+    console_permission: bool
+    power_permission: bool
+    iso_permission: bool
+    snapshot_permission: bool
+
+
+class HostPermissionsUpdate(BaseModel):
+    console_permission: bool
+    power_permission: bool
+    iso_permission: bool
+    snapshot_permission: bool
+
+
 class VMPermissionInfo(BaseModel):
     vm_id: int
     vm_name: str
@@ -3242,20 +3256,6 @@ async def update_sso_settings(
 # ============================================================================
 # Host Permissions Endpoints
 # ============================================================================
-
-class HostPermissionsResponse(BaseModel):
-    console_permission: bool
-    power_permission: bool
-    iso_permission: bool
-    snapshot_permission: bool
-
-
-class HostPermissionsUpdate(BaseModel):
-    console_permission: bool
-    power_permission: bool
-    iso_permission: bool
-    snapshot_permission: bool
-
 
 @router.get("/users/{user_id}/host-permissions", response_model=HostPermissionsResponse)
 async def get_user_host_permissions(
