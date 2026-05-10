@@ -869,78 +869,6 @@ const IAMModule: React.FC = () => {
     }
   };
 
-  const handleContextHostAuthorizeFunction = async () => {
-    if (!contextMenuTarget) return;
-    
-    const target = contextMenuTarget;
-    handleCloseContextMenu();
-    
-    // Diğer dialog'ları kapat
-    setHostTargetDialogOpen(false);
-    setUserPermissionsViewDialogOpen(false);
-    
-    // Mevcut yetkileri yükle
-    try {
-      // Always use allUsers (not users) to ensure we get the user regardless of current page
-      // Use user_type to ensure we get the correct user (AD vs local can have same ID)
-      // Check if it's a local user
-      const user = target.type === 'user' ? allUsers.find(u => 
-        u.id === target.id && 
-        (target.user_type ? u.user_type === target.user_type : true)
-      ) : null;
-      if (target.type === 'user' && !user) {
-        console.error(`[handleContextHostAuthorizeFunction] User with id ${target.id} (type: ${target.user_type}) not found in allUsers. Available users:`, allUsers.map(u => `${u.username} (id: ${u.id}, type: ${u.user_type})`));
-      }
-      let endpoint: string;
-      if (target.type === 'user') {
-        endpoint =
-          user?.user_type === 'local'
-            ? `/iam/local-users/${target.id}/host-permissions`
-            : `/iam/users/${target.id}/host-permissions`;
-      } else {
-        const g = groups.find(
-          (gr) => gr.id === target.id && (target.groupSource ? gr.source === target.groupSource : true),
-        );
-        endpoint =
-          g?.source === 'local'
-            ? `/iam/local-groups/${target.id}/host-permissions`
-            : `/iam/groups/${target.id}/host-permissions`;
-      }
-      const response = await api.get(endpoint);
-      if (response.data) {
-        setHostPermissions({
-          console: response.data.console_permission ?? true,
-          power: response.data.power_permission ?? false,
-          iso: response.data.iso_permission ?? false,
-          snapshot: response.data.snapshot_permission ?? false,
-        });
-      } else {
-        // Default değerler
-        setHostPermissions({
-          console: true,
-          power: false,
-          iso: false,
-          snapshot: false,
-        });
-      }
-    } catch (error) {
-      // Hata durumunda default değerler
-      setHostPermissions({
-        console: true,
-        power: false,
-        iso: false,
-        snapshot: false,
-      });
-    }
-    
-    // Dialog'u aç
-    setHostPermissionsDialogType(target.type);
-    setHostPermissionsDialogTargetId(target.id);
-    setHostPermissionsDialogUserType(target.user_type || null);
-    setHostPermissionsDialogGroupSource(target.type === 'group' ? target.groupSource ?? 'ad' : null);
-    setHostPermissionsDialogOpen(true);
-  };
-
   const handleCloseHostPermissionsDialog = () => {
     handleCloseContextMenu();
     setHostPermissionsDialogOpen(false);
@@ -1583,7 +1511,116 @@ const IAMModule: React.FC = () => {
     setHostTargetDialogTargetId(group.id);
     setHostTargetDialogGroupSource(group.source === 'local' ? 'local' : 'ad');
     setSelectedHostTargets(group.host_targets || []);
+    if (availableHostTargets.length === 0) {
+      fetchHostTargets();
+    }
     setHostTargetDialogOpen(true);
+  };
+
+  /** Grup satırındaki tıklanabilir ikonlar + context menü (local grupta disabled Select tıklanamaz olduğu için) */
+  const openGroupHostTargetsFromRow = (group: ADGroup) => {
+    handleOpenHostTargetDialogForGroup(group);
+  };
+
+  const openGroupHostPermissionsFromRow = async (group: ADGroup) => {
+    handleCloseContextMenu();
+    setHostTargetDialogOpen(false);
+    setUserPermissionsViewDialogOpen(false);
+    const endpoint =
+      group.source === 'local'
+        ? `/iam/local-groups/${group.id}/host-permissions`
+        : `/iam/groups/${group.id}/host-permissions`;
+    try {
+      const response = await api.get(endpoint);
+      if (response.data) {
+        setHostPermissions({
+          console: response.data.console_permission ?? true,
+          power: response.data.power_permission ?? false,
+          iso: response.data.iso_permission ?? false,
+          snapshot: response.data.snapshot_permission ?? false,
+        });
+      } else {
+        setHostPermissions({
+          console: true,
+          power: false,
+          iso: false,
+          snapshot: false,
+        });
+      }
+    } catch {
+      setHostPermissions({
+        console: true,
+        power: false,
+        iso: false,
+        snapshot: false,
+      });
+    }
+    setHostPermissionsDialogType('group');
+    setHostPermissionsDialogTargetId(group.id);
+    setHostPermissionsDialogUserType(null);
+    setHostPermissionsDialogGroupSource(group.source === 'local' ? 'local' : 'ad');
+    setHostPermissionsDialogOpen(true);
+  };
+
+  const handleContextHostAuthorizeFunction = async () => {
+    if (!contextMenuTarget) return;
+
+    const target = contextMenuTarget;
+    if (target.type === 'group') {
+      const g = groups.find(
+        (gr) => gr.id === target.id && (target.groupSource ? gr.source === target.groupSource : true),
+      );
+      if (g) await openGroupHostPermissionsFromRow(g);
+      return;
+    }
+
+    handleCloseContextMenu();
+    setHostTargetDialogOpen(false);
+    setUserPermissionsViewDialogOpen(false);
+
+    try {
+      const user = allUsers.find(
+        (u) => u.id === target.id && (target.user_type ? u.user_type === target.user_type : true),
+      );
+      if (!user) {
+        console.error(
+          `[handleContextHostAuthorizeFunction] User with id ${target.id} (type: ${target.user_type}) not found in allUsers.`,
+        );
+      }
+      const endpoint =
+        user?.user_type === 'local'
+          ? `/iam/local-users/${target.id}/host-permissions`
+          : `/iam/users/${target.id}/host-permissions`;
+      const response = await api.get(endpoint);
+      if (response.data) {
+        setHostPermissions({
+          console: response.data.console_permission ?? true,
+          power: response.data.power_permission ?? false,
+          iso: response.data.iso_permission ?? false,
+          snapshot: response.data.snapshot_permission ?? false,
+        });
+      } else {
+        setHostPermissions({
+          console: true,
+          power: false,
+          iso: false,
+          snapshot: false,
+        });
+      }
+    } catch {
+      setHostPermissions({
+        console: true,
+        power: false,
+        iso: false,
+        snapshot: false,
+      });
+    }
+
+    setHostPermissionsDialogType('user');
+    setHostPermissionsDialogTargetId(target.id);
+    setHostPermissionsDialogUserType(target.user_type || null);
+    setHostPermissionsDialogGroupSource(null);
+    setHostPermissionsDialogOpen(true);
   };
 
   const handleSaveHostTargets = async () => {
@@ -2718,17 +2755,72 @@ const IAMModule: React.FC = () => {
                           </Box>
                         </TableCell>
                         <TableCell align="center">
-                          <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
-                            <Select
-                              value={group.group_role}
-                              onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
-                              disabled={isLocalGroup}
-                            >
-                              <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                              <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                              <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                            </Select>
-                          </FormControl>
+                          <Box
+                            sx={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 0.5,
+                              flexWrap: 'wrap',
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {isLocalGroup ? (
+                              <Chip
+                                label={getRoleLabel(group.group_role)}
+                                color={getRoleColor(group.group_role) as any}
+                                size="small"
+                                sx={{
+                                  height: 32,
+                                  ...(isDarkMode && {
+                                    backgroundColor:
+                                      group.group_role === 'admin'
+                                        ? '#d32f2f'
+                                        : group.group_role === 'customer'
+                                          ? '#1976d2'
+                                          : '#616161',
+                                    color: '#ffffff',
+                                    fontWeight: 600,
+                                  }),
+                                }}
+                              />
+                            ) : (
+                              <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
+                                <Select
+                                  value={group.group_role}
+                                  onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
+                                >
+                                  <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
+                                  <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
+                                  <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+                                </Select>
+                              </FormControl>
+                            )}
+                            <Tooltip title={t('iam.hostAuthorize')}>
+                              <IconButton
+                                size="small"
+                                color="primary"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openGroupHostTargetsFromRow(group);
+                                }}
+                              >
+                                <ServerIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title={t('iam.authorizeHostFunction')}>
+                              <IconButton
+                                size="small"
+                                color="primary"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void openGroupHostPermissionsFromRow(group);
+                                }}
+                              >
+                                <SecurityIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          </Box>
                         </TableCell>
                         <TableCell align="center">
                           <IconButton
