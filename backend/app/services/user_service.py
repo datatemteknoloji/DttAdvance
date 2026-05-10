@@ -520,5 +520,6 @@ class UserService:
         user.local_groups = target_groups
         self.db.commit()
         self.db.refresh(user)
+        self._delete_orphan_local_groups()
 
 
