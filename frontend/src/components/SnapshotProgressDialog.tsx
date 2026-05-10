@@ -12,18 +12,11 @@ import {
   ListItem,
   Alert,
 } from '@mui/material';
-import { CheckCircle as CheckCircleIcon, Error as ErrorIcon } from '@mui/icons-material';
+import { Cancel as CancelIcon, CheckCircle as CheckCircleIcon, Error as ErrorIcon } from '@mui/icons-material';
 import api from '../services/api';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useTheme } from '@mui/material/styles';
-
-interface SnapshotProgress {
-  status: 'starting' | 'connecting' | 'creating' | 'running' | 'completed' | 'error';
-  progress: number;
-  message: string;
-  snapshot_name?: string;
-  vm_id?: number;
-}
+import type { SnapshotProgress } from '../contexts/SnapshotProgressContext';
 
 interface SnapshotProgressDialogProps {
   open: boolean;
@@ -59,8 +52,8 @@ const SnapshotProgressDialog: React.FC<SnapshotProgressDialogProps> = ({
           // Progress güncellemesini parent'a bildir
           onSnapshotUpdate(taskId, progress);
           
-          // Tamamlanan veya hata alan snapshot'ları kaldır
-          if (progress.status === 'completed' || progress.status === 'error') {
+          // Tamamlanan / hata alan / iptal edilen snapshot'ları kaldır
+          if (progress.status === 'completed' || progress.status === 'error' || progress.status === 'cancelled') {
             setTimeout(() => {
               onSnapshotRemove(taskId);
             }, 3000); // 3 saniye sonra kaldır
@@ -82,19 +75,10 @@ const SnapshotProgressDialog: React.FC<SnapshotProgressDialogProps> = ({
         return <CheckCircleIcon color="success" />;
       case 'error':
         return <ErrorIcon color="error" />;
+      case 'cancelled':
+        return <CancelIcon color="disabled" />;
       default:
         return null;
-    }
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'completed':
-        return 'success';
-      case 'error':
-        return 'error';
-      default:
-        return 'primary';
     }
   };
 
@@ -156,6 +140,11 @@ const SnapshotProgressDialog: React.FC<SnapshotProgressDialogProps> = ({
                     {progress.status === 'error' && (
                       <Alert severity="error" sx={{ mt: 1 }}>
                         {progress.message || t('vmList.snapshotError')}
+                      </Alert>
+                    )}
+                    {progress.status === 'cancelled' && (
+                      <Alert severity="info" sx={{ mt: 1 }}>
+                        {progress.message || t('vmList.snapshotCancelled')}
                       </Alert>
                     )}
                   </Box>

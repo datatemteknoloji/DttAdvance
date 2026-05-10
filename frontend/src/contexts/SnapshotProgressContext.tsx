@@ -1,16 +1,30 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 
-interface SnapshotInfo {
+export interface SnapshotInfo {
   vmId: number;
   vmName: string;
   snapshotName: string;
   taskId: string;
 }
 
-interface SnapshotProgress {
-  status: 'starting' | 'connecting' | 'creating' | 'completed' | 'error' | 'cancelled';
+// Backend pyvmomi_adapter snapshot task progress'i 'running' / 'creating' /
+// 'queued' state'lerinde Redis'e yazıyor; FE'de hepsini "in-progress"
+// olarak ele alıyoruz. Final status'lar: completed / error / cancelled.
+export type SnapshotStatus =
+  | 'starting'
+  | 'connecting'
+  | 'creating'
+  | 'running'
+  | 'completed'
+  | 'error'
+  | 'cancelled';
+
+export interface SnapshotProgress {
+  status: SnapshotStatus;
   progress: number;
   message: string;
+  snapshot_name?: string;
+  vm_id?: number;
 }
 
 interface SnapshotProgressContextType {
