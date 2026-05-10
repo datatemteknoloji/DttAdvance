@@ -54,7 +54,7 @@ const VCenterManagement: React.FC = () => {
     iso_path: '',
   });
   const [error, setError] = useState('');
-  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' | 'warning' });
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' | 'info' | 'warning' });
   const [certStatuses, setCertStatuses] = useState<Record<number, boolean>>({});
   const [certFile, setCertFile] = useState<File | null>(null);
   const [uploadingCert, setUploadingCert] = useState(false);
@@ -314,7 +314,7 @@ const VCenterManagement: React.FC = () => {
     }
   };
 
-  const showSnackbar = (message: string, severity: 'success' | 'error') => {
+  const showSnackbar = (message: string, severity: 'success' | 'error' | 'info' | 'warning') => {
     setSnackbar({ open: true, message, severity });
   };
 

@@ -189,7 +189,7 @@ const LicenseStatusCard: React.FC<LicenseStatusCardProps> = ({
 
       <Box display="flex" alignItems="center" gap={2} mb={2}>
         <Chip
-          icon={getStatusIcon(status.status)}
+          icon={getStatusIcon(status.status) ?? undefined}
           label={getStatusLabel(status.status)}
           color={getStatusColor(status.status) as any}
           variant="filled"

@@ -247,7 +247,7 @@ const IAMModule: React.FC = () => {
     use_ssl: false,
   });
   const [error, setError] = useState('');
-  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' });
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' | 'info' | 'warning' });
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -474,7 +474,7 @@ const IAMModule: React.FC = () => {
     }
   };
 
-  const showSnackbar = useCallback((message: string, severity: 'success' | 'error') => {
+  const showSnackbar = useCallback((message: string, severity: 'success' | 'error' | 'info' | 'warning') => {
     setSnackbar({ open: true, message, severity });
   }, []);
 
