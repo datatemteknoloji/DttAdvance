@@ -2246,25 +2246,15 @@ const IAMModule: React.FC = () => {
                           <StyledContextMenuItem 
                             onClick={handleContextHostAuthorizeFunction}
                             disabled={
-                              !contextMenuTarget || (
-                                contextMenuTarget.type === 'user'
-                                  ? !(
-                                      allUsers.find(
-                                        (u) =>
-                                          u.id === contextMenuTarget.id &&
-                                          u.user_type === contextMenuTarget.user_type,
-                                      )?.host_targets?.length ?? 0
-                                    )
-                                  : !(
-                                      groups.find(
-                                        (g) =>
-                                          g.id === contextMenuTarget.id &&
-                                          (contextMenuTarget.groupSource
-                                            ? g.source === contextMenuTarget.groupSource
-                                            : true),
-                                      )?.host_targets?.length ?? 0
-                                    )
-                              )
+                              !contextMenuTarget ||
+                              (contextMenuTarget.type === 'user' &&
+                                !(
+                                  allUsers.find(
+                                    (u) =>
+                                      u.id === contextMenuTarget.id &&
+                                      u.user_type === contextMenuTarget.user_type,
+                                  )?.host_targets?.length ?? 0
+                                ))
                             }
                           >
                             <SecurityIcon />
@@ -2527,14 +2517,32 @@ const IAMModule: React.FC = () => {
             sx={{
               overflowX: 'auto',
               '& .MuiTable-root': {
-                minWidth: 650,
+                minWidth: 720,
               }
             }}
           >
-            <Table>
+            <Table
+              size="small"
+              sx={{
+                tableLayout: 'fixed',
+                width: '100%',
+                '& .MuiTableCell-root': { verticalAlign: 'middle' },
+              }}
+            >
+              <colgroup>
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '17%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '8%' }} />
+              </colgroup>
               <TableHead>
                 <TableRow sx={{ backgroundColor: 'primary.main' }}>
                   <TableCell 
+                    align="left"
                     sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
                     onClick={() => handleGroupSort('group_name')}
                   >
@@ -2558,10 +2566,11 @@ const IAMModule: React.FC = () => {
                     </Box>
                   </TableCell>
                   <TableCell 
+                    align="center"
                     sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
                     onClick={() => handleGroupSort('group_role')}
                   >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, color: 'primary.contrastText' }}>
                       {t('iam.role')}
                       {groupSortBy === 'group_role' && (
                         groupSortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
@@ -2569,10 +2578,11 @@ const IAMModule: React.FC = () => {
                     </Box>
                   </TableCell>
                   <TableCell 
+                    align="center"
                     sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
                     onClick={() => handleGroupSort('member_count')}
                   >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, color: 'primary.contrastText' }}>
                       {t('iam.memberCount')}
                       {groupSortBy === 'member_count' && (
                         groupSortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
@@ -2580,19 +2590,20 @@ const IAMModule: React.FC = () => {
                     </Box>
                   </TableCell>
                   <TableCell 
+                    align="center"
                     sx={{ cursor: 'pointer', userSelect: 'none', backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}
                     onClick={() => handleGroupSort('last_sync_at')}
                   >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'primary.contrastText' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, color: 'primary.contrastText' }}>
                       {t('iam.lastSync')}
                       {groupSortBy === 'last_sync_at' && (
                         groupSortOrder === 'asc' ? <ArrowUpIcon fontSize="small" sx={{ color: 'primary.contrastText' }} /> : <ArrowDownIcon fontSize="small" sx={{ color: 'primary.contrastText' }} />
                       )}
                     </Box>
                   </TableCell>
-                  <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.hostTarget')}</TableCell>
-                  <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.actions')}</TableCell>
-                  <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.detail')}</TableCell>
+                  <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.hostTarget')}</TableCell>
+                  <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.actions')}</TableCell>
+                  <TableCell align="center" sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.detail')}</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -2611,8 +2622,10 @@ const IAMModule: React.FC = () => {
                     const isCustomer = group.group_role === 'customer';
                     const isLocalGroup = group.source === 'local';
                     const memberSource: 'ad' | 'local' = isLocalGroup ? 'local' : 'ad';
-                    
-                    if (isCustomer) {
+                    /** AD: yalnızca customer rolündeki gruplar; Local: grup rolü ayrı olsa da IAM (host) işlemleri için context menü */
+                    const showGroupIamContextMenu = isCustomer || isLocalGroup;
+
+                    if (showGroupIamContextMenu) {
                       return (
                         <ContextMenuRootAny
                       key={`${group.source || 'ad'}-${group.id}`}
@@ -2642,7 +2655,9 @@ const IAMModule: React.FC = () => {
                               onTouchCancel={handleTouchCancel}
                               sx={{ cursor: 'context-menu' }}
                     >
-                        <TableCell>{group.group_name}</TableCell>
+                        <TableCell align="left" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {group.group_name}
+                        </TableCell>
                         <TableCell align="center">
                           <Chip
                             size="small"
@@ -2703,7 +2718,7 @@ const IAMModule: React.FC = () => {
                           </Box>
                         </TableCell>
                         <TableCell align="center">
-                          <FormControl size="small" sx={{ minWidth: 120 }}>
+                          <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
                             <Select
                               value={group.group_role}
                               onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
@@ -2742,25 +2757,15 @@ const IAMModule: React.FC = () => {
                               <StyledContextMenuItem 
                                 onClick={handleContextHostAuthorizeFunction}
                                 disabled={
-                                  !contextMenuTarget || (
-                                    contextMenuTarget.type === 'user'
-                                      ? !(
-                                          allUsers.find(
-                                            (u) =>
-                                              u.id === contextMenuTarget.id &&
-                                              u.user_type === contextMenuTarget.user_type,
-                                          )?.host_targets?.length ?? 0
-                                        )
-                                      : !(
-                                          groups.find(
-                                            (g) =>
-                                              g.id === contextMenuTarget.id &&
-                                              (contextMenuTarget.groupSource
-                                                ? g.source === contextMenuTarget.groupSource
-                                                : true),
-                                          )?.host_targets?.length ?? 0
-                                        )
-                                  )
+                                  !contextMenuTarget ||
+                                  (contextMenuTarget.type === 'user' &&
+                                    !(
+                                      allUsers.find(
+                                        (u) =>
+                                          u.id === contextMenuTarget.id &&
+                                          u.user_type === contextMenuTarget.user_type,
+                                      )?.host_targets?.length ?? 0
+                                    ))
                                 }
                               >
                                 <SecurityIcon />
@@ -2780,7 +2785,9 @@ const IAMModule: React.FC = () => {
                     } else {
                       return (
                         <TableRow key={`${group.source || 'ad'}-${group.id}`} hover sx={{ cursor: 'default' }}>
-                          <TableCell>{group.group_name}</TableCell>
+                          <TableCell align="left" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {group.group_name}
+                          </TableCell>
                           <TableCell align="center">
                             <Chip
                               size="small"
@@ -2808,7 +2815,7 @@ const IAMModule: React.FC = () => {
                               ? new Date(group.last_sync_at).toLocaleString('tr-TR')
                               : '-'}
                           </TableCell>
-                          <TableCell>
+                          <TableCell align="center">
                           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
                             {group.host_targets && group.host_targets.length > 0 ? (
                               group.host_targets.map((ht) => (
@@ -2840,7 +2847,7 @@ const IAMModule: React.FC = () => {
                             </Box>
                           </TableCell>
                           <TableCell align="center">
-                            <FormControl size="small" sx={{ minWidth: 120 }}>
+                            <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
                               <Select
                                 value={group.group_role}
                                 onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
