@@ -889,17 +889,15 @@ async def power_action(
         # Local user mı AD user mı kontrol et
         if current_user.user_type.value == "local":
             user_service = UserService(db)
-            user_permissions = user_service.get_user_host_permissions(current_user.id)
-            
-            # VM'nin host target'larından en az biri kullanıcının target'larında olmalı
-            user_targets = user_service.get_user_host_targets(current_user.id)
-            if not vm_targets or not any(target in user_targets for target in vm_targets):
+            user_permissions = user_service.get_local_customer_effective_access_for_vm_tags(
+                current_user.id,
+                vm_targets,
+            )
+            if not user_permissions:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Bu VM için erişim izniniz yok",
                 )
-            
-            # Power permission kontrolü
             if not user_permissions.get("power_permission", False):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -949,10 +947,13 @@ async def power_action(
                 else:
                     power_permission = user_permissions.power_permission
             else:
-                # User has no direct targets, use group permissions
+                # User has no direct targets, use group permissions (only groups contributing to effective targets)
                 power_permission = False
                 if ad_user.groups:
                     for group in ad_user.groups:
+                        gnames = HostTargetService.ad_group_host_target_name_set(group)
+                        if not gnames or not (gnames & effective_targets):
+                            continue
                         group_permissions = db.query(ADGroupHostPermissions).filter(
                             ADGroupHostPermissions.ad_group_id == group.id
                         ).first()
@@ -1301,17 +1302,15 @@ async def create_snapshot(
         # Local user mı AD user mı kontrol et
         if current_user.user_type.value == "local":
             user_service = UserService(db)
-            user_permissions = user_service.get_user_host_permissions(current_user.id)
-            
-            # VM'nin host target'larından en az biri kullanıcının target'larında olmalı
-            user_targets = user_service.get_user_host_targets(current_user.id)
-            if not vm_targets or not any(target in user_targets for target in vm_targets):
+            user_permissions = user_service.get_local_customer_effective_access_for_vm_tags(
+                current_user.id,
+                vm_targets,
+            )
+            if not user_permissions:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Bu VM için erişim izniniz yok",
                 )
-            
-            # Snapshot permission kontrolü
             if not user_permissions.get("snapshot_permission", False):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -1360,10 +1359,13 @@ async def create_snapshot(
                 else:
                     snapshot_permission = user_permissions.snapshot_permission
             else:
-                # User has no direct targets, use group permissions
+                # User has no direct targets, use group permissions (only groups contributing to effective targets)
                 snapshot_permission = False
                 if ad_user.groups:
                     for group in ad_user.groups:
+                        gnames = HostTargetService.ad_group_host_target_name_set(group)
+                        if not gnames or not (gnames & effective_targets):
+                            continue
                         group_permissions = db.query(ADGroupHostPermissions).filter(
                             ADGroupHostPermissions.ad_group_id == group.id
                         ).first()
@@ -1444,17 +1446,15 @@ async def create_snapshot(
         # Local user mı AD user mı kontrol et
         if current_user.user_type.value == "local":
             user_service = UserService(db)
-            user_permissions = user_service.get_user_host_permissions(current_user.id)
-            
-            # VM'nin host target'larından en az biri kullanıcının target'larında olmalı
-            user_targets = user_service.get_user_host_targets(current_user.id)
-            if not vm_targets or not any(target in user_targets for target in vm_targets):
+            user_permissions = user_service.get_local_customer_effective_access_for_vm_tags(
+                current_user.id,
+                vm_targets,
+            )
+            if not user_permissions:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Bu VM için erişim izniniz yok",
                 )
-            
-            # Snapshot permission kontrolü
             if not user_permissions.get("snapshot_permission", False):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -1503,10 +1503,13 @@ async def create_snapshot(
                 else:
                     snapshot_permission = user_permissions.snapshot_permission
             else:
-                # User has no direct targets, use group permissions
+                # User has no direct targets, use group permissions (only groups contributing to effective targets)
                 snapshot_permission = False
                 if ad_user.groups:
                     for group in ad_user.groups:
+                        gnames = HostTargetService.ad_group_host_target_name_set(group)
+                        if not gnames or not (gnames & effective_targets):
+                            continue
                         group_permissions = db.query(ADGroupHostPermissions).filter(
                             ADGroupHostPermissions.ad_group_id == group.id
                         ).first()

@@ -308,6 +308,11 @@ class ADGroupService:
         
         if not group:
             return None
+
+        if role == ADGroupRole.NONE:
+            from app.services.host_target_service import HostTargetService
+
+            HostTargetService(self.db).clear_ad_group_host_rbac(group_id)
         
         # Grubun tüm üyelerinin rollerini güncelle
         # Her kullanıcının rolü, tüm gruplarına bakarak belirlenir
@@ -325,14 +330,16 @@ class ADGroupService:
                         if highest_role != ADUserRole.ADMIN:  # ADMIN değilse CUSTOMER'ı kaydet
                             highest_role = ADUserRole.CUSTOMER
             
-            # Belirlenen rolü kullanıcıya ata (eğer bir grup rolü bulunduysa)
             if highest_role:
-                member.user_role = highest_role
-            # Eğer hiçbir grup ADMIN veya CUSTOMER değilse, kullanıcı rolünü NONE yap
+                new_role = highest_role
             elif highest_role is None and all(
                 g.group_role == ADGroupRole.NONE for g in (member.groups or [])
             ):
-                member.user_role = ADUserRole.NONE
+                new_role = ADUserRole.NONE
+            else:
+                continue
+
+            self.user_repo.update_role(member.id, new_role)
         
         self.db.commit()
         self.db.refresh(group)

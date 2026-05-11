@@ -44,6 +44,11 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    host_target_exclusions = relationship(
+        "UserHostTargetExclusion",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
     host_permissions = relationship(
         "UserHostPermissions",
         back_populates="user",

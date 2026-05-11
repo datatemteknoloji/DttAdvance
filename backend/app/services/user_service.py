@@ -6,6 +6,7 @@ from app.models.iam_settings import IAMSettings
 from app.models.local_group import LocalGroup
 from app.models.ad_group import ADGroupRole
 from app.models.user_host_target import UserHostTarget
+from app.models.user_host_target_exclusion import UserHostTargetExclusion
 from app.models.host_target import LocalGroupHostTarget
 from app.repositories.user_repository import UserRepository
 from app.repositories.ad_repository import ADUserRepository
@@ -84,7 +85,8 @@ class UserService:
 
         user = self.user_repo.create(user)
         self._sync_local_user_groups(user, group_names or [])
-        self.recalculate_local_user_role_from_local_groups(user.id)
+        if group_names:
+            self.recalculate_local_user_role_from_local_groups(user.id)
         logger.info(f"Local user created: {username} (id: {user.id})")
         return user
 
@@ -140,20 +142,14 @@ class UserService:
         if role is not None:
             user.role = role
             
-            # If role changed to NONE, clear host targets and permissions
+            # If role changed to NONE, clear host targets, permissions, and inherited exclusions
             if role == UserRole.NONE and old_role != UserRole.NONE:
-                # Clear host targets
-                existing_targets = self.user_host_target_repo.get_for_user(user_id)
-                for rel in existing_targets:
-                    self.db.delete(rel)
-                
-                # Clear host permissions
-                permissions = self.user_host_permissions_repo.get_for_user(user_id)
-                if permissions:
-                    self.db.delete(permissions)
-                
+                self._clear_local_user_host_targets_and_permissions(user_id)
                 self.db.commit()
-                logger.info(f"Cleared host targets and permissions for local user: {user.username} (id: {user_id}) - role changed to NONE")
+                logger.info(
+                    f"Cleared host targets, permissions, and exclusions for local user: "
+                    f"{user.username} (id: {user_id}) - role changed to NONE",
+                )
 
         # Local users are always active (is_active field is not used for local users)
         # But we keep it for compatibility
@@ -319,7 +315,10 @@ class UserService:
             raise ValueError("Only local users can have host targets assigned")
 
         targets = self.user_host_target_repo.set_targets_for_user(user_id, target_names)
-        
+        self._remove_local_user_host_target_exclusions_for_host_ids(
+            user_id, {t.id for t in targets},
+        )
+
         # If user is CUSTOMER and targets are assigned, create default console permissions
         if user.role == UserRole.CUSTOMER and targets:
             # Get or create permissions with default console permission
@@ -368,6 +367,9 @@ class UserService:
             self.db.query(User)
             .options(
                 joinedload(User.host_targets).joinedload(UserHostTarget.host_target),
+                joinedload(User.host_target_exclusions).joinedload(
+                    UserHostTargetExclusion.host_target
+                ),
                 joinedload(User.local_groups)
                 .joinedload(LocalGroup.host_targets)
                 .joinedload(LocalGroupHostTarget.host_target),
@@ -376,20 +378,105 @@ class UserService:
             .first()
         )
 
+    def _remove_local_user_host_target_exclusions_for_host_ids(
+        self, user_id: int, host_target_ids: Set[int],
+    ) -> None:
+        if not host_target_ids:
+            return
+        deleted = (
+            self.db.query(UserHostTargetExclusion)
+            .filter(
+                UserHostTargetExclusion.user_id == user_id,
+                UserHostTargetExclusion.host_target_id.in_(host_target_ids),
+            )
+            .delete(synchronize_session=False)
+        )
+        if deleted:
+            self.db.commit()
+
+    def add_local_user_host_target_exclusion(self, user_id: int, target_name: str) -> None:
+        """Grup mirası bir hedefi kullanıcı bazında gizle (grup kaydı değişmez). Yalnızca doğrudan hedefi olmayan local kullanıcı."""
+        from app.services.host_target_service import HostTargetService
+
+        user = self.load_local_user_for_host_rbac(user_id)
+        if not user or user.user_type != UserType.LOCAL:
+            raise ValueError("User not found")
+        if user.host_targets and len(user.host_targets) > 0:
+            raise ValueError(
+                "Inherited host target exclusions apply only when the user has no direct host targets",
+            )
+        tn = (target_name or "").strip()
+        if not tn:
+            raise ValueError("target_name is required")
+        merged = HostTargetService.merged_local_group_host_target_names(user)
+        if tn not in merged:
+            raise ValueError("Host target is not inherited from a local group")
+        ht = self.host_target_repo.get_by_name(tn)
+        if not ht:
+            raise ValueError(f"Unknown host target: {tn}")
+        exists = (
+            self.db.query(UserHostTargetExclusion)
+            .filter(
+                UserHostTargetExclusion.user_id == user_id,
+                UserHostTargetExclusion.host_target_id == ht.id,
+            )
+            .first()
+        )
+        if exists:
+            return
+        self.db.add(UserHostTargetExclusion(user_id=user_id, host_target_id=ht.id))
+        self.db.commit()
+
+    def remove_local_user_host_target_exclusion(self, user_id: int, target_name: str) -> bool:
+        user = self.user_repo.get_by_id(user_id)
+        if not user or user.user_type != UserType.LOCAL:
+            raise ValueError("User not found")
+        tn = (target_name or "").strip()
+        ht = self.host_target_repo.get_by_name(tn)
+        if not ht:
+            return False
+        deleted = (
+            self.db.query(UserHostTargetExclusion)
+            .filter(
+                UserHostTargetExclusion.user_id == user_id,
+                UserHostTargetExclusion.host_target_id == ht.id,
+            )
+            .delete(synchronize_session=False)
+        )
+        if deleted:
+            self.db.commit()
+        return bool(deleted)
+
     def get_effective_local_user_host_target_names(self, user: User) -> Set[str]:
         from app.services.host_target_service import HostTargetService
 
         return HostTargetService(self.db).get_effective_host_targets_for_local_user(user)
 
     def merge_local_group_host_permissions_for_user(self, user: User) -> Dict[str, bool]:
-        """Doğrudan kullanıcı hedefi yokken: üye olunan local grupların host function bayrakları OR birleşimi."""
+        """Doğrudan kullanıcı hedefi yokken: yalnızca efektif hedef kümesine hâlâ katkısı olan grupların OR birleşimi."""
         from app.models.host_permissions import LocalGroupHostPermissions
+        from app.services.host_target_service import HostTargetService
+
+        hts = HostTargetService(self.db)
+        effective_names = hts.get_effective_host_targets_for_local_user(user)
+        if not effective_names:
+            return {
+                "console_permission": False,
+                "power_permission": False,
+                "iso_permission": False,
+                "snapshot_permission": False,
+            }
 
         console_permission = False
         power_permission = False
         iso_permission = False
         snapshot_permission = False
         for g in user.local_groups or []:
+            group_names = HostTargetService.named_target_strings_from_local_user_host_rels(
+                g.host_targets,
+            )
+            if not group_names or not (group_names & effective_names):
+                continue
             row = (
                 self.db.query(LocalGroupHostPermissions)
                 .filter(LocalGroupHostPermissions.local_group_id == g.id)
@@ -408,10 +495,39 @@ class UserService:
         }
 
     def get_resolved_local_user_host_permissions(self, user_id: int) -> Dict[str, bool]:
-        """Admin görünümü ve self: doğrudan hedef varsa kullanıcı satırı; yoksa local grup birleşimi."""
+        """Admin görünümü: doğrudan hedef varsa kullanıcı satırı; yoksa (efektif hedef boş değilse) grup birleşimi."""
+        from app.services.host_target_service import HostTargetService
+
         user = self.load_local_user_for_host_rbac(user_id)
         if not user:
             raise ValueError("Local user not found")
+        effective = HostTargetService(self.db).get_effective_host_targets_for_local_user(user)
+        if not effective:
+            return {
+                "console_permission": False,
+                "power_permission": False,
+                "iso_permission": False,
+                "snapshot_permission": False,
+            }
+        if user.host_targets and len(user.host_targets) > 0:
+            return self.get_user_host_permissions(user_id)
+        return self.merge_local_group_host_permissions_for_user(user)
+
+    def get_local_customer_effective_access_for_vm_tags(
+        self,
+        user_id: int,
+        vm_tag_target_names: Set[str],
+    ) -> Optional[Dict[str, bool]]:
+        """Local customer: VM tag hedefleri ∩ efektif hedef boş değilse çözümlenmiş host function bayrakları."""
+        user = self.load_local_user_for_host_rbac(user_id)
+        if not user or user.user_type != UserType.LOCAL:
+            return None
+        from app.services.host_target_service import HostTargetService
+
+        hts = HostTargetService(self.db)
+        effective = hts.get_effective_host_targets_for_local_user(user)
+        if not vm_tag_target_names or not (vm_tag_target_names & effective):
+            return None
         if user.host_targets and len(user.host_targets) > 0:
             return self.get_user_host_permissions(user_id)
         return self.merge_local_group_host_permissions_for_user(user)
@@ -571,6 +687,9 @@ class UserService:
         permissions = self.user_host_permissions_repo.get_for_user(user_id)
         if permissions:
             self.db.delete(permissions)
+        self.db.query(UserHostTargetExclusion).filter(
+            UserHostTargetExclusion.user_id == user_id,
+        ).delete(synchronize_session=False)
 
     def recalculate_local_user_role_from_local_groups(self, user_id: int, *, do_commit: bool = True) -> None:
         """Üyenin tüm local gruplarına göre users.role güncellenir (AD update_group_role ile aynı fikir)."""
@@ -615,6 +734,11 @@ class UserService:
                 continue
             seen.add(lowered)
             normalized_names.append(name)
+
+        if len(normalized_names) > 1:
+            raise ValueError(
+                "A local user may belong to at most one local group.",
+            )
 
         target_groups: List[LocalGroup] = []
         for group_name in normalized_names:

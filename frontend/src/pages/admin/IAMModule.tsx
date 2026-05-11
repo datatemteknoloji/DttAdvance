@@ -96,6 +96,8 @@ interface ADUser {
   host_targets?: string[];
   /** Local kullanıcı: gruptan gelen hedefler dahil RBAC kümesi (admin liste kolonu). AD satırlarında genelde yok/boş. */
   effective_host_targets?: string[];
+  /** Local: doğrudan hedef yokken gruptan gelenlerden kullanıcı bazında çıkarılanlar (API). */
+  excluded_inherited_host_targets?: string[];
   is_unlimited_access?: boolean;
   access_expires_at?: string | null;
 }
@@ -113,6 +115,43 @@ function userHostTargetsForAdminDisplay(user: ADUser): string[] {
 
 function userHasHostTargetsForIamContext(user: ADUser): boolean {
   return userHostTargetsForAdminDisplay(user).length > 0;
+}
+
+/** Host target diyaloğu: doğrudan atama varsa onu; yoksa (yerel) gruptan gelen efektif hedefleri ön seç. */
+function initialSelectedHostTargetsForUserDialog(user: ADUser): string[] {
+  const direct = user.host_targets || [];
+  if (direct.length > 0) {
+    return [...direct];
+  }
+  if (user.user_type === 'local' && (user.effective_host_targets?.length ?? 0) > 0) {
+    return [...(user.effective_host_targets || [])];
+  }
+  return [];
+}
+
+function localUserHostTargetDialogInheritedOnly(user: ADUser): boolean {
+  return (
+    user.user_type === 'local' &&
+    !(user.host_targets?.length) &&
+    (user.effective_host_targets?.length ?? 0) > 0
+  );
+}
+
+function userHostTargetChipOnDeleteForRow(
+  user: ADUser,
+  ht: string,
+  onRemove: (u: ADUser, target: string) => void,
+): (() => void) | undefined {
+  if (user.user_role === 'admin') return undefined;
+  if (user.user_type === 'local') {
+    const direct = user.host_targets || [];
+    const eff = user.effective_host_targets || [];
+    if (direct.includes(ht) || eff.includes(ht)) {
+      return () => onRemove(user, ht);
+    }
+    return undefined;
+  }
+  return (user.host_targets || []).includes(ht) ? () => onRemove(user, ht) : undefined;
 }
 
 interface ADGroup {
@@ -431,8 +470,11 @@ const IAMModule: React.FC = () => {
         (hostTargetDialogUserType ? u.user_type === hostTargetDialogUserType : true)
       );
       if (user) {
-        console.log(`[useEffect] Updating selectedHostTargets for user: ${user.username} (id: ${user.id}, type: ${user.user_type}), host_targets:`, user.host_targets);
-        setSelectedHostTargets(user.host_targets || []);
+        console.log(
+          `[useEffect] Updating selectedHostTargets for user: ${user.username} (id: ${user.id}, type: ${user.user_type}), initial:`,
+          initialSelectedHostTargetsForUserDialog(user),
+        );
+        setSelectedHostTargets(initialSelectedHostTargetsForUserDialog(user));
       } else {
         console.warn(`[useEffect] User with id ${hostTargetDialogTargetId} (type: ${hostTargetDialogUserType}) not found in allUsers when dialog opened. Available users:`, allUsers.map(u => `${u.username} (id: ${u.id}, type: ${u.user_type})`));
       }
@@ -1513,13 +1555,16 @@ const IAMModule: React.FC = () => {
       (userType ? u.user_type === userType : true)
     );
     if (freshUser) {
-      console.log(`[handleOpenHostTargetDialogForUser] Found user in allUsers: ${freshUser.username} (id: ${freshUser.id}, type: ${freshUser.user_type}), host_targets:`, freshUser.host_targets);
-      setSelectedHostTargets(freshUser.host_targets || []);
+      console.log(
+        `[handleOpenHostTargetDialogForUser] Found user in allUsers: ${freshUser.username} (id: ${freshUser.id}, type: ${freshUser.user_type}), initial:`,
+        initialSelectedHostTargetsForUserDialog(freshUser),
+      );
+      setSelectedHostTargets(initialSelectedHostTargetsForUserDialog(freshUser));
     } else {
       console.warn(`[handleOpenHostTargetDialogForUser] User with id ${userId} (type: ${userType}) not found in allUsers. allUsers:`, allUsers.map(u => `${u.username} (id: ${u.id}, type: ${u.user_type})`));
       // Fallback to passed user if not found in allUsers (shouldn't happen, but safety check)
       if (typeof user === 'object') {
-        setSelectedHostTargets(user.host_targets || []);
+        setSelectedHostTargets(initialSelectedHostTargetsForUserDialog(user));
       } else {
         setSelectedHostTargets([]);
       }
@@ -1659,7 +1704,7 @@ const IAMModule: React.FC = () => {
           x.id === contextMenuTarget.id &&
           (contextMenuTarget.user_type ? x.user_type === contextMenuTarget.user_type : true),
       );
-      return !userHasHostTargetsForIamContext(u);
+      return !u || !userHasHostTargetsForIamContext(u);
     }
     if (contextMenuTarget.type === 'group') {
       const g = groups.find(
@@ -1721,25 +1766,45 @@ const IAMModule: React.FC = () => {
   };
 
   const handleRemoveUserHostTarget = async (user: ADUser, targetName: string) => {
-    if (!(user.host_targets || []).includes(targetName)) {
+    const direct = user.host_targets || [];
+    const effective = user.effective_host_targets || [];
+    const isInheritedOnlyLocal =
+      user.user_type === 'local' &&
+      !direct.includes(targetName) &&
+      effective.includes(targetName);
+
+    if (
+      user.user_type !== 'local' &&
+      !direct.includes(targetName)
+    ) {
       showSnackbar(
         'Bu hedef doğrudan kullanıcıya atanmıyor (yalnızca gruptan). Kaldırmak için grup host atamasını düzenleyin.',
         'warning',
       );
       return;
     }
+
     if (!window.confirm(t('iam.removeUserHostTargetConfirm', { user: user.username, target: targetName }))) {
       return;
     }
     try {
-      // Check if it's a local user
       if (user.user_type === 'local') {
-        // For local users, we need to get current targets, remove the one, and update
-        const currentTargets = user.host_targets || [];
-        const updatedTargets = currentTargets.filter(t => t !== targetName);
-        await api.put(`/iam/local-users/${user.id}/host-targets`, { targets: updatedTargets });
+        if (direct.includes(targetName)) {
+          const updatedTargets = direct.filter((t) => t !== targetName);
+          await api.put(`/iam/local-users/${user.id}/host-targets`, { targets: updatedTargets });
+        } else if (isInheritedOnlyLocal) {
+          await api.post(`/iam/local-users/${user.id}/host-target-exclusions`, {
+            target_name: targetName,
+          });
+        } else {
+          showSnackbar(
+            'Bu hedef kullanıcı için geçerli değil; kaldırılamaz.',
+            'warning',
+          );
+          return;
+        }
       } else {
-      await api.delete(`/iam/users/${user.id}/host-targets/${encodeURIComponent(targetName)}`);
+        await api.delete(`/iam/users/${user.id}/host-targets/${encodeURIComponent(targetName)}`);
       }
       showSnackbar(t('iam.hostTargetRemovedFromUser'), 'success');
       fetchUsers();
@@ -2207,11 +2272,11 @@ const IAMModule: React.FC = () => {
                                           key={ht}
                                           label={ht}
                                           size="small"
-                                          onDelete={
-                                            (user.host_targets || []).includes(ht)
-                                              ? () => handleRemoveUserHostTarget(user, ht)
-                                              : undefined
-                                          }
+                                          onDelete={userHostTargetChipOnDeleteForRow(
+                                            user,
+                                            ht,
+                                            handleRemoveUserHostTarget,
+                                          )}
                                           sx={{
                                             mr: 0.5,
                                             mb: 0.5,
@@ -2416,11 +2481,11 @@ const IAMModule: React.FC = () => {
                                   key={ht}
                                   label={ht}
                                   size="small"
-                                  onDelete={
-                                    (user.host_targets || []).includes(ht)
-                                      ? () => handleRemoveUserHostTarget(user, ht)
-                                      : undefined
-                                  }
+                                  onDelete={userHostTargetChipOnDeleteForRow(
+                                    user,
+                                    ht,
+                                    handleRemoveUserHostTarget,
+                                  )}
                                   sx={{
                                     mr: 0.5,
                                     mb: 0.5,
@@ -3509,6 +3574,30 @@ const IAMModule: React.FC = () => {
             </Box>
           ) : (
             <Box>
+              {(() => {
+                const dialogUser =
+                  hostTargetDialogType === 'user' && hostTargetDialogTargetId != null
+                    ? allUsers.find(
+                        (u) =>
+                          u.id === hostTargetDialogTargetId &&
+                          (hostTargetDialogUserType
+                            ? u.user_type === hostTargetDialogUserType
+                            : true),
+                      )
+                    : null;
+                const visibleHostTargets = availableHostTargets
+                  .filter((name) =>
+                    name.toLowerCase().includes(hostTargetSearchTerm.toLowerCase()),
+                  );
+                return (
+                  <>
+              {dialogUser &&
+                hostTargetDialogType === 'user' &&
+                localUserHostTargetDialogInheritedOnly(dialogUser) && (
+                  <Alert severity="info" sx={{ mb: 2 }}>
+                    {t('iam.hostTargetDirectReplacesInherited')}
+                  </Alert>
+                )}
               <TextField
                 fullWidth
                 placeholder="Host target ara..."
@@ -3535,10 +3624,7 @@ const IAMModule: React.FC = () => {
                   p: 1,
                 }}
               >
-                {availableHostTargets
-                  .filter((name) =>
-                    name.toLowerCase().includes(hostTargetSearchTerm.toLowerCase())
-                  )
+                {visibleHostTargets
                   .map((name) => {
                     const isSelected = selectedHostTargets.includes(name);
                     return (
@@ -3636,6 +3722,9 @@ const IAMModule: React.FC = () => {
                   </Box>
                   </Box>
                 )}
+                  </>
+                );
+              })()}
             </Box>
           )}
         </DialogContent>
@@ -4428,15 +4517,21 @@ const IAMModule: React.FC = () => {
               setCreatingUser(true);
               setAddUserError('');
               try {
+                const groupNames = addUserFormData.group_names
+                  .split(',')
+                  .map((g) => g.trim())
+                  .filter(Boolean);
+                if (groupNames.length > 1) {
+                  setAddUserError(t('iam.localGroupsMaxOneError'));
+                  setCreatingUser(false);
+                  return;
+                }
                 const payload = {
                   ...addUserFormData,
                   access_expires_at: addUserFormData.is_unlimited_access || !addUserFormData.access_expires_at
                     ? null
                     : new Date(addUserFormData.access_expires_at).toISOString(),
-                  group_names: addUserFormData.group_names
-                    .split(',')
-                    .map((g) => g.trim())
-                    .filter(Boolean),
+                  group_names: groupNames,
                 };
                 await api.post('/iam/local-users', payload);
                 showSnackbar(t('iam.userCreated') || 'User created successfully', 'success');
@@ -4588,15 +4683,20 @@ const IAMModule: React.FC = () => {
                   showSnackbar(t('iam.accessExpiresAtRequired'), 'error');
                   return;
                 }
+                const groupNames = editUserFormData.group_names
+                  .split(',')
+                  .map((g) => g.trim())
+                  .filter(Boolean);
+                if (groupNames.length > 1) {
+                  showSnackbar(t('iam.localGroupsMaxOneError'), 'error');
+                  return;
+                }
                 const payload = {
                   ...editUserFormData,
                   access_expires_at: editUserFormData.is_unlimited_access || !editUserFormData.access_expires_at
                     ? null
                     : new Date(editUserFormData.access_expires_at).toISOString(),
-                  group_names: editUserFormData.group_names
-                    .split(',')
-                    .map((g) => g.trim())
-                    .filter(Boolean),
+                  group_names: groupNames,
                 };
                 await api.put(`/iam/local-users/${editingUser.id}`, payload);
                 showSnackbar(t('iam.userUpdated') || 'User updated successfully', 'success');

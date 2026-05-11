@@ -4,6 +4,7 @@ from app.models.vm import VM
 from app.models.vm import PowerState
 from app.models.user import User, UserRole
 from app.models.user_host_target import UserHostTarget
+from app.models.user_host_target_exclusion import UserHostTargetExclusion
 from app.models.local_group import LocalGroup
 from app.models.host_target import LocalGroupHostTarget
 from app.models.ad_user import ADUser
@@ -43,6 +44,9 @@ class VMService:
                 self.db.query(User)
                 .options(
                     joinedload(User.host_targets).joinedload(UserHostTarget.host_target),
+                    joinedload(User.host_target_exclusions).joinedload(
+                        UserHostTargetExclusion.host_target
+                    ),
                     joinedload(User.local_groups)
                     .joinedload(LocalGroup.host_targets)
                     .joinedload(LocalGroupHostTarget.host_target),

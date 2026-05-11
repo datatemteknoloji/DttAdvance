@@ -45,6 +45,8 @@ Bu dosya **özet ve yönlendirme** içerir. Alan modelleri, endpoint imzaları v
 - Alan adları (model): `console_permission`, `power_permission`, `iso_permission`, `snapshot_permission` — `can_*` değil. Kaynak: `backend/app/models/host_permissions.py`, `backend/app/models/user_host_permissions.py`.
 - **Local kullanıcılar:** `users` tablosu `user_type` (ROOT/LOCAL/AD meta), `UserHostTarget` / `UserHostPermissions`, `LocalGroup` — IAM ve auth akışı `backend/app/models/user.py`, `user_host_target.py`, `local_group.py`.
 - **Local kullanıcı API (`LocalUserResponse` / `GET /iam/local-users` vb.):** `host_targets` yalnızca **doğrudan** kullanıcıya atanan isimler; **`effective_host_targets`** doğrudan + üye olunan **local grupların** host hedeflerinin RBAC birleşimi (admin Users tablosunda Host Target kolonu bunu gösterir). `PUT /iam/local-users/{id}/host-targets` yalnızca `host_targets` ile çalışır. AD kullanıcı listesi ve `get_effective_host_targets_for_ad_user` davranışı bilinçli olarak değiştirilmez; `ADUserResponse.effective_host_targets` yalnızca local grup üyesi listesi gibi local-only satırlarda doldurulur, AD kullanıcılarında boş kalır.
+- **Rol `NONE` ve host RBAC temizliği:** Yerel kullanıcı rolü `NONE` olunca `UserService` doğrudan host hedefleri, `UserHostPermissions` ve **`UserHostTargetExclusion`** temizler (`recalculate_local_user_role_from_local_groups` aynı yardımcıyı kullanır). AD kullanıcı `NONE`: `ADRepository.update_role`. Yerel grup rolü `NONE`: `PUT .../local-groups/{id}/role` içinde `HostTargetService.clear_local_group_host_rbac`. AD grup rolü `NONE`: `ADGroupService.update_group_role` önce `clear_ad_group_host_rbac`, üye rolleri **`user_repo.update_role`** ile (doğrudan atama yerine) güncellenir ki kullanıcı `NONE` olduğunda AD kullanıcı host satırları da silinsin.
+- **IAM host target diyaloğu (yerel kullanıcı):** Doğrudan `host_targets` boşken gruptan gelen `effective_host_targets` diyalogda **ön seçili** gelir; `iam.hostTargetDirectReplacesInherited` uyarısı gösterilir. Diyalogda tüm tag listesi gösterilir (miras hedefler gizlenmez).
 
 ---
 
@@ -85,8 +87,7 @@ Bu dosya **özet ve yönlendirme** içerir. Alan modelleri, endpoint imzaları v
 - `frontend/src/components/` → `../contexts/`, `../services/`
 - `frontend/src/pages/` → `../../contexts/`, `../../services/`
 - `frontend/src/services/api.ts`: hem `export const api` hem `export default api`
-
-Büyük sayfalar: `IAMModule.tsx` vb. — mümkünse küçük PR’lar için alt bileşenlere böl.
+- **TypeScript hatalarını gruplu giderme:** `frontend/` içinde `npx tsc --noEmit` (veya `npm run build`) ile tam liste al; aynı kök nedeni paylaşanları tek PR’da topla (ör. eksik tip importları, paylaşılan API yanıt tipleri, MUI `sx`/theme). `any` yerine mevcut modellerle daralt. Çok büyük sayfalar (`IAMModule.tsx` vb.) için davranışı bozmadan alt bileşenlere bölmek hem tsc hem inceleme yükünü azaltır.
 
 ---
 

@@ -148,6 +148,16 @@ class ADGroupHostTargetRepository:
             return True
         return False
 
+    def delete_all_for_group(self, ad_group_id: int) -> int:
+        deleted = (
+            self.db.query(ADGroupHostTarget)
+            .filter(ADGroupHostTarget.ad_group_id == ad_group_id)
+            .delete(synchronize_session=False)
+        )
+        if deleted:
+            self.db.commit()
+        return deleted
+
     def get_targets_for_group(self, ad_group_id: int) -> List[HostTarget]:
         """Get all HostTarget objects assigned to a group"""
         from sqlalchemy.orm import joinedload
@@ -196,6 +206,16 @@ class LocalGroupHostTargetRepository:
             self.db.commit()
             return True
         return False
+
+    def delete_all_for_group(self, local_group_id: int) -> int:
+        deleted = (
+            self.db.query(LocalGroupHostTarget)
+            .filter(LocalGroupHostTarget.local_group_id == local_group_id)
+            .delete(synchronize_session=False)
+        )
+        if deleted:
+            self.db.commit()
+        return deleted
 
     def get_targets_for_group(self, local_group_id: int) -> List[HostTarget]:
         from sqlalchemy.orm import joinedload

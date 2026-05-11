@@ -15,6 +15,7 @@ from app.models.host_permissions import (
     LocalGroupHostPermissions,
 )
 from app.models.user_host_target import UserHostTarget
+from app.models.user_host_target_exclusion import UserHostTargetExclusion
 from app.models.user_host_permissions import UserHostPermissions
 from app.models.announcement import Announcement
 from app.models.announcement_read import AnnouncementRead
@@ -51,6 +52,7 @@ __all__ = [
     "ADGroupHostTarget",
     "LocalGroupHostTarget",
     "UserHostTarget",
+    "UserHostTargetExclusion",
     "UserHostPermissions",
     "ADUserHostPermissions",
     "ADGroupHostPermissions",

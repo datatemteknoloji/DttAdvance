@@ -32,6 +32,13 @@ class HostTargetService:
                 names.add(ht.name)
         return names
 
+    @staticmethod
+    def ad_group_host_target_name_set(group: ADGroup) -> Set[str]:
+        """AD grubuna atanmış host target isimleri (ADGroupHostTarget ilişkilerinden)."""
+        return HostTargetService.named_target_strings_from_local_user_host_rels(
+            getattr(group, "host_targets", None),
+        )
+
     def __init__(self, db: Session):
         self.db = db
         self.host_target_repo = HostTargetRepository(db)
@@ -163,6 +170,53 @@ class HostTargetService:
     def get_local_group_targets(self, local_group_id: int) -> List[HostTarget]:
         return self.local_group_target_repo.get_targets_for_group(local_group_id)
 
+    def clear_local_group_host_rbac(self, local_group_id: int) -> None:
+        """Grup rolü NONE vb. durumlarda: gruba atanmış tüm host target + grup host function satırını kaldırır."""
+        from app.models.host_permissions import LocalGroupHostPermissions
+
+        self.local_group_target_repo.delete_all_for_group(local_group_id)
+        row = (
+            self.db.query(LocalGroupHostPermissions)
+            .filter(LocalGroupHostPermissions.local_group_id == local_group_id)
+            .first()
+        )
+        if row:
+            self.db.delete(row)
+            self.db.commit()
+
+    def clear_ad_group_host_rbac(self, ad_group_id: int) -> None:
+        """AD grup rolü NONE vb. durumlarda: gruba atanmış host target + grup host function satırını kaldırır."""
+        from app.models.host_permissions import ADGroupHostPermissions
+
+        self.group_target_repo.delete_all_for_group(ad_group_id)
+        row = (
+            self.db.query(ADGroupHostPermissions)
+            .filter(ADGroupHostPermissions.ad_group_id == ad_group_id)
+            .first()
+        )
+        if row:
+            self.db.delete(row)
+            self.db.commit()
+
+    @staticmethod
+    def merged_local_group_host_target_names(user: User) -> Set[str]:
+        """Doğrudan kullanıcı hedefi yokken kullanılan: üye olunan local grupların host target isim birleşimi."""
+        group_names: Set[str] = set()
+        for group in user.local_groups or []:
+            for rel in group.host_targets or []:
+                if rel.host_target and rel.host_target.name:
+                    group_names.add(rel.host_target.name)
+        return group_names
+
+    @staticmethod
+    def excluded_inherited_host_target_names_from_user(user: User) -> Set[str]:
+        out: Set[str] = set()
+        for rel in getattr(user, "host_target_exclusions", None) or []:
+            ht = getattr(rel, "host_target", None)
+            if ht is not None and getattr(ht, "name", None):
+                out.add(ht.name)
+        return out
+
     def get_effective_host_targets_for_local_user(self, user: User) -> Set[str]:
         """AD kullanıcı kuralı ile aynı: doğrudan hedef varsa sadece o; yoksa local grup hedeflerinin birleşimi."""
         direct_names: Set[str] = set()
@@ -171,12 +225,8 @@ class HostTargetService:
                 if rel.host_target and rel.host_target.name:
                     direct_names.add(rel.host_target.name)
             return direct_names
-        group_names: Set[str] = set()
-        for group in user.local_groups or []:
-            for rel in group.host_targets or []:
-                if rel.host_target and rel.host_target.name:
-                    group_names.add(rel.host_target.name)
-        return group_names
+        group_names = self.merged_local_group_host_target_names(user)
+        return group_names - self.excluded_inherited_host_target_names_from_user(user)
 
     def get_user_targets(self, ad_user_id: int) -> List[HostTarget]:
         """Get all host targets assigned to a user"""

@@ -34,6 +34,7 @@ from app.models.host_permissions import (
 )
 from app.models.user_host_permissions import UserHostPermissions
 from app.models.user_host_target import UserHostTarget
+from app.models.user_host_target_exclusion import UserHostTargetExclusion
 from app.models.host_target import LocalGroupHostTarget
 from app.services.ad_service import ADService
 from app.services.ad_group_service import ADGroupService
@@ -60,6 +61,15 @@ def _local_user_direct_and_effective_host_targets(user_rbac: User, db: Session) 
     direct = us.get_user_host_targets(user_rbac.id)
     effective_sorted = sorted(hts.get_effective_host_targets_for_local_user(user_rbac))
     return direct, effective_sorted
+
+
+def _excluded_inherited_host_target_names(user_rbac: User) -> list[str]:
+    names: list[str] = []
+    for rel in getattr(user_rbac, "host_target_exclusions", None) or []:
+        ht = getattr(rel, "host_target", None)
+        if ht is not None and getattr(ht, "name", None):
+            names.append(ht.name)
+    return sorted(set(names))
 
 
 async def _notify_rbac_change(username: str, event_type: str, data: dict) -> None:
@@ -1015,6 +1025,8 @@ class LocalUserResponse(BaseModel):
     # host_targets: doğrudan atama; effective_host_targets: RBAC birleşimi (grup dahil)
     host_targets: Optional[List[str]] = []
     effective_host_targets: Optional[List[str]] = []
+    # Doğrudan hedef yokken gruptan gelen hedeflerden kullanıcı bazında çıkarılanlar (grup kaydı değişmez)
+    excluded_inherited_host_targets: Optional[List[str]] = []
     is_unlimited_access: bool = False
     access_expires_at: Optional[str] = None
     groups: Optional[List[ADGroupBasicResponse]] = []
@@ -1067,6 +1079,10 @@ class UserHostTargetsResponse(BaseModel):
 
 class HostTargetUpdateRequest(BaseModel):
     targets: List[str]
+
+
+class LocalUserHostTargetExclusionRequest(BaseModel):
+    target_name: str
 
 
 class HostPermissionsResponse(BaseModel):
@@ -1218,6 +1234,7 @@ async def create_local_user(
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
         host_targets=direct_ht,
         effective_host_targets=effective_ht,
+        excluded_inherited_host_targets=_excluded_inherited_host_target_names(rbac_user),
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
@@ -1281,6 +1298,9 @@ async def get_local_users(
     users = (
         query.options(
             joinedload(UserModel.host_targets).joinedload(UserHostTarget.host_target),
+            joinedload(UserModel.host_target_exclusions).joinedload(
+                UserHostTargetExclusion.host_target
+            ),
             joinedload(UserModel.local_groups)
             .joinedload(LocalGroup.host_targets)
             .joinedload(LocalGroupHostTarget.host_target),
@@ -1306,6 +1326,7 @@ async def get_local_users(
                 updated_at=user.updated_at.isoformat() if user.updated_at else None,
                 host_targets=direct_ht,
                 effective_host_targets=effective_ht,
+                excluded_inherited_host_targets=_excluded_inherited_host_target_names(user),
                 is_unlimited_access=user.is_unlimited_access,
                 access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
                 groups=[
@@ -1355,6 +1376,7 @@ async def get_local_user(
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
         host_targets=direct_ht,
         effective_host_targets=effective_ht,
+        excluded_inherited_host_targets=_excluded_inherited_host_target_names(user),
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
@@ -1461,6 +1483,7 @@ async def update_local_user(
         updated_at=user.updated_at.isoformat() if user.updated_at else None,
         host_targets=direct_ht,
         effective_host_targets=effective_ht,
+        excluded_inherited_host_targets=_excluded_inherited_host_target_names(rbac_user),
         is_unlimited_access=user.is_unlimited_access,
         access_expires_at=user.access_expires_at.isoformat() if user.access_expires_at else None,
         groups=[
@@ -1640,6 +1663,89 @@ async def update_local_user_host_targets(
     )
     
     return targets
+
+
+@router.post("/local-users/{user_id}/host-target-exclusions")
+async def add_local_user_host_target_exclusion_route(
+    user_id: int,
+    request: LocalUserHostTargetExclusionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Grup mirası bir host target'ı yalnızca bu local kullanıcı için gizler (grup ataması değişmez)."""
+    user_service = UserService(db)
+    user_repo = UserRepository(db)
+    user = user_repo.get_by_id(user_id)
+    if not user or user.user_type != UserType.LOCAL:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Local user not found",
+        )
+    try:
+        user_service.add_local_user_host_target_exclusion(user_id, request.target_name)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_user_inherited_host_target_excluded",
+        resource_type="user",
+        resource_id=str(user_id),
+        details={"username": user.username, "target_name": request.target_name},
+    )
+    await _notify_rbac_change(
+        username=user.username,
+        event_type="host_targets_updated",
+        data={"user_id": user.id, "excluded_inherited": request.target_name},
+    )
+    return {"excluded": request.target_name}
+
+
+@router.delete("/local-users/{user_id}/host-target-exclusions/{target_name:path}")
+async def remove_local_user_host_target_exclusion_route(
+    user_id: int,
+    target_name: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Kullanıcının gruptan gelen hedef için exclusion kaydını kaldırır."""
+    user_service = UserService(db)
+    user_repo = UserRepository(db)
+    user = user_repo.get_by_id(user_id)
+    if not user or user.user_type != UserType.LOCAL:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Local user not found",
+        )
+    try:
+        removed = user_service.remove_local_user_host_target_exclusion(user_id, target_name)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+    if not removed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Exclusion not found for this host target",
+        )
+    AuditService().log_action(
+        db=db,
+        user_id=current_user.id,
+        action="local_user_inherited_host_target_exclusion_removed",
+        resource_type="user",
+        resource_id=str(user_id),
+        details={"username": user.username, "target_name": target_name},
+    )
+    await _notify_rbac_change(
+        username=user.username,
+        event_type="host_targets_updated",
+        data={"user_id": user.id, "restored_inherited": target_name},
+    )
+    return {"removed": True}
 
 
 @router.get("/local-users/{user_id}/host-permissions")
@@ -1836,6 +1942,9 @@ async def update_local_group_role(
 
     group.group_role = role
 
+    if role == ADGroupRole.NONE:
+        HostTargetService(db).clear_local_group_host_rbac(group_id)
+
     user_service = UserService(db)
     member_ids = [u.id for u in (group.users or [])]
     for uid in member_ids:
@@ -2005,6 +2114,9 @@ async def assign_host_targets_to_local_group(
                 db.query(User)
                 .options(
                     joinedload(User.host_targets).joinedload(UserHostTarget.host_target),
+                    joinedload(User.host_target_exclusions).joinedload(
+                        UserHostTargetExclusion.host_target
+                    ),
                     joinedload(User.local_groups)
                     .joinedload(LocalGroup.host_targets)
                     .joinedload(LocalGroupHostTarget.host_target),
@@ -2451,6 +2563,9 @@ async def get_user_vm_permissions(
         # User has no direct targets, use group permissions (Kural 5)
         if ad_user.groups:
             for group in ad_user.groups:
+                gnames = HostTargetService.ad_group_host_target_name_set(group)
+                if not gnames or not (gnames & user_direct_targets):
+                    continue
                 group_perm = db.query(ADGroupHostPermissions).filter(
                     ADGroupHostPermissions.ad_group_id == group.id
                 ).first()
@@ -3494,6 +3609,9 @@ async def get_user_host_permissions(
     
     if ad_user.groups:
         for group in ad_user.groups:
+            gnames = HostTargetService.ad_group_host_target_name_set(group)
+            if not gnames or not (gnames & effective_targets):
+                continue
             group_perm = db.query(ADGroupHostPermissions).filter(
                 ADGroupHostPermissions.ad_group_id == group.id
             ).first()
@@ -3539,12 +3657,24 @@ def _get_or_create_ad_user_row_host_permissions(db: Session, ad_user: ADUser) ->
 
 
 def _merge_ad_group_host_permissions(db: Session, ad_user: ADUser) -> HostPermissionsResponse:
-    """AD user has no direct targets: OR-merge each group's host function flags (Kural 5)."""
+    """AD user has no direct targets: OR-merge group host flags only for groups contributing to effective targets."""
+    hts = HostTargetService(db)
+    effective = hts.get_effective_host_targets_for_ad_user(ad_user)
+    if not effective:
+        return HostPermissionsResponse(
+            console_permission=False,
+            power_permission=False,
+            iso_permission=False,
+            snapshot_permission=False,
+        )
     console_permission = False
     power_permission = False
     iso_permission = False
     snapshot_permission = False
     for group in ad_user.groups or []:
+        gnames = HostTargetService.ad_group_host_target_name_set(group)
+        if not gnames or not (gnames & effective):
+            continue
         group_permissions = db.query(ADGroupHostPermissions).filter(
             ADGroupHostPermissions.ad_group_id == group.id
         ).first()
