@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.core.config import settings
+from app.core.redis_client import redis_connection_kwargs
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -12,12 +13,7 @@ logger = get_logger(__name__)
 VM_LIST_CACHE_BUSTER_KEY = "vm_list_cache_buster"
 
 # Redis client for lightweight cache usage
-redis_client = redis.Redis(
-    host=settings.REDIS_HOST,
-    port=settings.REDIS_PORT,
-    db=settings.REDIS_DB,
-    decode_responses=True,
-)
+redis_client = redis.Redis(**redis_connection_kwargs(decode_responses=True))
 
 
 def set_json_cache(key: str, value: Any, ttl_seconds: Optional[int] = None) -> None:

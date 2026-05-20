@@ -50,8 +50,7 @@ services:
     pull_policy: never  # Offline mode: use only local images, never pull from registry
     container_name: redis
     restart: unless-stopped
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    # Do not publish 6379 to the host; backend/celery reach redis via datacop-network only.
     command: >
       redis-server
       --appendonly yes
@@ -61,6 +60,7 @@ services:
       --save 60 10000
       --maxmemory 512mb
       --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env for Redis AUTH}
     volumes:
       - redis_data:/data
     networks:
@@ -70,7 +70,7 @@ services:
     # veya /etc/sysctl.conf'a eklenmeli: vm.overcommit_memory = 1
     # Docker Compose sysctls container seviyesinde çalışmıyor, host sistemde yapılmalı
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -96,6 +96,7 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      ENCRYPTED_REDIS_PASSWORD: ${ENCRYPTED_REDIS_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-datacop-internal-token}
@@ -207,6 +208,8 @@ services:
       dockerfile: Dockerfile
     container_name: celery-worker
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
@@ -217,6 +220,7 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      ENCRYPTED_REDIS_PASSWORD: ${ENCRYPTED_REDIS_PASSWORD:-}
       APP_NAME: ${APP_NAME:-dttAdvance platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}
@@ -242,6 +246,8 @@ services:
       dockerfile: Dockerfile
     container_name: celery-beat
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
@@ -252,6 +258,7 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      ENCRYPTED_REDIS_PASSWORD: ${ENCRYPTED_REDIS_PASSWORD:-}
       APP_NAME: ${APP_NAME:-dttAdvance platform}
       APP_BASE_DIR: ${APP_BASE_DIR:-/datacop}
       APP_HOSTNAME: ${APP_HOSTNAME:-}

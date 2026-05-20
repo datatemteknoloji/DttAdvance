@@ -43,14 +43,15 @@ services:
   redis:
     image: redis:7-alpine
     container_name: redis
-    ports:
-      - "6379:6379"
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
     volumes:
       - redis_data:/data
     networks:
       - datacop-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -69,6 +70,8 @@ services:
       POSTGRES_PORT: 5432
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      ENCRYPTED_REDIS_PASSWORD: ${ENCRYPTED_REDIS_PASSWORD:-}
       SECRET_KEY: your-secret-key-change-in-production
       ENCRYPTION_KEY: AewZcO6NnqGAFz41lpuNpSJdioyb7kVE25hziDeuP2Y=
       PROMETHEUS_SD_DIR: /tmp/prometheus-sd
@@ -138,6 +141,8 @@ services:
       context: ../backend
       dockerfile: Dockerfile
     container_name: celery-worker
+    env_file:
+      - ../.env
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres123
@@ -146,6 +151,8 @@ services:
       POSTGRES_PORT: 5432
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      ENCRYPTED_REDIS_PASSWORD: ${ENCRYPTED_REDIS_PASSWORD:-}
     volumes:
       - ../backend:/app
     depends_on:
@@ -161,6 +168,8 @@ services:
       context: ../backend
       dockerfile: Dockerfile
     container_name: celery-beat
+    env_file:
+      - ../.env
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres123
@@ -169,6 +178,8 @@ services:
       POSTGRES_PORT: 5432
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      ENCRYPTED_REDIS_PASSWORD: ${ENCRYPTED_REDIS_PASSWORD:-}
     volumes:
       - ../backend:/app
     depends_on:

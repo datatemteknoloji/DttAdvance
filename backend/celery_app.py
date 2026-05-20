@@ -2,6 +2,8 @@ from celery import Celery
 from celery.schedules import crontab
 from typing import Optional, List
 from app.core.config import settings
+from app.core.redis_client import build_redis_url, redis_connection_kwargs
+#from app.core.redis_client import build_redis_url, redis_connection_kwargs
 from app.core.json_file_settings_defaults import DEFAULT_DASHBOARD_REFRESH_INTERVAL_MINUTES
 from app.core.logging import get_logger
 from app.core.database import SessionLocal
@@ -52,8 +54,8 @@ def get_dashboard_refresh_interval_seconds():
 
 celery_app = Celery(
     "datacop",
-    broker=f"redis://{settings.REDIS_HOST}:{settings.REDIS_PORT}/{settings.REDIS_DB}",
-    backend=f"redis://{settings.REDIS_HOST}:{settings.REDIS_PORT}/{settings.REDIS_DB}",
+    broker=build_redis_url(),
+    backend=build_redis_url(),
 )
 
 celery_app.conf.update(
@@ -210,7 +212,7 @@ def import_database_async_task(self, db_name: str, backup_data_b64: str, metadat
     from app.core.audit import AuditService
     
     task_id = self.request.id
-    redis_client = redis.Redis(host=settings.REDIS_HOST, port=settings.REDIS_PORT, db=settings.REDIS_DB)
+    redis_client = redis.Redis(**redis_connection_kwargs())
     
     # TR/EN mesaj çevirileri
     messages = {
@@ -372,7 +374,7 @@ def create_snapshot_async_task(self, vm_id: int, snapshot_name: str, description
     from app.core.audit import AuditService
     
     task_id = self.request.id
-    redis_client = redis.Redis(host=settings.REDIS_HOST, port=settings.REDIS_PORT, db=settings.REDIS_DB)
+    redis_client = redis.Redis(**redis_connection_kwargs())
     
     # TR/EN mesaj çevirileri
     messages = {

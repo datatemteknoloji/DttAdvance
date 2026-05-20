@@ -96,13 +96,14 @@ def get_redis_client():
     global _redis_client
     if _redis_client is None:
         try:
+            from app.core.redis_client import redis_connection_kwargs
+
             _redis_client = redis.Redis(
-                host=settings.REDIS_HOST,
-                port=settings.REDIS_PORT,
-                db=settings.REDIS_DB,
-                decode_responses=True,
-                socket_connect_timeout=5,
-                socket_timeout=5
+                **redis_connection_kwargs(
+                    decode_responses=True,
+                    socket_connect_timeout=5,
+                    socket_timeout=5,
+                )
             )
             _redis_client.ping()
             logger.debug("Redis client initialized for log caching")

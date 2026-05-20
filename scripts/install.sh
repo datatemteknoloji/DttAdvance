@@ -832,10 +832,10 @@ create_env_file() {
         
         # REDIS
         echo "# ========== REDIS =========="
+        # Plain REDIS_PASSWORD required for redis container --requirepass (cannot use Fernet).
+        echo "REDIS_PASSWORD=${REDIS_PASSWORD}"
         if [ "$use_encryption" = "true" ]; then
             echo "ENCRYPTED_REDIS_PASSWORD=${ENCRYPTED_REDIS_PASSWORD}"
-        else
-            echo "REDIS_PASSWORD=${REDIS_PASSWORD}"
         fi
         echo "REDIS_HOST=redis"
         echo "REDIS_PORT=6379"

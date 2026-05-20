@@ -56,14 +56,15 @@ def get_redis_client_cancel():
         import redis
         from app.core.config import settings
         try:
+            from app.core.redis_client import redis_connection_kwargs
+
             _redis_client_cancel = redis.Redis(
-                host=settings.REDIS_HOST,
-                port=settings.REDIS_PORT,
-                db=settings.REDIS_DB,
-                decode_responses=False,  # Bytes olarak oku
-                socket_connect_timeout=5,
-                socket_timeout=5,
-                retry_on_timeout=True
+                **redis_connection_kwargs(
+                    decode_responses=False,
+                    socket_connect_timeout=5,
+                    socket_timeout=5,
+                    retry_on_timeout=True,
+                )
             )
             # Test connection
             _redis_client_cancel.ping()
@@ -80,14 +81,15 @@ def get_redis_client_progress():
         import redis
         from app.core.config import settings
         try:
+            from app.core.redis_client import redis_connection_kwargs
+
             _redis_client_progress = redis.Redis(
-                host=settings.REDIS_HOST,
-                port=settings.REDIS_PORT,
-                db=settings.REDIS_DB,
-                decode_responses=True,  # String olarak döner (JSON parse için)
-                socket_connect_timeout=5,
-                socket_timeout=5,
-                retry_on_timeout=True
+                **redis_connection_kwargs(
+                    decode_responses=True,
+                    socket_connect_timeout=5,
+                    socket_timeout=5,
+                    retry_on_timeout=True,
+                )
             )
             # Test connection
             _redis_client_progress.ping()

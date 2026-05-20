@@ -2,6 +2,7 @@ from typing import Dict, List, Optional, Tuple
 from fastapi import WebSocket
 from app.core.logging import get_logger
 from app.core.config import settings
+from app.core.redis_client import redis_connection_kwargs
 import asyncio
 import json
 import redis
@@ -20,12 +21,11 @@ def get_redis_client():
     if _redis_client is None:
         try:
             _redis_client = redis.Redis(
-                host=settings.REDIS_HOST,
-                port=settings.REDIS_PORT,
-                db=settings.REDIS_DB,
-                decode_responses=True,
-                socket_connect_timeout=5,
-                socket_timeout=5
+                **redis_connection_kwargs(
+                    decode_responses=True,
+                    socket_connect_timeout=5,
+                    socket_timeout=5,
+                )
             )
             # Test connection
             _redis_client.ping()
@@ -77,13 +77,12 @@ class ConnectionManager:
             # ve mesaj yokken socket_timeout'a takılıp sürekli reconnect döngüsüne
             # girer. socket_keepalive + health_check_interval kullanıyoruz.
             self._async_redis = aioredis.Redis(
-                host=settings.REDIS_HOST,
-                port=settings.REDIS_PORT,
-                db=settings.REDIS_DB,
-                decode_responses=True,
-                socket_connect_timeout=5,
-                socket_keepalive=True,
-                health_check_interval=30,
+                **redis_connection_kwargs(
+                    decode_responses=True,
+                    socket_connect_timeout=5,
+                    socket_keepalive=True,
+                    health_check_interval=30,
+                )
             )
             await self._async_redis.ping()
             self._subscriber_task = asyncio.create_task(self._subscribe_loop())
