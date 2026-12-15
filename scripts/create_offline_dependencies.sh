@@ -729,6 +729,9 @@ prebuild_application_images() {
         export APP_BASE_DIR="$(pwd)"
         export DATACOP_IMAGE_TAG="${DATACOP_IMAGE_TAG_EFFECTIVE}"
         touch .env 2>/dev/null || true
+        # docker-compose.yml, redis için REDIS_PASSWORD'u zorunlu kılar (${VAR:?}); build sırasında
+        # kullanılmaz, yalnızca compose interpolasyonunu geçmek için placeholder verilir.
+        export REDIS_PASSWORD="${REDIS_PASSWORD:-build-time-placeholder-not-used}"
         
         docker compose build \
             --build-arg OFFLINE_BUILD=true \
