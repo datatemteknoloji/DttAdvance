@@ -39,6 +39,7 @@ yarn-error.log*
 # Logs
 *.log
 logs/
+!backend/app/api/v1/logs/
 *.log.*
 
 # Docker

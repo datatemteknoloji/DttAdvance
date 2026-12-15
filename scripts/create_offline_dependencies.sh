@@ -204,9 +204,9 @@ copy_deployment_content() {
     # Copy backend
     log "  → backend/"
     if command -v rsync &> /dev/null; then
-        timeout_cmd rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.coverage' --exclude='htmlcov' --exclude='test_*.py' --exclude='*.log' "${PROJECT_ROOT}/backend/" "${FULL_PACKAGE_DIR}/backend/" || error "Failed to copy backend"
+        timeout_cmd rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.coverage' --exclude='htmlcov' --exclude='test_*.py' --exclude='*.log' --exclude='certs/*.pem' --exclude='*.keytab' --exclude='celerybeat-schedule*' --exclude='.pip-cache/download.log' "${PROJECT_ROOT}/backend/" "${FULL_PACKAGE_DIR}/backend/" || error "Failed to copy backend"
     else
-        timeout_cmd tar --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.coverage' --exclude='htmlcov' --exclude='test_*.py' --exclude='*.log' -cf - -C "${PROJECT_ROOT}" backend/ | tar -xf - -C "${FULL_PACKAGE_DIR}/" || error "Failed to copy backend"
+        timeout_cmd tar --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.coverage' --exclude='htmlcov' --exclude='test_*.py' --exclude='*.log' --exclude='certs/*.pem' --exclude='*.keytab' --exclude='celerybeat-schedule*' -cf - -C "${PROJECT_ROOT}" backend/ | tar -xf - -C "${FULL_PACKAGE_DIR}/" || error "Failed to copy backend"
     fi
     
     # Copy frontend
