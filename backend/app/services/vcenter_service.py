@@ -97,6 +97,24 @@ class VCenterService:
             self._active_vcenters_cache = vcenters
         return vcenters
     
+    def _vcenter_still_exists(self, vcenter_id: int) -> bool:
+        """Uzun süren döngülerde vCenter bu arada silindi mi? (silinene bağlanmayı önler)
+
+        Sorgu hata verirse eski davranış korunur (True döner).
+        """
+        try:
+            exists = self.db.query(VCenter.id).filter(VCenter.id == vcenter_id).first() is not None
+        except Exception as e:
+            logger.warning("vcenter_exists_check_failed", vcenter_id=vcenter_id, error=str(e))
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
+            return True
+        if not exists:
+            logger.info("vcenter_deleted_during_iteration_skipped", vcenter_id=vcenter_id)
+        return exists
+
     def get_vcenter_by_id(self, vcenter_id: int) -> Optional[VCenter]:
         """ID'ye göre vCenter getir"""
         return self.vcenter_repo.get_by_id(vcenter_id)
@@ -223,6 +241,8 @@ class VCenterService:
         vcenters = self.get_all_vcenters()
         
         for vcenter in vcenters:
+            if not self._vcenter_still_exists(vcenter.id):
+                continue  # döngü sürerken silindi (stale liste)
             adapter = self.get_adapter(vcenter, use_cache=True)
             # Connection pool'dan alınan adapter zaten bağlı olabilir
             if not adapter.service_instance:
@@ -257,6 +277,8 @@ class VCenterService:
             return []
         
         for vcenter in vcenters:
+            if not self._vcenter_still_exists(vcenter.id):
+                continue  # döngü sürerken silindi (stale liste)
             try:
                 # Adapter oluşturma hatası olabilir (decrypt hatası, vb.)
                 try:
@@ -318,6 +340,8 @@ class VCenterService:
         vcenters = self.get_all_vcenters()
         
         for vcenter in vcenters:
+            if not self._vcenter_still_exists(vcenter.id):
+                continue  # döngü sürerken silindi (stale liste)
             adapter = self.get_adapter(vcenter, use_cache=True)
             # Connection pool'dan alınan adapter zaten bağlı olabilir
             if not adapter.service_instance:
@@ -354,6 +378,8 @@ class VCenterService:
         vcenters = self.get_all_vcenters()
         
         for vcenter in vcenters:
+            if not self._vcenter_still_exists(vcenter.id):
+                continue  # döngü sürerken silindi (stale liste)
             adapter = self.get_adapter(vcenter, use_cache=True)
             # Connection pool'dan alınan adapter zaten bağlı olabilir
             if not adapter.service_instance:
@@ -380,6 +406,8 @@ class VCenterService:
         vcenters = self.get_all_vcenters()
         
         for vcenter in vcenters:
+            if not self._vcenter_still_exists(vcenter.id):
+                continue  # döngü sürerken silindi (stale liste)
             adapter = self.get_adapter(vcenter, use_cache=True)
             # Connection pool'dan alınan adapter zaten bağlı olabilir
             if not adapter.service_instance:

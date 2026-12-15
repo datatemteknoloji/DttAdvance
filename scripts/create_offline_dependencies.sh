@@ -225,6 +225,17 @@ copy_deployment_content() {
         timeout_cmd tar --exclude='volumes' --exclude='containers' --exclude='rootfs' --exclude='buildkit' -cf - -C "${PROJECT_ROOT}" docker/ | tar -xf - -C "${FULL_PACKAGE_DIR}/" || error "Failed to copy docker"
     fi
     
+    # VMware runtime config: dev ortamının vCenter şifreleri / API token'ı pakete GİRMESİN.
+    # Gerçek dosyaları şablonlarla değiştir (backend çalışma zamanında yeniden üretir).
+    log "  → docker/prometheus-vmware (şablonlar, gizli bilgi içermez)"
+    for cfg in prometheus-vmware.yml vmware-exporter-config.yml; do
+        if [ -f "${PROJECT_ROOT}/docker/prometheus-vmware/${cfg}.example" ]; then
+            cp "${PROJECT_ROOT}/docker/prometheus-vmware/${cfg}.example" "${FULL_PACKAGE_DIR}/docker/prometheus-vmware/${cfg}" || error "Failed to template ${cfg}"
+        else
+            error "Template missing: docker/prometheus-vmware/${cfg}.example"
+        fi
+    done
+    
     # Copy docker-compose.yml
     log "  → docker-compose.yml"
     cp "${PROJECT_ROOT}/docker-compose.yml" "${FULL_PACKAGE_DIR}/" || error "Failed to copy docker-compose.yml"

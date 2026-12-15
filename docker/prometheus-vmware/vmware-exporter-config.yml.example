@@ -1,0 +1,4 @@
+# Şablon: backend bu dosyayı (vmware-exporter-config.yml) vCenter kayıtlarından
+# üretir; vCenter şifreleri içerdiği için gerçek dosya git'te takip edilmez.
+# vCenter eklenene kadar boş yapılandırma kullanılır.
+{}

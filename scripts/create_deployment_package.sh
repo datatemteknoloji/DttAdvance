@@ -80,6 +80,17 @@ else
     timeout_cmd tar --exclude='volumes' --exclude='containers' --exclude='rootfs' --exclude='buildkit' -cf - docker/ | tar -xf - -C "${OUTPUT_DIR}/${PACKAGE_NAME}/"
 fi
 
+# VMware runtime config: dev ortamının vCenter şifreleri / API token'ı pakete GİRMESİN.
+echo "  → docker/prometheus-vmware (şablonlar)"
+for cfg in prometheus-vmware.yml vmware-exporter-config.yml; do
+    if [ -f "docker/prometheus-vmware/${cfg}.example" ]; then
+        cp "docker/prometheus-vmware/${cfg}.example" "${OUTPUT_DIR}/${PACKAGE_NAME}/docker/prometheus-vmware/${cfg}"
+    else
+        echo "  ❌ Şablon bulunamadı: docker/prometheus-vmware/${cfg}.example"
+        exit 1
+    fi
+done
+
 # Konfigürasyon
 cp docker-compose.yml "${OUTPUT_DIR}/${PACKAGE_NAME}/"
 if [ -f .env.example ]; then

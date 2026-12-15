@@ -143,3 +143,7 @@ md-documents/cursor_*.md
 PRODUCTION_INSTALLATION_GUIDE.html
 PRODUCTION_INSTALLATION_GUIDE.pdf
 
+
+# VMware runtime config (backend üretir; vCenter şifresi / API token içerir) - şablonlar: *.example
+docker/prometheus-vmware/prometheus-vmware.yml
+docker/prometheus-vmware/vmware-exporter-config.yml

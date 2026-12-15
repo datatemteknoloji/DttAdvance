@@ -658,6 +658,18 @@ async def delete_vcenter(
     
     vcenter_service.delete_vcenter(vcenter_id)
     
+    # Açık pyVmomi bağlantısı ve REST/UI session'ı bırak (silinen vCenter'a bağlantı sızmasın).
+    # Güncelleme rotasıyla aynı mantık; disconnect ağ çağrısı olabilir -> thread'de çalıştır.
+    try:
+        from app.services.vcenter_session_manager import session_manager
+        from app.services.vcenter_connection_pool import connection_pool
+
+        await session_manager.invalidate_session(vcenter_id)
+        await asyncio.to_thread(connection_pool.invalidate_connection, vcenter_id)
+        logger.info(f"Invalidated session and connection for deleted vCenter ID: {vcenter_id}")
+    except Exception as e:
+        logger.warning(f"Failed to invalidate session/connection for deleted vCenter ID {vcenter_id}: {e}")
+    
     # vCenter certificate dosyasını sil
     try:
         cert_path = f"/app/certs/vcenter-{vcenter_id}-ca.pem"
@@ -699,6 +711,14 @@ async def delete_vcenter(
         logger.info(f"Dashboard caches cleared after vCenter deletion ID: {vcenter_id}")
     except Exception as e:
         logger.warning(f"Failed to clear dashboard caches after vCenter deletion ID {vcenter_id}: {e}")
+    
+    # VM listesi cache'i: vCenter'ın VM'leri CASCADE ile silindi, /api/v1/vms cache'i eski kalmasın
+    try:
+        from app.services.cache_service import invalidate_vm_list_cache
+
+        invalidate_vm_list_cache()
+    except Exception as e:
+        logger.warning(f"Failed to invalidate VM list cache after vCenter deletion ID {vcenter_id}: {e}")
     
     # Prometheus VMware config'i güncelle (vCenter silindi, exception handling ile)
     async def update_prometheus_config_task():

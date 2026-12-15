@@ -96,12 +96,58 @@ async def lifespan(app: FastAPI):
                 logger = get_logger(__name__)
                 logger.error(f"Session refresh loop error: {e}")
     
-    # Background task'ı başlat
+    async def exporter_config_watch_loop():
+        """vmware-exporter config'ini periyodik doğrula (DNS-önce, hosts-yedek çözümleme).
+
+        vCenter IP'si değiştiyse (veya ilk kez IP sabitlenecekse) config yeniden yazılır
+        ve exporter yeniden başlatılır. Değişiklik yoksa hiçbir şey yapılmaz.
+        Çoklu worker'da yalnızca biri çalışsın diye Redis kilidi kullanılır.
+        """
+        import os
+        from app.services.cache_service import try_set_lock
+
+        try:
+            interval = int(os.getenv("VMWARE_EXPORTER_CONFIG_CHECK_SECONDS", "600"))
+        except ValueError:
+            interval = 600
+        if interval <= 0:
+            return  # devre dışı
+
+        def _check_once() -> None:
+            db = SessionLocal()
+            try:
+                from app.services.vmware_exporter_service import VMwareExporterService
+
+                svc = VMwareExporterService(db)
+                if svc.config_file_service.is_config_stale():
+                    logger.info("VMware Exporter config eski (IP/DB değişti), güncelleniyor")
+                    svc.update_exporter_config()
+            finally:
+                db.close()
+
+        await asyncio.sleep(120)  # açılışta yük bindirme
+        while True:
+            try:
+                if try_set_lock("vmware_exporter_config_watch", "1", max(30, interval - 30)):
+                    await asyncio.to_thread(_check_once)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning(f"Exporter config watch error: {e}")
+            await asyncio.sleep(interval)
+
+    # Background task'ları başlat
     refresh_task = asyncio.create_task(refresh_loop())
+    exporter_watch_task = asyncio.create_task(exporter_config_watch_loop())
     
     yield
     
     # Shutdown
+    exporter_watch_task.cancel()
+    try:
+        await exporter_watch_task
+    except asyncio.CancelledError:
+        pass
     refresh_task.cancel()
     try:
         await refresh_task

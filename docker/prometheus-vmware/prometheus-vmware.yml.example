@@ -1,0 +1,17 @@
+# Şablon: backend bu dosyayı (prometheus-vmware.yml) açılışta ve vCenter
+# ekleme/silme/düzenleme sonrasında yeniden üretir. Gerçek dosya git'te
+# takip edilmez (içinde API token'ı bulunur). install.sh yoksa buradan kopyalar.
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+  scrape_timeout: 55s
+  external_labels:
+    monitor: datacop-vmware-monitor
+    environment: production
+scrape_configs:
+- job_name: prometheus-vmware
+  static_configs:
+  - targets:
+    - localhost:9090
+    labels:
+      alias: prometheus-vmware

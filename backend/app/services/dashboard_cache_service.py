@@ -213,6 +213,8 @@ class DashboardCacheService:
             return
         
         for vcenter in vcenters:
+            if not self.vcenter_service._vcenter_still_exists(vcenter.id):
+                continue  # refresh sürerken silinen vCenter
             try:
                 summary_data = self.vcenter_service.get_summary(vcenter)
                 if summary_data is None:
@@ -467,6 +469,9 @@ class DashboardCacheService:
         ttl = _get_dashboard_refresh_interval_seconds()  # >= dashboard refresh interval to avoid "Durum bilinmiyor"
         try:
             statuses = self.vcenter_service.get_connection_statuses()
+            # Uzun refresh sırasında silinen vCenter'lar cache'e geri yazılmasın
+            live_ids = {row[0] for row in self.db.query(VCenter.id).all()}
+            statuses = [st for st in (statuses or []) if st.get("vcenter_id") in live_ids]
             cache_key = self.KEY_CONNECTION_STATUSES_DB
             payload = self._wrap(statuses if statuses else [])
             set_json_cache(cache_key, payload, ttl_seconds=ttl)

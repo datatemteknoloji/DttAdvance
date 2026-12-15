@@ -907,6 +907,18 @@ create_directories() {
     [ -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" ] && rm -f "${APP_BASE_DIR}/backend/certs/ad-ca.pem" && echo "    → Removed old AD certificate"
     [ -f "${PROJECT_ROOT}/backend/certs/ad-ca.pem" ] && rm -f "${PROJECT_ROOT}/backend/certs/ad-ca.pem" || true
     
+    # VMware runtime config dosyaları (backend üretir, git'te takip edilmez).
+    # Docker bind-mount dosya yoksa dizin oluşturur; bu yüzden şablondan başlat.
+    for base in "${PROJECT_ROOT}" "${APP_BASE_DIR}"; do
+        for cfg in prometheus-vmware.yml vmware-exporter-config.yml; do
+            dest="${base}/docker/prometheus-vmware/${cfg}"
+            src="${dest}.example"
+            if [ -d "${base}/docker/prometheus-vmware" ] && [ ! -f "$dest" ] && [ -f "$src" ]; then
+                cp "$src" "$dest" && echo "    → ${cfg} şablondan oluşturuldu"
+            fi
+        done
+    done
+    
     printf "${GREEN}✓${NC} Directory structure created and cleaned\n"
 }
 
