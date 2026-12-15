@@ -21,6 +21,8 @@ import {
   FormControl,
   InputLabel,
   Select,
+  NativeSelect,
+  OutlinedInput,
   MenuItem,
   Chip,
   CircularProgress,
@@ -94,7 +96,7 @@ interface ADUser {
   last_sync_at: string | null;
   groups?: ADGroup[];  // User's groups
   host_targets?: string[];
-  /** Local kullanıcı: gruptan gelen hedefler dahil RBAC kümesi (admin liste kolonu). AD satırlarında genelde yok/boş. */
+  /** RBAC efektif küme (grup hedefleri dahil); AD ve local listelerinde API doldurur. */
   effective_host_targets?: string[];
   /** Local: doğrudan hedef yokken gruptan gelenlerden kullanıcı bazında çıkarılanlar (API). */
   excluded_inherited_host_targets?: string[];
@@ -103,12 +105,9 @@ interface ADUser {
 }
 
 function userHostTargetsForAdminDisplay(user: ADUser): string[] {
-  if (
-    user.user_type === 'local' &&
-    user.effective_host_targets &&
-    user.effective_host_targets.length > 0
-  ) {
-    return user.effective_host_targets;
+  const eff = user.effective_host_targets;
+  if (eff && eff.length > 0) {
+    return eff;
   }
   return user.host_targets || [];
 }
@@ -123,15 +122,15 @@ function initialSelectedHostTargetsForUserDialog(user: ADUser): string[] {
   if (direct.length > 0) {
     return [...direct];
   }
-  if (user.user_type === 'local' && (user.effective_host_targets?.length ?? 0) > 0) {
+  if ((user.effective_host_targets?.length ?? 0) > 0) {
     return [...(user.effective_host_targets || [])];
   }
   return [];
 }
 
-function localUserHostTargetDialogInheritedOnly(user: ADUser): boolean {
+/** Host target diyaloğu: doğrudan atama yokken yalnızca gruptan gelen hedefler seçiliyse bilgi bandı. */
+function userHostTargetDialogInheritedOnly(user: ADUser): boolean {
   return (
-    user.user_type === 'local' &&
     !(user.host_targets?.length) &&
     (user.effective_host_targets?.length ?? 0) > 0
   );
@@ -143,14 +142,7 @@ function userHostTargetChipOnDeleteForRow(
   onRemove: (u: ADUser, target: string) => void,
 ): (() => void) | undefined {
   if (user.user_role === 'admin') return undefined;
-  if (user.user_type === 'local') {
-    const direct = user.host_targets || [];
-    const eff = user.effective_host_targets || [];
-    if (direct.includes(ht) || eff.includes(ht)) {
-      return () => onRemove(user, ht);
-    }
-    return undefined;
-  }
+  // Yalnızca doğrudan atanan hedefler satırdan kaldırılabilir; gruptan miras AD ile aynı (exclusion yok).
   return (user.host_targets || []).includes(ht) ? () => onRemove(user, ht) : undefined;
 }
 
@@ -233,38 +225,50 @@ const IAMModule: React.FC = () => {
   const isDarkMode = theme.palette.mode === 'dark';
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
-  /** İşlemler: tek satırda Select + ikonlar; dar ekranda yatay kaydırma ile genişleyebilir (min genişlik sabit). */
-  const usersTableActionsColMinPx = 328;
+  /** Actions içindeki rol kontrolü — AD/Local aynı genişlik; küçük punto ile tam metin sığar. */
+  const usersTableActionsRoleSelectWidthPx = 120;
+  /** İşlemler: kompakt ikonlar + dar sütun; rol alanı okunaklı kalır. */
+  const usersTableActionsColMinPx = 212;
   const usersTableStickyActionsHeaderSx = {
     position: 'sticky' as const,
     right: 0,
     zIndex: 4,
     minWidth: usersTableActionsColMinPx,
-    width: 'auto',
+    width: usersTableActionsColMinPx,
+    maxWidth: usersTableActionsColMinPx,
     boxSizing: 'border-box' as const,
     backgroundColor: 'primary.main',
-    boxShadow: (th: Theme) => `-8px 0 14px -6px ${alpha(th.palette.common.black, 0.35)}`,
+    textAlign: 'center' as const,
+    px: 0.5,
+    borderLeft: (th: Theme) => `1px solid ${alpha(th.palette.common.white, 0.22)}`,
+    boxShadow: (th: Theme) => `-4px 0 12px ${alpha(th.palette.common.black, th.palette.mode === 'dark' ? 0.45 : 0.12)}`,
   };
   const usersTableStickyActionsBodySx = {
     position: 'sticky' as const,
     right: 0,
-    zIndex: 2,
+    zIndex: 10,
     minWidth: usersTableActionsColMinPx,
-    width: 'auto',
+    width: usersTableActionsColMinPx,
+    maxWidth: usersTableActionsColMinPx,
     boxSizing: 'border-box' as const,
     backgroundColor: theme.palette.background.paper,
-    boxShadow: (th: Theme) => `-8px 0 14px -6px ${alpha(th.palette.common.black, isDarkMode ? 0.45 : 0.12)}`,
+    textAlign: 'right' as const,
+    borderLeft: (th: Theme) => `1px solid ${th.palette.divider}`,
+    boxShadow:
+      theme.palette.mode === 'dark'
+        ? '-4px 0 12px rgba(0,0,0,0.35)'
+        : '-4px 0 12px rgba(0,0,0,0.08)',
     verticalAlign: 'middle' as const,
   };
-  /** İlk 7 kolon genişlikleri (%); İşlemler ayrı min-width ile büyür (sıra: username, groups, email, …) */
+  /** İlk 7 kolon genişlikleri (%); Host Target ve sol sütunlar geniş, Actions sabit px ile dar. */
   const usersTableColPct = {
-    username: '12%',
-    groups: '15%',
-    email: '12%',
-    user_role: '8%',
-    user_type: '8%',
-    account_status: '11%',
-    host_target: '12%',
+    username: '13%',
+    groups: '17%',
+    email: '13%',
+    user_role: '9%',
+    user_type: '9%',
+    account_status: '12%',
+    host_target: '20%',
   } as const;
   /** Smaller chips for Role / User type columns in Users table */
   const usersTableRoleTypeChipSx = {
@@ -642,10 +646,7 @@ const IAMModule: React.FC = () => {
           if (user.display_name?.toLowerCase().includes(searchLower)) return true;
           // Search in groups
           if (user.groups && user.groups.some(g => g.group_name?.toLowerCase().includes(searchLower))) return true;
-          if (
-            user.user_type === 'local' &&
-            (user.effective_host_targets || []).some((ht) => ht.toLowerCase().includes(searchLower))
-          ) {
+          if ((user.effective_host_targets || []).some((ht) => ht.toLowerCase().includes(searchLower))) {
             return true;
           }
           // Search in user_type (Local, AD, Root)
@@ -1767,16 +1768,7 @@ const IAMModule: React.FC = () => {
 
   const handleRemoveUserHostTarget = async (user: ADUser, targetName: string) => {
     const direct = user.host_targets || [];
-    const effective = user.effective_host_targets || [];
-    const isInheritedOnlyLocal =
-      user.user_type === 'local' &&
-      !direct.includes(targetName) &&
-      effective.includes(targetName);
-
-    if (
-      user.user_type !== 'local' &&
-      !direct.includes(targetName)
-    ) {
+    if (!direct.includes(targetName)) {
       showSnackbar(
         'Bu hedef doğrudan kullanıcıya atanmıyor (yalnızca gruptan). Kaldırmak için grup host atamasını düzenleyin.',
         'warning',
@@ -1789,20 +1781,8 @@ const IAMModule: React.FC = () => {
     }
     try {
       if (user.user_type === 'local') {
-        if (direct.includes(targetName)) {
-          const updatedTargets = direct.filter((t) => t !== targetName);
-          await api.put(`/iam/local-users/${user.id}/host-targets`, { targets: updatedTargets });
-        } else if (isInheritedOnlyLocal) {
-          await api.post(`/iam/local-users/${user.id}/host-target-exclusions`, {
-            target_name: targetName,
-          });
-        } else {
-          showSnackbar(
-            'Bu hedef kullanıcı için geçerli değil; kaldırılamaz.',
-            'warning',
-          );
-          return;
-        }
+        const updatedTargets = direct.filter((t) => t !== targetName);
+        await api.put(`/iam/local-users/${user.id}/host-targets`, { targets: updatedTargets });
       } else {
         await api.delete(`/iam/users/${user.id}/host-targets/${encodeURIComponent(targetName)}`);
       }
@@ -1858,6 +1838,261 @@ const IAMModule: React.FC = () => {
         return 'None';
     }
   };
+
+  /** IAM kullanıcı tablosu: kullanıcı adı dışındaki ortak hücreler (grup → host target). */
+  const renderIamUserRowSharedCells = (user: ADUser) => (
+    <>
+      {renderUserGroupsCell(user)}
+      <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {user.email || '-'}
+      </TableCell>
+      <TableCell align="left" sx={{ width: 76 }}>
+        <Chip
+          label={getRoleLabel(user.user_role)}
+          color={getRoleColor(user.user_role) as any}
+          size="small"
+          sx={{
+            ...usersTableRoleTypeChipSx,
+            width: 'fit-content',
+            ...(isDarkMode && {
+              backgroundColor:
+                (user.user_role || 'none').toLowerCase() === 'admin'
+                  ? '#d32f2f'
+                  : (user.user_role || 'none').toLowerCase() === 'customer'
+                    ? '#1976d2'
+                    : '#616161',
+              color: '#ffffff',
+              fontWeight: 600,
+            }),
+          }}
+        />
+      </TableCell>
+      <TableCell align="center">
+        <Chip
+          label={user.user_type === 'local' ? 'Local' : user.user_type === 'root' ? 'Root' : 'AD'}
+          size="small"
+          color={user.user_type === 'local' ? 'success' : user.user_type === 'root' ? 'error' : 'primary'}
+          sx={{
+            ...usersTableRoleTypeChipSx,
+            justifyContent: 'center',
+            ...(isDarkMode && {
+              backgroundColor:
+                user.user_type === 'local' ? '#2e7d32' : user.user_type === 'root' ? '#d32f2f' : '#1976d2',
+              color: '#ffffff',
+              fontWeight: 600,
+            }),
+          }}
+        />
+      </TableCell>
+      <TableCell align="left" sx={{ whiteSpace: 'normal', maxWidth: 200, fontSize: '0.8125rem', lineHeight: 1.35 }}>
+        {formatLocalAccountStatus(user)}
+      </TableCell>
+      <TableCell align="center">
+        {user.user_role === 'admin' ? (
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            ALL
+          </Typography>
+        ) : (
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
+            {userHostTargetsForAdminDisplay(user).length > 0 ? (
+              userHostTargetsForAdminDisplay(user).map((ht) => (
+                <Chip
+                  key={ht}
+                  label={ht}
+                  size="small"
+                  onDelete={userHostTargetChipOnDeleteForRow(user, ht, handleRemoveUserHostTarget)}
+                  sx={{
+                    mr: 0.5,
+                    mb: 0.5,
+                    ...(isDarkMode && {
+                      backgroundColor: '#424242',
+                      color: '#ffffff',
+                      borderColor: '#757575',
+                      '& .MuiChip-deleteIcon': {
+                        color: '#ffffff',
+                        '&:hover': {
+                          color: '#ff5252',
+                        },
+                      },
+                    }),
+                  }}
+                />
+              ))
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                -
+              </Typography>
+            )}
+          </Box>
+        )}
+      </TableCell>
+    </>
+  );
+
+  const usersTableActionsRoleFont = '0.6875rem';
+  const usersTableActionsRoleSelectSx = {
+    flex: '0 0 auto' as const,
+    m: 0,
+    width: usersTableActionsRoleSelectWidthPx,
+    minWidth: usersTableActionsRoleSelectWidthPx,
+    maxWidth: usersTableActionsRoleSelectWidthPx,
+    boxSizing: 'border-box' as const,
+    '& .MuiOutlinedInput-root': {
+      width: '100%',
+      boxSizing: 'border-box' as const,
+      fontSize: usersTableActionsRoleFont,
+      borderRadius: 1,
+    },
+    '& .MuiSelect-select': {
+      fontSize: usersTableActionsRoleFont,
+      lineHeight: 1.35,
+      py: 0.5,
+      px: 0.65,
+      pr: '1.6rem',
+      minHeight: 0,
+      display: 'flex',
+      alignItems: 'center',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+    },
+    '& .MuiNativeSelect-root': { fontSize: usersTableActionsRoleFont, lineHeight: 1.35 },
+    '& select': {
+      width: '100%',
+      boxSizing: 'border-box' as const,
+      fontSize: usersTableActionsRoleFont,
+      lineHeight: 1.35,
+      py: 0.45,
+      px: 0.65,
+      minHeight: 26,
+    },
+  };
+
+  const usersTableActionsIconBtnSx = {
+    flexShrink: 0,
+    minWidth: 26,
+    width: 26,
+    height: 26,
+    maxWidth: 26,
+    p: '2px',
+    boxSizing: 'border-box' as const,
+    '& svg': { fontSize: '1.125rem' },
+  };
+
+  /** İşlemler: tüm öğeler sağa hizalı, dar sütun (usersTableActionsColMinPx). */
+  const renderUserIamActionsCell = (user: ADUser) => (
+    <TableCell align="right" sx={{ ...usersTableStickyActionsBodySx, py: 0.5, px: 0.25 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          width: '100%',
+          gap: 0,
+          columnGap: 0.25,
+          flexWrap: 'nowrap',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {user.user_type === 'local' && (
+          <>
+            <IconButton
+              size="small"
+              sx={usersTableActionsIconBtnSx}
+              onClick={() => {
+                setEditingUser(user);
+                setEditUserFormData({
+                  username: user.username,
+                  email: user.email || '',
+                  role: user.user_role || 'none',
+                  is_active: user.is_active,
+                  is_unlimited_access: user.is_unlimited_access ?? false,
+                  access_expires_at: user.access_expires_at
+                    ? new Date(user.access_expires_at).toISOString().slice(0, 16)
+                    : '',
+                  group_names: (user.groups || []).map((g) => g.group_name).join(', '),
+                });
+                setOpenEditUserDialog(true);
+              }}
+              color="info"
+              title={t('common.edit') || 'Edit'}
+            >
+              <EditIcon />
+            </IconButton>
+            <IconButton
+              size="small"
+              sx={usersTableActionsIconBtnSx}
+              onClick={() => {
+                setDeletingUser(user);
+                setOpenDeleteUserDialog(true);
+              }}
+              color="error"
+              title={t('common.delete') || 'Delete'}
+            >
+              <DeleteIcon />
+            </IconButton>
+          </>
+        )}
+        {user.user_type === 'local' ? (
+          <FormControl size="small" sx={usersTableActionsRoleSelectSx}>
+            <Select
+              value={(user.user_role || 'none').toLowerCase()}
+              onChange={(e) => void handleUpdateRole(user, e.target.value)}
+              MenuProps={{
+                PaperProps: {
+                  sx: {
+                    '& .MuiMenuItem-root': {
+                      fontSize: usersTableActionsRoleFont,
+                      minHeight: 30,
+                      py: 0.35,
+                    },
+                  },
+                },
+              }}
+            >
+              <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+              <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
+              <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
+            </Select>
+          </FormControl>
+        ) : (
+          <FormControl size="small" variant="outlined" sx={usersTableActionsRoleSelectSx}>
+            <NativeSelect
+              value={(user.user_role || 'none').toLowerCase()}
+              onChange={(e) => void handleUpdateRole(user, e.target.value)}
+              input={
+                <OutlinedInput
+                  sx={{
+                    fontSize: usersTableActionsRoleFont,
+                    lineHeight: 1.35,
+                    py: 0.45,
+                    px: 0.65,
+                    width: '100%',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              }
+              inputProps={{ 'aria-label': t('iam.role') }}
+              sx={{ width: '100%' }}
+            >
+              <option value="none">{t('iam.roleNone')}</option>
+              <option value="admin">{t('iam.roleAdmin')}</option>
+              <option value="customer">{t('iam.roleCustomer')}</option>
+            </NativeSelect>
+          </FormControl>
+        )}
+        <IconButton
+          size="small"
+          sx={usersTableActionsIconBtnSx}
+          onClick={() => handleViewUserPermissions(user)}
+          color="primary"
+          title={t('iam.viewUserPermissions')}
+        >
+          <VisibilityIcon />
+        </IconButton>
+      </Box>
+    </TableCell>
+  );
 
   const totalPages = Math.ceil(totalUsers / itemsPerPage);
 
@@ -2075,8 +2310,8 @@ const IAMModule: React.FC = () => {
           WebkitOverflowScrolling: 'touch',
           '& .MuiTable-root': {
             width: '100%',
-            minWidth: 'min-content',
-            tableLayout: 'auto',
+            minWidth: 1220,
+            tableLayout: 'fixed',
           },
         }}
       >
@@ -2084,7 +2319,7 @@ const IAMModule: React.FC = () => {
           size="small"
           sx={{
             width: '100%',
-            tableLayout: 'auto',
+            tableLayout: 'fixed',
             '& .MuiTableCell-root': {
               py: 0.5,
               px: 0.75,
@@ -2100,7 +2335,7 @@ const IAMModule: React.FC = () => {
             <col style={{ width: usersTableColPct.user_type }} />
             <col style={{ width: usersTableColPct.account_status }} />
             <col style={{ width: usersTableColPct.host_target }} />
-            <col style={{ minWidth: usersTableActionsColMinPx, width: 'auto' }} />
+            <col style={{ width: usersTableActionsColMinPx, minWidth: usersTableActionsColMinPx }} />
           </colgroup>
           <TableHead>
             <TableRow sx={{ backgroundColor: 'primary.main' }}>
@@ -2166,7 +2401,7 @@ const IAMModule: React.FC = () => {
                 {t('iam.accountStatus')}
               </TableCell>
               <TableCell sx={{ backgroundColor: 'primary.main', color: 'primary.contrastText', fontWeight: 600 }}>{t('iam.hostTarget')}</TableCell>
-              <TableCell align="left" sx={{ ...usersTableStickyActionsHeaderSx, color: 'primary.contrastText', fontWeight: 600 }}>
+              <TableCell align="center" sx={{ ...usersTableStickyActionsHeaderSx, color: 'primary.contrastText', fontWeight: 600 }}>
                 {t('iam.actions')}
               </TableCell>
             </TableRow>
@@ -2184,434 +2419,103 @@ const IAMModule: React.FC = () => {
               </TableRow>
                 ) : (
               users.map((user) => {
-                const isCustomer = (user.user_role || 'none').toLowerCase() === 'customer';
                 const isLocalUser = user.user_type === 'local';
-                
-                // Show context menu for customer users (both AD and local)
-                // Show direct edit/delete buttons for local non-customer users
-                if (isCustomer || (isLocalUser && !isCustomer)) {
+                const rowKey = `${user.user_type || 'ad'}_${user.id}`;
+                const ctxOnOpenChange = (open: boolean) => {
+                  if (open) {
+                    setContextMenuTarget({ type: 'user', id: user.id, user_type: user.user_type });
+                    setContextMenuOpen(true);
+                  } else {
+                    handleCloseContextMenu();
+                  }
+                };
+                const ctxPortal = (
+                  <ContextMenu.Portal>
+                    <StyledContextMenuContent>
+                      <StyledContextMenuItem onClick={handleContextHostAuthorize}>
+                        <ServerIcon />
+                        <Box>
+                          <Typography variant="body2" fontWeight={500}>
+                            {t('iam.hostAuthorize')}
+                          </Typography>
+                          <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
+                            {t('iam.hostAuthorizeSubtitle')}
+                          </Typography>
+                        </Box>
+                      </StyledContextMenuItem>
+                      <StyledContextMenuItem
+                        onClick={handleContextHostAuthorizeFunction}
+                        disabled={isContextAuthorizeHostFunctionDisabled()}
+                      >
+                        <SecurityIcon />
+                        <Box>
+                          <Typography variant="body2" fontWeight={500}>
+                            {t('iam.authorizeHostFunction')}
+                          </Typography>
+                          <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
+                            {t('iam.authorizeHostFunctionSubtitle')}
+                          </Typography>
+                        </Box>
+                      </StyledContextMenuItem>
+                    </StyledContextMenuContent>
+                  </ContextMenu.Portal>
+                );
+
+                // Local: tam satır context menu (AD ile aynı hücre tetikleyicisi Select ile çakışıyordu).
+                if (isLocalUser) {
                   return (
-                    <ContextMenuRootAny
-                      key={`${user.user_type || 'ad'}_${user.id}`}
-                      open={
-                        contextMenuOpen &&
-                        contextMenuTarget?.type === 'user' &&
-                        contextMenuTarget?.id === user.id &&
-                        contextMenuTarget?.user_type === user.user_type
-                      }
-                      onOpenChange={(open: boolean) => {
-                        if (open) {
-                          setContextMenuTarget({ type: 'user', id: user.id, user_type: user.user_type });
-                          setContextMenuOpen(true);
-                        } else {
-                          handleCloseContextMenu();
-                        }
-                      }}
-                    >
+                    <ContextMenuRootAny modal={false} key={rowKey} onOpenChange={ctxOnOpenChange}>
                       <ContextMenu.Trigger asChild>
                         <TableRow
                           hover
-                          onTouchStart={(e) => handleTouchStart(e, { type: 'user', id: user.id, user_type: user.user_type })}
+                          sx={{ cursor: 'context-menu' }}
+                          onTouchStart={(e) =>
+                            handleTouchStart(e, { type: 'user', id: user.id, user_type: user.user_type })
+                          }
                           onTouchMove={handleTouchMove}
                           onTouchEnd={handleTouchEnd}
                           onTouchCancel={handleTouchCancel}
-                          sx={{ cursor: 'context-menu' }}
-                    >
-                              <TableCell sx={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                <Typography variant="body2" noWrap component="span" title={user.username}>
-                                  {user.username}
-                                </Typography>
-                              </TableCell>
-                              {renderUserGroupsCell(user)}
-                              <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {user.email || '-'}
-                              </TableCell>
-                              <TableCell align="left" sx={{ width: 76 }}>
-                                <Chip
-                                  label={getRoleLabel(user.user_role)}
-                                  color={getRoleColor(user.user_role) as any}
-                                  size="small"
-                                  sx={{
-                                    ...usersTableRoleTypeChipSx,
-                                    width: 'fit-content',
-                                    ...(isDarkMode && {
-                                      backgroundColor: (user.user_role || 'none').toLowerCase() === 'admin' ? '#d32f2f' : (user.user_role || 'none').toLowerCase() === 'customer' ? '#1976d2' : '#616161',
-                                      color: '#ffffff',
-                                      fontWeight: 600,
-                                    }),
-                                  }}
-                                />
-                              </TableCell>
-                              <TableCell align="center">
-                                <Chip
-                                  label={user.user_type === 'local' ? 'Local' : user.user_type === 'root' ? 'Root' : 'AD'}
-                                  size="small"
-                                  color={user.user_type === 'local' ? 'success' : user.user_type === 'root' ? 'error' : 'primary'}
-                                  sx={{
-                                    ...usersTableRoleTypeChipSx,
-                                    justifyContent: 'center',
-                                    ...(isDarkMode && {
-                                      backgroundColor: user.user_type === 'local' ? '#2e7d32' : user.user_type === 'root' ? '#d32f2f' : '#1976d2',
-                                      color: '#ffffff',
-                                      fontWeight: 600,
-                                    }),
-                                  }}
-                                />
-                              </TableCell>
-                              <TableCell align="left" sx={{ whiteSpace: 'normal', maxWidth: 200, fontSize: '0.8125rem', lineHeight: 1.35 }}>
-                                {formatLocalAccountStatus(user)}
-                              </TableCell>
-                              <TableCell align="center">
-                                {user.user_role === 'admin' ? (
-                                  <Typography variant="body2" sx={{ fontWeight: 600 }}>ALL</Typography>
-                                ) : (
-                                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
-                                    {userHostTargetsForAdminDisplay(user).length > 0 ? (
-                                      userHostTargetsForAdminDisplay(user).map((ht) => (
-                                        <Chip
-                                          key={ht}
-                                          label={ht}
-                                          size="small"
-                                          onDelete={userHostTargetChipOnDeleteForRow(
-                                            user,
-                                            ht,
-                                            handleRemoveUserHostTarget,
-                                          )}
-                                          sx={{
-                                            mr: 0.5,
-                                            mb: 0.5,
-                                            ...(isDarkMode && {
-                                              backgroundColor: '#424242',
-                                              color: '#ffffff',
-                                              borderColor: '#757575',
-                                              '& .MuiChip-deleteIcon': {
-                                                color: '#ffffff',
-                                                '&:hover': {
-                                                  color: '#ff5252',
-                                                },
-                                              },
-                                            }),
-                                          }}
-                                        />
-                                      ))
-                                    ) : (
-                                      <Typography variant="body2" color="text.secondary">-</Typography>
-                                    )}
-                                  </Box>
-                                )}
-                              </TableCell>
-                              <TableCell
-                                align="left"
-                                sx={{
-                                  ...usersTableStickyActionsBodySx,
-                                  py: 0.75,
-                                }}
-                              >
-                                <Box
-                                  sx={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'flex-start',
-                                    gap: 0.5,
-                                    flexWrap: 'nowrap',
-                                    whiteSpace: 'nowrap',
-                                    width: 'max-content',
-                                    minWidth: usersTableActionsColMinPx - 24,
-                                  }}
-                                >
-                                  <FormControl
-                                    size="small"
-                                    sx={{
-                                      flex: '0 0 auto',
-                                      minWidth: 122,
-                                      '& .MuiSelect-select': { py: 0.65 },
-                                    }}
-                                  >
-                                    <Select
-                                      value={
-                                        user.user_type === 'local'
-                                          ? (user.user_role || 'none').toLowerCase()
-                                          : user.user_role
-                                      }
-                                      onChange={(e) => handleUpdateRole(user, e.target.value)}
-                                    >
-                                      <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                      <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                      <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                                    </Select>
-                                  </FormControl>
-                                  <IconButton
-                                    size="small"
-                                    sx={{ flexShrink: 0 }}
-                                    onClick={() => handleViewUserPermissions(user)}
-                                    color="primary"
-                                    title={t('iam.viewUserPermissions')}
-                                  >
-                                    <VisibilityIcon />
-                                  </IconButton>
-                                  {user.user_type === 'local' && (
-                                    <>
-                                      <IconButton
-                                        size="small"
-                                        sx={{ flexShrink: 0 }}
-                                        onClick={() => {
-                                          setEditingUser(user);
-                                          setEditUserFormData({
-                                            username: user.username,
-                                            email: user.email || '',
-                                            role: user.user_role || 'none',
-                                            is_active: user.is_active,
-                                            is_unlimited_access: user.is_unlimited_access ?? false,
-                                            access_expires_at: user.access_expires_at
-                                              ? new Date(user.access_expires_at).toISOString().slice(0, 16)
-                                              : '',
-                                            group_names: (user.groups || []).map((g) => g.group_name).join(', '),
-                                          });
-                                          setOpenEditUserDialog(true);
-                                        }}
-                                        color="info"
-                                        title={t('common.edit') || 'Edit'}
-                                      >
-                                        <EditIcon />
-                                      </IconButton>
-                                      <IconButton
-                                        size="small"
-                                        sx={{ flexShrink: 0 }}
-                                        onClick={() => {
-                                          setDeletingUser(user);
-                                          setOpenDeleteUserDialog(true);
-                                        }}
-                                        color="error"
-                                        title={t('common.delete') || 'Delete'}
-                                      >
-                                        <DeleteIcon />
-                                      </IconButton>
-                                    </>
-                                  )}
-                                </Box>
-                              </TableCell>
-                            </TableRow>
+                        >
+                          <TableCell sx={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <Typography variant="body2" noWrap component="span" title={user.username}>
+                              {user.username}
+                            </Typography>
+                          </TableCell>
+                          {renderIamUserRowSharedCells(user)}
+                          {renderUserIamActionsCell(user)}
+                        </TableRow>
                       </ContextMenu.Trigger>
-                      <ContextMenu.Portal>
-                        <StyledContextMenuContent>
-                          <StyledContextMenuItem onClick={handleContextHostAuthorize}>
-                            <ServerIcon />
-                            <Box>
-                              <Typography variant="body2" fontWeight={500}>
-                                {t('iam.hostAuthorize')}
-                              </Typography>
-                              <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
-                                {t('iam.hostAuthorizeSubtitle')}
-                              </Typography>
-                            </Box>
-                          </StyledContextMenuItem>
-                          <StyledContextMenuItem
-                            onClick={handleContextHostAuthorizeFunction}
-                            disabled={isContextAuthorizeHostFunctionDisabled()}
-                          >
-                            <SecurityIcon />
-                            <Box>
-                              <Typography variant="body2" fontWeight={500}>
-                                {t('iam.authorizeHostFunction')}
-                              </Typography>
-                              <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
-                                {t('iam.authorizeHostFunctionSubtitle')}
-                              </Typography>
-                            </Box>
-                          </StyledContextMenuItem>
-                        </StyledContextMenuContent>
-                      </ContextMenu.Portal>
+                      {ctxPortal}
                     </ContextMenuRootAny>
                   );
-                } else {
-                  return (
-                    <TableRow key={`${user.user_type || 'ad'}_${user.id}`} hover sx={{ cursor: 'default' }}>
-                      <TableCell sx={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        <Typography variant="body2" noWrap component="span" title={user.username}>
-                          {user.username}
-                        </Typography>
-                      </TableCell>
-                      {renderUserGroupsCell(user)}
-                      <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {user.email || '-'}
-                      </TableCell>
-                      <TableCell align="left" sx={{ width: 76 }}>
-                        <Chip
-                          label={getRoleLabel(user.user_role)}
-                          color={getRoleColor(user.user_role) as any}
-                          size="small"
-                          sx={{
-                            ...usersTableRoleTypeChipSx,
-                            width: 'fit-content',
-                            ...(isDarkMode && {
-                              backgroundColor: (user.user_role || 'none').toLowerCase() === 'admin' ? '#d32f2f' : (user.user_role || 'none').toLowerCase() === 'customer' ? '#1976d2' : '#616161',
-                              color: '#ffffff',
-                              fontWeight: 600,
-                            }),
-                          }}
-                        />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip
-                          label={user.user_type === 'local' ? 'Local' : user.user_type === 'root' ? 'Root' : 'AD'}
-                          size="small"
-                          color={user.user_type === 'local' ? 'success' : user.user_type === 'root' ? 'error' : 'primary'}
-                          sx={{
-                            ...usersTableRoleTypeChipSx,
-                            justifyContent: 'center',
-                            ...(isDarkMode && {
-                              backgroundColor: user.user_type === 'local' ? '#2e7d32' : user.user_type === 'root' ? '#d32f2f' : '#1976d2',
-                              color: '#ffffff',
-                              fontWeight: 600,
-                            }),
-                          }}
-                        />
-                      </TableCell>
-                      <TableCell align="left" sx={{ whiteSpace: 'normal', maxWidth: 200, fontSize: '0.8125rem', lineHeight: 1.35 }}>
-                        {formatLocalAccountStatus(user)}
-                      </TableCell>
-                      <TableCell align="center">
-                        {user.user_role === 'admin' ? (
-                          <Typography variant="body2" sx={{ fontWeight: 600 }}>ALL</Typography>
-                        ) : (
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
-                            {userHostTargetsForAdminDisplay(user).length > 0 ? (
-                              userHostTargetsForAdminDisplay(user).map((ht) => (
-                                <Chip
-                                  key={ht}
-                                  label={ht}
-                                  size="small"
-                                  onDelete={userHostTargetChipOnDeleteForRow(
-                                    user,
-                                    ht,
-                                    handleRemoveUserHostTarget,
-                                  )}
-                                  sx={{
-                                    mr: 0.5,
-                                    mb: 0.5,
-                                    ...(isDarkMode && {
-                                      backgroundColor: '#424242',
-                                      color: '#ffffff',
-                                      borderColor: '#757575',
-                                      '& .MuiChip-deleteIcon': {
-                                        color: '#ffffff',
-                                        '&:hover': {
-                                          color: '#ff5252',
-                                        },
-                                      },
-                                    }),
-                                  }}
-                                />
-                              ))
-                            ) : (
-                              <Typography variant="body2" color="text.secondary">-</Typography>
-                            )}
-                          </Box>
-                        )}
-                      </TableCell>
-                      <TableCell
-                        align="left"
-                        sx={{
-                          ...usersTableStickyActionsBodySx,
-                          py: 0.75,
-                        }}
-                      >
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'flex-start',
-                            gap: 0.5,
-                            flexWrap: 'nowrap',
-                            whiteSpace: 'nowrap',
-                            width: 'max-content',
-                            minWidth: usersTableActionsColMinPx - 24,
-                          }}
-                        >
-                          <FormControl
-                            size="small"
-                            sx={{
-                              flex: '0 0 auto',
-                              minWidth: 122,
-                              '& .MuiSelect-select': { py: 0.65 },
-                            }}
-                          >
-                            <Select
-                              value={
-                                user.user_type === 'local'
-                                  ? user.user_role || 'customer'
-                                  : user.user_role
-                              }
-                              onChange={(e) => handleUpdateRole(user, e.target.value)}
-                            >
-                              {user.user_type === 'local' ? (
-                                <>
-                                  <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                                  <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                  <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                </>
-                              ) : (
-                                <>
-                                  <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                  <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                  <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                                </>
-                              )}
-                            </Select>
-                          </FormControl>
-                          <IconButton
-                            size="small"
-                            sx={{ flexShrink: 0 }}
-                            onClick={() => handleViewUserPermissions(user)}
-                            color="primary"
-                            title={t('iam.viewUserPermissions')}
-                          >
-                            <VisibilityIcon />
-                          </IconButton>
-                          {user.user_type === 'local' && (
-                            <>
-                              <IconButton
-                                size="small"
-                                sx={{ flexShrink: 0 }}
-                                onClick={() => {
-                                  setEditingUser(user);
-                                  setEditUserFormData({
-                                    username: user.username,
-                                    email: user.email || '',
-                                    role: user.user_role || 'none',
-                                    is_active: user.is_active,
-                                    is_unlimited_access: user.is_unlimited_access ?? false,
-                                    access_expires_at: user.access_expires_at
-                                      ? new Date(user.access_expires_at).toISOString().slice(0, 16)
-                                      : '',
-                                    group_names: (user.groups || []).map((g) => g.group_name).join(', '),
-                                  });
-                                  setOpenEditUserDialog(true);
-                                }}
-                                color="info"
-                                title={t('common.edit') || 'Edit'}
-                              >
-                                <EditIcon />
-                              </IconButton>
-                              <IconButton
-                                size="small"
-                                sx={{ flexShrink: 0 }}
-                                onClick={() => {
-                                  setDeletingUser(user);
-                                  setOpenDeleteUserDialog(true);
-                                }}
-                                color="error"
-                                title={t('common.delete') || 'Delete'}
-                              >
-                                <DeleteIcon />
-                              </IconButton>
-                            </>
-                          )}
-                        </Box>
-                      </TableCell>
-                    </TableRow>
-                  );
                 }
+
+                // AD / root: rol alanı NativeSelect → tam satırda sağ tık menüsü güvenli.
+                return (
+                  <ContextMenuRootAny modal={false} key={rowKey} onOpenChange={ctxOnOpenChange}>
+                    <ContextMenu.Trigger asChild>
+                      <TableRow
+                        hover
+                        sx={{ cursor: 'context-menu' }}
+                        onTouchStart={(e) =>
+                          handleTouchStart(e, { type: 'user', id: user.id, user_type: user.user_type })
+                        }
+                        onTouchMove={handleTouchMove}
+                        onTouchEnd={handleTouchEnd}
+                        onTouchCancel={handleTouchCancel}
+                      >
+                        <TableCell sx={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <Typography variant="body2" noWrap component="span" title={user.username}>
+                            {user.username}
+                          </Typography>
+                        </TableCell>
+                        {renderIamUserRowSharedCells(user)}
+                        {renderUserIamActionsCell(user)}
+                      </TableRow>
+                    </ContextMenu.Trigger>
+                    {ctxPortal}
+                  </ContextMenuRootAny>
+                );
               })
             )}
           </TableBody>
@@ -2775,247 +2679,175 @@ const IAMModule: React.FC = () => {
                   </TableRow>
                 ) : (
                   groups.map((group) => {
-                    const isCustomer = group.group_role === 'customer';
                     const isLocalGroup = group.source === 'local';
                     const memberSource: 'ad' | 'local' = isLocalGroup ? 'local' : 'ad';
-                    /** AD: yalnızca customer rolündeki gruplar; Local: grup rolü ayrı olsa da IAM (host) işlemleri için context menü */
-                    const showGroupIamContextMenu = isCustomer || isLocalGroup;
-
-                    if (showGroupIamContextMenu) {
-                      return (
-                        <ContextMenuRootAny
-                      key={`${group.source || 'ad'}-${group.id}`}
-                          open={
-                            contextMenuOpen &&
-                            contextMenuTarget?.type === 'group' &&
-                            contextMenuTarget?.id === group.id &&
-                            (contextMenuTarget?.groupSource ?? 'ad') === (group.source ?? 'ad')
-                          }
-                          onOpenChange={(open: boolean) => {
-                            if (open) {
-                              setContextMenuTarget({ type: 'group', id: group.id, groupSource: group.source });
-                              setContextMenuOpen(true);
-                            } else {
-                              handleCloseContextMenu();
-                            }
-                          }}
-                        >
-                          <ContextMenu.Trigger asChild>
-                            <TableRow
-                              hover
-                              onTouchStart={(e) =>
-                                handleTouchStart(e, { type: 'group', id: group.id, groupSource: group.source })
-                              }
-                              onTouchMove={handleTouchMove}
-                              onTouchEnd={handleTouchEnd}
-                              onTouchCancel={handleTouchCancel}
-                              sx={{ cursor: 'context-menu' }}
-                    >
-                        <TableCell align="left" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {group.group_name}
-                        </TableCell>
-                        <TableCell align="center">
-                          <Chip
-                            size="small"
-                            label={isLocalGroup ? t('iam.groupTypeLocal') : t('iam.groupTypeAd')}
-                            sx={{ justifyContent: 'center' }}
-                          />
-                        </TableCell>
-                        <TableCell align="center">
-                          <Chip
-                            label={getRoleLabel(group.group_role)}
-                            color={getRoleColor(group.group_role) as any}
-                            size="small"
-                            sx={{
-                              justifyContent: 'center',
-                              ...(isDarkMode && {
-                                backgroundColor: group.group_role === 'admin' ? '#d32f2f' : group.group_role === 'customer' ? '#1976d2' : '#616161',
-                                color: '#ffffff',
-                                fontWeight: 600,
-                              }),
-                            }}
-                          />
-                        </TableCell>
-                        <TableCell align="center">{group.member_count}</TableCell>
-                        <TableCell align="center">
-                          {group.last_sync_at
-                            ? new Date(group.last_sync_at).toLocaleString('tr-TR')
-                            : '-'}
-                        </TableCell>
-                        <TableCell align="center">
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
-                            {group.host_targets && group.host_targets.length > 0 ? (
-                              group.host_targets.map((ht) => (
-                                <Chip
-                                  key={ht}
-                                  label={ht}
-                                  size="small"
-                                  onDelete={() => handleRemoveGroupHostTarget(group, ht)}
-                                  sx={{
-                                    mr: 0.5,
-                                    mb: 0.5,
-                                    ...(isDarkMode && {
-                                      backgroundColor: '#424242',
-                                      color: '#ffffff',
-                                      borderColor: '#757575',
-                                      '& .MuiChip-deleteIcon': {
-                                        color: '#ffffff',
-                                        '&:hover': {
-                                          color: '#ff5252',
-                                        },
-                                      },
-                                    }),
-                                  }}
-                                />
-                              ))
-                            ) : (
-                              <Typography variant="body2" color="text.secondary">-</Typography>
-                            )}
-                          </Box>
-                        </TableCell>
-                        <TableCell align="center" onClick={(e) => e.stopPropagation()}>
-                          <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
-                            <Select
-                              value={group.group_role}
-                              onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
-                            >
-                              <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                              <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                              <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                            </Select>
-                          </FormControl>
-                        </TableCell>
-                        <TableCell align="center">
-                          <IconButton
-                            size="small"
-                            onClick={() => handleViewMembers(group.id, group.group_name, memberSource)}
-                            color="primary"
-                          >
-                            <VisibilityIcon />
-                          </IconButton>
-                        </TableCell>
-                      </TableRow>
-                          </ContextMenu.Trigger>
-                          <ContextMenu.Portal>
-                            <StyledContextMenuContent>
-                              <StyledContextMenuItem onClick={handleContextHostAuthorize}>
-                                <ServerIcon />
-                                <Box>
-                                  <Typography variant="body2" fontWeight={500}>
-                                    {t('iam.hostAuthorize')}
-                                  </Typography>
-                                  <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
-                                    {t('iam.hostAuthorizeSubtitle')}
-                                  </Typography>
-                                </Box>
-                              </StyledContextMenuItem>
-                              <StyledContextMenuItem
-                                onClick={handleContextHostAuthorizeFunction}
-                                disabled={isContextAuthorizeHostFunctionDisabled()}
-                              >
-                                <SecurityIcon />
-                                <Box>
-                                  <Typography variant="body2" fontWeight={500}>
-                                    {t('iam.authorizeHostFunction')}
-                                  </Typography>
-                                  <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
-                                    {t('iam.authorizeHostFunctionSubtitle')}
-                                  </Typography>
-                                </Box>
-                              </StyledContextMenuItem>
-                            </StyledContextMenuContent>
-                          </ContextMenu.Portal>
-                        </ContextMenuRootAny>
-                      );
-                    } else {
-                      return (
-                        <TableRow key={`${group.source || 'ad'}-${group.id}`} hover sx={{ cursor: 'default' }}>
-                          <TableCell align="left" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {group.group_name}
-                          </TableCell>
-                          <TableCell align="center">
-                            <Chip
-                              size="small"
-                              label={isLocalGroup ? t('iam.groupTypeLocal') : t('iam.groupTypeAd')}
-                            />
-                          </TableCell>
-                          <TableCell align="center">
-                            <Chip
-                              label={getRoleLabel(group.group_role)}
-                              color={getRoleColor(group.group_role) as any}
-                              size="small"
-                              sx={{
-                                justifyContent: 'center',
-                                ...(isDarkMode && {
-                                  backgroundColor: group.group_role === 'admin' ? '#d32f2f' : group.group_role === 'customer' ? '#1976d2' : '#616161',
-                                  color: '#ffffff',
-                                  fontWeight: 600,
-                                }),
-                              }}
-                            />
-                          </TableCell>
-                          <TableCell align="center">{group.member_count}</TableCell>
-                          <TableCell align="center">
-                            {group.last_sync_at
-                              ? new Date(group.last_sync_at).toLocaleString('tr-TR')
-                              : '-'}
-                          </TableCell>
-                          <TableCell align="center">
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
-                            {group.host_targets && group.host_targets.length > 0 ? (
-                              group.host_targets.map((ht) => (
-                                <Chip
-                                  key={ht}
-                                  label={ht}
-                                  size="small"
-                                  onDelete={() => handleRemoveGroupHostTarget(group, ht)}
-                                  sx={{
-                                    mr: 0.5,
-                                    mb: 0.5,
-                                    ...(isDarkMode && {
-                                      backgroundColor: '#424242',
-                                      color: '#ffffff',
-                                      borderColor: '#757575',
-                                      '& .MuiChip-deleteIcon': {
-                                        color: '#ffffff',
-                                        '&:hover': {
-                                          color: '#ff5252',
-                                        },
-                                      },
-                                    }),
-                                  }}
-                                />
-                              ))
-                              ) : (
-                                <Typography variant="body2" color="text.secondary">-</Typography>
-                              )}
+                    const groupKey = `${group.source || 'ad'}-${group.id}`;
+                    const groupOnOpenChange = (open: boolean) => {
+                      if (open) {
+                        setContextMenuTarget({ type: 'group', id: group.id, groupSource: group.source });
+                        setContextMenuOpen(true);
+                      } else {
+                        handleCloseContextMenu();
+                      }
+                    };
+                    const groupCtxPortal = (
+                      <ContextMenu.Portal>
+                        <StyledContextMenuContent>
+                          <StyledContextMenuItem onClick={handleContextHostAuthorize}>
+                            <ServerIcon />
+                            <Box>
+                              <Typography variant="body2" fontWeight={500}>
+                                {t('iam.hostAuthorize')}
+                              </Typography>
+                              <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
+                                {t('iam.hostAuthorizeSubtitle')}
+                              </Typography>
                             </Box>
-                          </TableCell>
-                          <TableCell align="center">
-                            <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
-                              <Select
-                                value={group.group_role}
-                                onChange={(e) => handleUpdateGroupRole(group, e.target.value)}
-                                disabled={isLocalGroup}
+                          </StyledContextMenuItem>
+                          <StyledContextMenuItem
+                            onClick={handleContextHostAuthorizeFunction}
+                            disabled={isContextAuthorizeHostFunctionDisabled()}
+                          >
+                            <SecurityIcon />
+                            <Box>
+                              <Typography variant="body2" fontWeight={500}>
+                                {t('iam.authorizeHostFunction')}
+                              </Typography>
+                              <Typography variant="caption" sx={{ opacity: 0.7, display: 'block', mt: 0.25 }}>
+                                {t('iam.authorizeHostFunctionSubtitle')}
+                              </Typography>
+                            </Box>
+                          </StyledContextMenuItem>
+                        </StyledContextMenuContent>
+                      </ContextMenu.Portal>
+                    );
+
+                    return (
+                      <ContextMenuRootAny modal={false} key={groupKey} onOpenChange={groupOnOpenChange}>
+                        <ContextMenu.Trigger asChild>
+                          <TableRow
+                            hover
+                            sx={{ cursor: 'context-menu' }}
+                            onTouchStart={(e) =>
+                              handleTouchStart(e, { type: 'group', id: group.id, groupSource: group.source })
+                            }
+                            onTouchMove={handleTouchMove}
+                            onTouchEnd={handleTouchEnd}
+                            onTouchCancel={handleTouchCancel}
+                          >
+                            <TableCell align="left" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              <Typography variant="body2" noWrap component="span" title={group.group_name}>
+                                {group.group_name}
+                              </Typography>
+                            </TableCell>
+                            <TableCell align="center">
+                              <Chip
+                                size="small"
+                                label={isLocalGroup ? t('iam.groupTypeLocal') : t('iam.groupTypeAd')}
+                                sx={{ justifyContent: 'center' }}
+                              />
+                            </TableCell>
+                            <TableCell align="center">
+                              <Chip
+                                label={getRoleLabel(group.group_role)}
+                                color={getRoleColor(group.group_role) as any}
+                                size="small"
+                                sx={{
+                                  justifyContent: 'center',
+                                  ...(isDarkMode && {
+                                    backgroundColor:
+                                      group.group_role === 'admin'
+                                        ? '#d32f2f'
+                                        : group.group_role === 'customer'
+                                          ? '#1976d2'
+                                          : '#616161',
+                                    color: '#ffffff',
+                                    fontWeight: 600,
+                                  }),
+                                }}
+                              />
+                            </TableCell>
+                            <TableCell align="center">{group.member_count}</TableCell>
+                            <TableCell align="center">
+                              {group.last_sync_at
+                                ? new Date(group.last_sync_at).toLocaleString('tr-TR')
+                                : '-'}
+                            </TableCell>
+                            <TableCell align="center">
+                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, justifyContent: 'center' }}>
+                                {group.host_targets && group.host_targets.length > 0 ? (
+                                  group.host_targets.map((ht) => (
+                                    <Chip
+                                      key={ht}
+                                      label={ht}
+                                      size="small"
+                                      onDelete={() => handleRemoveGroupHostTarget(group, ht)}
+                                      sx={{
+                                        mr: 0.5,
+                                        mb: 0.5,
+                                        ...(isDarkMode && {
+                                          backgroundColor: '#424242',
+                                          color: '#ffffff',
+                                          borderColor: '#757575',
+                                          '& .MuiChip-deleteIcon': {
+                                            color: '#ffffff',
+                                            '&:hover': {
+                                              color: '#ff5252',
+                                            },
+                                          },
+                                        }),
+                                      }}
+                                    />
+                                  ))
+                                ) : (
+                                  <Typography variant="body2" color="text.secondary">
+                                    -
+                                  </Typography>
+                                )}
+                              </Box>
+                            </TableCell>
+                            <TableCell align="center">
+                              {isLocalGroup ? (
+                                <FormControl size="small" sx={{ minWidth: 100, maxWidth: '100%' }}>
+                                  <Select
+                                    value={(group.group_role || 'none').toLowerCase()}
+                                    onChange={(e) => void handleUpdateGroupRole(group, e.target.value)}
+                                  >
+                                    <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
+                                    <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
+                                    <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
+                                  </Select>
+                                </FormControl>
+                              ) : (
+                                <FormControl size="small" variant="outlined" sx={{ minWidth: 100, maxWidth: 118 }}>
+                                  <NativeSelect
+                                    value={(group.group_role || 'none').toLowerCase()}
+                                    onChange={(e) => void handleUpdateGroupRole(group, e.target.value)}
+                                    input={<OutlinedInput sx={{ fontSize: '0.8125rem', py: 0.35, px: 1 }} />}
+                                    inputProps={{ 'aria-label': t('iam.role') }}
+                                    sx={{ '& select': { py: 0.5 } }}
+                                  >
+                                    <option value="none">{t('iam.roleNone')}</option>
+                                    <option value="admin">{t('iam.roleAdmin')}</option>
+                                    <option value="customer">{t('iam.roleCustomer')}</option>
+                                  </NativeSelect>
+                                </FormControl>
+                              )}
+                            </TableCell>
+                            <TableCell align="center">
+                              <IconButton
+                                size="small"
+                                onClick={() => handleViewMembers(group.id, group.group_name, memberSource)}
+                                color="primary"
                               >
-                                <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
-                                <MenuItem value="admin">{t('iam.roleAdmin')}</MenuItem>
-                                <MenuItem value="customer">{t('iam.roleCustomer')}</MenuItem>
-                              </Select>
-                            </FormControl>
-                          </TableCell>
-                          <TableCell align="center">
-                            <IconButton
-                              size="small"
-                              onClick={() => handleViewMembers(group.id, group.group_name, memberSource)}
-                              color="primary"
-                            >
-                              <VisibilityIcon />
-                            </IconButton>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    }
+                                <VisibilityIcon />
+                              </IconButton>
+                            </TableCell>
+                          </TableRow>
+                        </ContextMenu.Trigger>
+                        {groupCtxPortal}
+                      </ContextMenuRootAny>
+                    );
                   })
                 )}
               </TableBody>
@@ -3593,7 +3425,7 @@ const IAMModule: React.FC = () => {
                   <>
               {dialogUser &&
                 hostTargetDialogType === 'user' &&
-                localUserHostTargetDialogInheritedOnly(dialogUser) && (
+                userHostTargetDialogInheritedOnly(dialogUser) && (
                   <Alert severity="info" sx={{ mb: 2 }}>
                     {t('iam.hostTargetDirectReplacesInherited')}
                   </Alert>
@@ -4424,7 +4256,16 @@ const IAMModule: React.FC = () => {
             <InputLabel>{t('iam.role')}</InputLabel>
             <Select
               value={addUserFormData.role}
-              onChange={(e) => setAddUserFormData({ ...addUserFormData, role: e.target.value as 'none' | 'admin' | 'customer' })}
+              onChange={(e) => {
+                const v = e.target.value as 'none' | 'admin' | 'customer';
+                setAddUserFormData({
+                  ...addUserFormData,
+                  role: v,
+                  ...(v === 'admin'
+                    ? { is_unlimited_access: true, access_expires_at: '' }
+                    : {}),
+                });
+              }}
               label={t('iam.role')}
             >
               <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
@@ -4443,7 +4284,8 @@ const IAMModule: React.FC = () => {
           <FormControlLabel
             control={
               <Checkbox
-                checked={addUserFormData.is_unlimited_access}
+                checked={addUserFormData.role === 'admin' || addUserFormData.is_unlimited_access}
+                disabled={addUserFormData.role === 'admin'}
                 onChange={(e) => setAddUserFormData({
                   ...addUserFormData,
                   is_unlimited_access: e.target.checked,
@@ -4604,7 +4446,16 @@ const IAMModule: React.FC = () => {
             <InputLabel>{t('iam.role')}</InputLabel>
             <Select
               value={editUserFormData.role}
-              onChange={(e) => setEditUserFormData({ ...editUserFormData, role: e.target.value as 'none' | 'admin' | 'customer' })}
+              onChange={(e) => {
+                const v = e.target.value as 'none' | 'admin' | 'customer';
+                setEditUserFormData({
+                  ...editUserFormData,
+                  role: v,
+                  ...(v === 'admin'
+                    ? { is_unlimited_access: true, access_expires_at: '' }
+                    : {}),
+                });
+              }}
               label={t('iam.role')}
             >
               <MenuItem value="none">{t('iam.roleNone')}</MenuItem>
@@ -4615,7 +4466,8 @@ const IAMModule: React.FC = () => {
           <FormControlLabel
             control={
               <Checkbox
-                checked={editUserFormData.is_unlimited_access}
+                checked={editUserFormData.role === 'admin' || editUserFormData.is_unlimited_access}
+                disabled={editUserFormData.role === 'admin'}
                 onChange={(e) => setEditUserFormData({
                   ...editUserFormData,
                   is_unlimited_access: e.target.checked,
@@ -4625,7 +4477,7 @@ const IAMModule: React.FC = () => {
             }
             label={t('iam.noneExpire')}
           />
-          {!editUserFormData.is_unlimited_access && (
+          {!editUserFormData.is_unlimited_access && editUserFormData.role !== 'admin' && (
             <TextField
               fullWidth
               label={t('iam.accessExpiresAt')}

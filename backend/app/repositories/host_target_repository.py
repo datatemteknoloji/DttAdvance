@@ -107,6 +107,26 @@ class ADUserHostTargetRepository:
         )
         return [rel.host_target for rel in rels if rel.host_target]
 
+    def set_targets_for_ad_user(self, ad_user_id: int, target_names: List[str]) -> List[HostTarget]:
+        """AD kullanıcıya doğrudan atanmış host target listesini verilen isimlerle bire bir eşitler (PUT diyalog)."""
+        host_target_repo = HostTargetRepository(self.db)
+        new_targets = host_target_repo.ensure_targets(target_names)
+        new_target_ids = {t.id for t in new_targets}
+
+        existing_rels = self.get_for_user(ad_user_id)
+        existing_target_ids = {rel.host_target_id for rel in existing_rels}
+
+        to_remove = existing_target_ids - new_target_ids
+        for target_id in to_remove:
+            self.remove_target(ad_user_id, target_id)
+
+        to_add = new_target_ids - existing_target_ids
+        targets_to_add = [t for t in new_targets if t.id in to_add]
+        if targets_to_add:
+            self.add_targets(ad_user_id, targets_to_add)
+
+        return new_targets
+
 
 class ADGroupHostTargetRepository:
     def __init__(self, db: Session):
@@ -168,6 +188,26 @@ class ADGroupHostTargetRepository:
             .all()
         )
         return [rel.host_target for rel in rels if rel.host_target]
+
+    def set_targets_for_ad_group(self, ad_group_id: int, target_names: List[str]) -> List[HostTarget]:
+        """AD grubun host target listesini verilen isimlerle bire bir eşitler (PUT diyalog)."""
+        host_target_repo = HostTargetRepository(self.db)
+        new_targets = host_target_repo.ensure_targets(target_names)
+        new_target_ids = {t.id for t in new_targets}
+
+        existing_rels = self.get_for_group(ad_group_id)
+        existing_target_ids = {rel.host_target_id for rel in existing_rels}
+
+        to_remove = existing_target_ids - new_target_ids
+        for target_id in to_remove:
+            self.remove_target(ad_group_id, target_id)
+
+        to_add = new_target_ids - existing_target_ids
+        targets_to_add = [t for t in new_targets if t.id in to_add]
+        if targets_to_add:
+            self.add_targets(ad_group_id, targets_to_add)
+
+        return new_targets
 
 
 class LocalGroupHostTargetRepository:

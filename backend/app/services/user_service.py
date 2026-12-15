@@ -60,6 +60,11 @@ class UserService:
         if role is None:
             role = UserRole.NONE
 
+        # Local admin: always unlimited (no expiry)
+        if role == UserRole.ADMIN:
+            is_unlimited_access = True
+            access_expires_at = None
+
         if not is_unlimited_access:
             if access_expires_at is None:
                 raise ValueError("Access expiration date is required for limited local users")
@@ -85,8 +90,23 @@ class UserService:
 
         user = self.user_repo.create(user)
         self._sync_local_user_groups(user, group_names or [])
-        if group_names:
-            self.recalculate_local_user_role_from_local_groups(user.id)
+        user = (
+            self.db.query(User)
+            .options(joinedload(User.local_groups))
+            .filter(User.id == user.id)
+            .first()
+        )
+        merged = UserService.merge_local_intended_role_with_groups(role, user.local_groups)
+        if merged != user.role:
+            old_r = user.role
+            user.role = merged
+            if merged == UserRole.NONE and old_r != UserRole.NONE:
+                self._clear_local_user_host_targets_and_permissions(user.id)
+        if user.role == UserRole.ADMIN:
+            user.is_unlimited_access = True
+            user.access_expires_at = None
+        self.db.commit()
+        self.db.refresh(user)
         logger.info(f"Local user created: {username} (id: {user.id})")
         return user
 
@@ -141,7 +161,10 @@ class UserService:
         
         if role is not None:
             user.role = role
-            
+            if role == UserRole.ADMIN:
+                user.is_unlimited_access = True
+                user.access_expires_at = None
+
             # If role changed to NONE, clear host targets, permissions, and inherited exclusions
             if role == UserRole.NONE and old_role != UserRole.NONE:
                 self._clear_local_user_host_targets_and_permissions(user_id)
@@ -157,11 +180,15 @@ class UserService:
             user.is_active = is_active
 
         if is_unlimited_access is not None:
-            user.is_unlimited_access = is_unlimited_access
-            if is_unlimited_access:
+            if user.role == UserRole.ADMIN:
+                user.is_unlimited_access = True
                 user.access_expires_at = None
-            elif access_expires_at is None and user.access_expires_at is None:
-                raise ValueError("Access expiration date is required for limited local users")
+            else:
+                user.is_unlimited_access = is_unlimited_access
+                if is_unlimited_access:
+                    user.access_expires_at = None
+                elif access_expires_at is None and user.access_expires_at is None:
+                    raise ValueError("Access expiration date is required for limited local users")
 
         if access_expires_at is not None:
             if access_expires_at.tzinfo is None:
@@ -181,8 +208,30 @@ class UserService:
 
         user = self.user_repo.update(user)
         if group_names is not None:
+            intended_merge_role = user.role
             self._sync_local_user_groups(user, group_names)
-            self.recalculate_local_user_role_from_local_groups(user_id)
+            user = (
+                self.db.query(User)
+                .options(joinedload(User.local_groups))
+                .filter(User.id == user_id)
+                .first()
+            )
+            if not user:
+                return None
+            merged = UserService.merge_local_intended_role_with_groups(
+                intended_merge_role,
+                user.local_groups,
+            )
+            old_r = user.role
+            if merged != user.role:
+                user.role = merged
+                if merged == UserRole.NONE and old_r != UserRole.NONE:
+                    self._clear_local_user_host_targets_and_permissions(user_id)
+            if user.role == UserRole.ADMIN:
+                user.is_unlimited_access = True
+                user.access_expires_at = None
+            self.db.commit()
+            self.db.refresh(user)
         logger.info(f"Local user updated: {user.username} (id: {user_id})")
         return user
 
@@ -370,6 +419,7 @@ class UserService:
                 joinedload(User.host_target_exclusions).joinedload(
                     UserHostTargetExclusion.host_target
                 ),
+                joinedload(User.host_permissions),
                 joinedload(User.local_groups)
                 .joinedload(LocalGroup.host_targets)
                 .joinedload(LocalGroupHostTarget.host_target),
@@ -487,6 +537,16 @@ class UserService:
                 power_permission = power_permission or row.power_permission
                 iso_permission = iso_permission or row.iso_permission
                 snapshot_permission = snapshot_permission or row.snapshot_permission
+        up = getattr(user, "host_permissions", None)
+        if up is not None:
+            console_permission = console_permission or bool(up.console_permission)
+            power_permission = power_permission or bool(up.power_permission)
+            iso_permission = iso_permission or bool(up.iso_permission)
+            snapshot_permission = snapshot_permission or bool(up.snapshot_permission)
+        if effective_names and not (
+            console_permission or power_permission or iso_permission or snapshot_permission
+        ):
+            console_permission = True
         return {
             "console_permission": console_permission,
             "power_permission": power_permission,
@@ -679,6 +739,19 @@ class UserService:
         if has_customer:
             return UserRole.CUSTOMER
         return UserRole.NONE
+
+    @staticmethod
+    def merge_local_intended_role_with_groups(
+        intended: UserRole,
+        groups: Optional[List[LocalGroup]],
+    ) -> UserRole:
+        """Grup rolü ile formda seçilen rolü birleştir (ADMIN > CUSTOMER > NONE).
+
+        Grup NONE iken kullanıcıya ADMIN seçilmişse ADMIN kalır; grup daha yüksek rol veriyorsa o geçerli olur.
+        """
+        from_groups = UserService.highest_user_role_from_local_groups(groups)
+        rank = {UserRole.NONE: 0, UserRole.CUSTOMER: 1, UserRole.ADMIN: 2}
+        return intended if rank[intended] >= rank[from_groups] else from_groups
 
     def _clear_local_user_host_targets_and_permissions(self, user_id: int) -> None:
         existing_targets = self.user_host_target_repo.get_for_user(user_id)

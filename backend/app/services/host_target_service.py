@@ -98,11 +98,10 @@ class HostTargetService:
     # ===== User / Group assignment helpers =====
 
     def assign_targets_to_user(self, ad_user_id: int, target_names: List[str]) -> List[HostTarget]:
-        """Bir AD kullanıcıya host target seti ata (mevcutlara ekler, silmez)."""
-        targets = self.host_target_repo.ensure_targets(target_names)
-        self.user_target_repo.add_targets(ad_user_id, targets)
+        """Bir AD kullanıcıya doğrudan host target listesini ata (PUT tam liste; ekler ve listede olmayanları siler)."""
+        targets = self.user_target_repo.set_targets_for_ad_user(ad_user_id, target_names)
         logger.info(
-            "host_targets_assigned_to_user",
+            "host_targets_synced_for_user",
             ad_user_id=ad_user_id,
             targets=[t.name for t in targets],
         )
@@ -122,10 +121,10 @@ class HostTargetService:
         return removed
 
     def assign_targets_to_group(self, ad_group_id: int, target_names: List[str]) -> List[HostTarget]:
-        targets = self.host_target_repo.ensure_targets(target_names)
-        self.group_target_repo.add_targets(ad_group_id, targets)
+        """AD grubun host target listesini PUT gövdesiyle bire bir eşitler."""
+        targets = self.group_target_repo.set_targets_for_ad_group(ad_group_id, target_names)
         logger.info(
-            "host_targets_assigned_to_group",
+            "host_targets_synced_for_group",
             ad_group_id=ad_group_id,
             targets=[t.name for t in targets],
         )
@@ -240,25 +239,21 @@ class HostTargetService:
         """
         Kullanıcının etkin host target setini döndür.
 
-        Kural:
-        - Kullanıcıya doğrudan atanmış host target varsa (boş liste bile olsa),
-          sadece bu target'lar geçerli kabul edilir, grup bazlı target'lar
-          bu kullanıcı için dikkate alınmaz.
-        - Kullanıcıya doğrudan hiçbir host target atanmadıysa (None veya hiç atama yapılmamışsa),
-          üye olduğu gruplardan gelen host target'ların birleşimi kullanılır.
+        Kural (local kullanıcı ile aynı mantık):
+        - En az bir doğrudan kullanıcı hedefi varsa yalnızca bu küme geçerlidir; gruplar devre dışı kalır.
+        - Doğrudan hedef yoksa (ORM boş koleksiyon veya hiç satır), üye olunan grupların
+          host target'larının birleşimi kullanılır.
+
+        Not: SQLAlchemy ilişkisi satır olmasa bile genelde boş liste döner; ``is not None`` ile
+        ayırt etmek grup mirasını yanlışlıkla keserdi.
         """
         direct_names: Set[str] = set()
-
-        # Doğrudan user'a atanmış target'lar
-        # ad_user.host_targets None ise veya boş liste ise, bu bir atama yapılmadığı anlamına gelir
-        if ad_user.host_targets is not None:
-            # Atama yapılmış (boş liste bile olsa), sadece direct target'ları döndür
-            for rel in ad_user.host_targets:
-                if rel.host_target and rel.host_target.name:
-                    direct_names.add(rel.host_target.name)
+        for rel in getattr(ad_user, "host_targets", None) or []:
+            if rel.host_target and rel.host_target.name:
+                direct_names.add(rel.host_target.name)
+        if direct_names:
             return direct_names
 
-        # Kullanıcıya hiç atama yapılmamışsa (None), grup target'larını kullan
         group_names: Set[str] = set()
         for group in ad_user.groups or []:
             for rel in group.host_targets or []:

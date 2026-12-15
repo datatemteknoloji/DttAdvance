@@ -26,6 +26,7 @@ DATABASES = {
         "port": settings.POSTGRES_PORT,
         "user": settings.POSTGRES_USER,
         "password": settings.resolved_postgres_password,
+        "password_fallbacks": [settings.POSTGRES_PASSWORD],
         "dbname": settings.POSTGRES_DB
     },
     "grafana_db": {
@@ -33,6 +34,7 @@ DATABASES = {
         "port": settings.GRAFANA_DB_PORT,
         "user": settings.GRAFANA_DB_USER,
         "password": settings.resolved_grafana_db_password,
+        "password_fallbacks": [settings.GRAFANA_DB_PASSWORD],
         "dbname": settings.GRAFANA_DB_NAME
     },
     "grafana_vmware_db": {
@@ -40,6 +42,7 @@ DATABASES = {
         "port": settings.GRAFANA_VMWARE_DB_PORT,
         "user": settings.GRAFANA_VMWARE_DB_USER,
         "password": settings.resolved_grafana_vmware_db_password,
+        "password_fallbacks": [settings.GRAFANA_VMWARE_DB_PASSWORD],
         "dbname": settings.POSTGRES_GRAFANA_VMWARE_DB_NAME
     }
 }
@@ -80,6 +83,207 @@ class BackupService:
     def get_database_config(db_name: str) -> Optional[Dict]:
         """Veritabanı bağlantı bilgilerini döndürür"""
         return DATABASES.get(db_name)
+
+    @staticmethod
+    def _database_password_candidates(db_config: Dict) -> List[str]:
+        candidates = [db_config.get("password"), *db_config.get("password_fallbacks", [])]
+        unique_candidates = []
+        for candidate in candidates:
+            if candidate and candidate not in unique_candidates:
+                unique_candidates.append(candidate)
+        return unique_candidates
+
+    @staticmethod
+    def _select_working_database_password(db_config: Dict) -> str:
+        """Pick the first configured password that can authenticate to PostgreSQL."""
+        import psycopg2
+
+        candidates = BackupService._database_password_candidates(db_config)
+        if not candidates:
+            return ""
+
+        last_error = None
+        for candidate in candidates:
+            try:
+                conn = psycopg2.connect(
+                    host=db_config["host"],
+                    port=db_config["port"],
+                    user=db_config["user"],
+                    password=candidate,
+                    database=db_config["dbname"],
+                    connect_timeout=5,
+                )
+                conn.close()
+                return candidate
+            except Exception as e:
+                last_error = e
+
+        if last_error:
+            logger.warning(f"None of the configured database passwords worked: {last_error}")
+        return candidates[0]
+
+    @staticmethod
+    def _should_clean_restore(db_name: str, metadata: Optional[Dict], clean_restore: Optional[bool]) -> bool:
+        if clean_restore is not None:
+            return clean_restore
+        if metadata and "clean_restore" in metadata:
+            return bool(metadata.get("clean_restore"))
+
+        db_config = BackupService.get_database_config(db_name)
+        return bool(db_config and db_config.get("dbname") == settings.POSTGRES_DB)
+
+    @staticmethod
+    def _safety_backup_dir() -> str:
+        candidates = [
+            os.path.join(settings.resolved_backup_dir, "safety-restores"),
+            "/app/backup/safety-restores",
+            tempfile.gettempdir(),
+        ]
+
+        for candidate in candidates:
+            try:
+                os.makedirs(candidate, exist_ok=True)
+                test_file = os.path.join(candidate, ".write-test")
+                with open(test_file, "w", encoding="utf-8") as handle:
+                    handle.write("ok")
+                os.unlink(test_file)
+                return candidate
+            except Exception as e:
+                logger.warning(f"Safety backup directory not writable ({candidate}): {e}")
+
+        raise RuntimeError("No writable directory found for safety backup")
+
+    @staticmethod
+    def _create_safety_backup(db_config: Dict) -> str:
+        backup_dir = BackupService._safety_backup_dir()
+        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        backup_path = os.path.join(
+            backup_dir,
+            f"{db_config['dbname']}_pre_restore_{timestamp}.dump",
+        )
+        cmd = [
+            "pg_dump",
+            "-h", db_config["host"],
+            "-p", str(db_config["port"]),
+            "-U", db_config["user"],
+            "-d", db_config["dbname"],
+            "--no-owner",
+            "--no-acl",
+            "-Fc",
+            "-f", backup_path,
+        ]
+        env = {
+            **subprocess.os.environ,
+            "PGPASSWORD": db_config["password"],
+        }
+
+        logger.info(f"Creating safety backup before clean restore: {backup_path}")
+        subprocess.run(cmd, capture_output=True, text=True, check=True, env=env, timeout=7200)
+        return backup_path
+
+    @staticmethod
+    def _clean_database_schema(db_config: Dict) -> None:
+        clean_sql = """
+        DO $$
+        DECLARE
+            schema_name text;
+        BEGIN
+            FOR schema_name IN
+                SELECT nspname
+                FROM pg_namespace
+                WHERE nspname NOT IN ('pg_catalog', 'information_schema')
+                  AND nspname NOT LIKE 'pg_toast%'
+            LOOP
+                EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', schema_name);
+            END LOOP;
+        END
+        $$;
+        CREATE SCHEMA IF NOT EXISTS public;
+        """
+        cmd = [
+            "psql",
+            "-h", db_config["host"],
+            "-p", str(db_config["port"]),
+            "-U", db_config["user"],
+            "-d", db_config["dbname"],
+            "-v", "ON_ERROR_STOP=1",
+            "-c", clean_sql,
+        ]
+        env = {
+            **subprocess.os.environ,
+            "PGPASSWORD": db_config["password"],
+        }
+
+        logger.warning(f"Clean restore enabled: dropping schemas in database {db_config['dbname']}")
+        subprocess.run(cmd, capture_output=True, text=True, check=True, env=env, timeout=7200)
+
+    @staticmethod
+    def _prepare_clean_restore(db_name: str, db_config: Dict, metadata: Optional[Dict], clean_restore: Optional[bool]) -> Dict[str, any]:
+        enabled = BackupService._should_clean_restore(db_name, metadata, clean_restore)
+        result = {
+            "enabled": enabled,
+            "safety_backup_path": None,
+            "schema_cleaned": False,
+        }
+        if not enabled:
+            return result
+
+        if db_config.get("dbname") != settings.POSTGRES_DB:
+            raise ValueError("Clean restore is only allowed for the main application database")
+
+        result["safety_backup_path"] = BackupService._create_safety_backup(db_config)
+        BackupService._clean_database_schema(db_config)
+        result["schema_cleaned"] = True
+        return result
+
+    @staticmethod
+    def _apply_post_import_checks(db_name: str, result: Dict[str, any]) -> Dict[str, any]:
+        """Run application DB checks that must happen after restore/import."""
+        if result.get("success") is False:
+            return result
+
+        db_config = BackupService.get_database_config(db_name)
+        if not db_config or db_config.get("dbname") != settings.POSTGRES_DB:
+            return result
+
+        try:
+            from app.services.migration_reconciliation_service import MigrationReconciliationService
+
+            reconciliation = MigrationReconciliationService.reconcile_after_restore()
+            stats = result.setdefault("stats", {})
+            stats["migration_reconciliation"] = reconciliation
+
+            if not reconciliation.get("success"):
+                errors = result.setdefault("errors", [])
+                errors.extend(reconciliation.get("errors", []))
+                result["error_count"] = len(errors)
+                result["success"] = False
+                result["message"] = (
+                    f"{result.get('message', 'Import tamamlandı')}; "
+                    "post-restore migration doğrulaması başarısız oldu"
+                )
+            elif reconciliation.get("status") in {"upgraded", "reconciled"}:
+                warnings = result.setdefault("warnings", [])
+                warnings.append(
+                    f"Post-restore migration reconciliation completed: {reconciliation.get('status')}"
+                )
+                result["message"] = (
+                    f"{result.get('message', 'Import tamamlandı')}; "
+                    "migration kontrolü tamamlandı"
+                )
+
+            return result
+        except Exception as e:
+            logger.error(f"Post-import migration reconciliation failed for {db_name}: {e}", exc_info=True)
+            errors = result.setdefault("errors", [])
+            errors.append(f"Post-import migration reconciliation failed: {str(e)}")
+            result["error_count"] = len(errors)
+            result["success"] = False
+            result["message"] = (
+                f"{result.get('message', 'Import tamamlandı')}; "
+                "post-restore migration kontrolü çalıştırılamadı"
+            )
+            return result
     
     @staticmethod
     def detect_backup_format(backup_data: bytes) -> str:
@@ -167,6 +371,8 @@ class BackupService:
         db_config = BackupService.get_database_config(db_name)
         if not db_config:
             raise ValueError(f"Veritabanı bulunamadı: {db_name}")
+        db_config = dict(db_config)
+        db_config["password"] = BackupService._select_working_database_password(db_config)
         
         logger.info(f"Exporting database: {db_name} (format: {format_type})")
         
@@ -270,7 +476,8 @@ class BackupService:
         backup_data: bytes,
         metadata: Optional[Dict] = None,
         parallel_jobs: int = 4,
-        verbose: bool = True
+        verbose: bool = True,
+        clean_restore: Optional[bool] = None,
     ) -> Dict[str, any]:
         """
         Veritabanına backup'ı import et
@@ -281,6 +488,7 @@ class BackupService:
             metadata: Backup metadata (checksum doğrulama için, opsiyonel)
             parallel_jobs: Parallel restore jobs (custom format için, 1-8 arası)
             verbose: Verbose output
+            clean_restore: True ise datacop_db restore öncesi safety backup alıp schema temizler
             
         Returns:
             İşlem sonucu (success, message, errors, warnings, stats)
@@ -291,6 +499,8 @@ class BackupService:
         db_config = BackupService.get_database_config(db_name)
         if not db_config:
             raise ValueError(f"Veritabanı bulunamadı: {db_name}")
+        db_config = dict(db_config)
+        db_config["password"] = BackupService._select_working_database_password(db_config)
         
         logger.info(f"Importing database: {db_name}")
         
@@ -449,6 +659,13 @@ class BackupService:
             else:
                 lock_timeout_sql = "SET lock_timeout = '30s';\n"
             backup_data = lock_timeout_sql + backup_data
+
+        clean_restore_result = BackupService._prepare_clean_restore(
+            db_name,
+            db_config,
+            metadata,
+            clean_restore,
+        )
         
         # Restore komutu
         if format_type == BackupService.FORMAT_CUSTOM:
@@ -596,7 +813,8 @@ class BackupService:
                 "format": format_type,
                 "parallel_jobs": parallel_jobs if format_type == BackupService.FORMAT_CUSTOM else 1,
                 "warnings_count": len(warnings),
-                "non_critical_errors_count": len(non_critical_errors)
+                "non_critical_errors_count": len(non_critical_errors),
+                "clean_restore": clean_restore_result,
             }
             
             # Mesaj oluşturma
@@ -608,8 +826,8 @@ class BackupService:
             # Return code kontrolü
             if return_code != 0 and errors:
                 logger.warning(f"Import completed with errors for {db_name}: {len(errors)} errors, {len(non_critical_errors)} non-critical errors")
-                return {
-                    "success": True,  # Merge mode'da bazı hatalar olsa bile başarılı
+                result = {
+                    "success": not clean_restore_result.get("enabled"),
                     "message": f"Import tamamlandı, {len(errors)} hata, {len(warnings)} uyarı oluştu{non_critical_note}",
                     "errors": errors,
                     "warnings": warnings,
@@ -617,10 +835,11 @@ class BackupService:
                     "error_count": len(errors),
                     "stats": stats
                 }
+                return BackupService._apply_post_import_checks(db_name, result)
             elif errors:
                 logger.warning(f"Import completed with errors for {db_name}: {len(errors)} errors, {len(non_critical_errors)} non-critical errors")
-                return {
-                    "success": True,
+                result = {
+                    "success": not clean_restore_result.get("enabled"),
                     "message": f"Import tamamlandı, {len(errors)} hata, {len(warnings)} uyarı oluştu{non_critical_note}",
                     "errors": errors,
                     "warnings": warnings,
@@ -628,10 +847,11 @@ class BackupService:
                     "error_count": len(errors),
                     "stats": stats
                 }
+                return BackupService._apply_post_import_checks(db_name, result)
             elif non_critical_errors:
                 # Sadece kritik olmayan hatalar varsa
                 logger.info(f"Database imported successfully: {db_name} ({len(non_critical_errors)} non-critical errors)")
-                return {
+                result = {
                     "success": True,
                     "message": f"Import başarıyla tamamlandı{non_critical_note}",
                     "errors": [],
@@ -640,9 +860,10 @@ class BackupService:
                     "error_count": 0,
                     "stats": stats
                 }
+                return BackupService._apply_post_import_checks(db_name, result)
             else:
                 logger.info(f"Database imported successfully: {db_name}")
-                return {
+                result = {
                     "success": True,
                     "message": f"Import başarıyla tamamlandı ({len(warnings)} uyarı)" if warnings else "Import başarıyla tamamlandı",
                     "errors": [],
@@ -651,6 +872,7 @@ class BackupService:
                     "error_count": 0,
                     "stats": stats
                 }
+                return BackupService._apply_post_import_checks(db_name, result)
                 
         except subprocess.TimeoutExpired:
             # Geçici dosyayı temizle

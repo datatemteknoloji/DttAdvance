@@ -139,12 +139,58 @@ class ADUserResponse(BaseModel):
     last_sync_at: Optional[str]
     groups: Optional[List[ADGroupBasicResponse]] = []
     host_targets: Optional[List[str]] = []
-    # Yalnızca local kullanıcı satırlarında doldurulur (ör. grup üyesi listesi); AD kullanıcılarında boş kalır.
+    # RBAC efektif küme: local ve AD için gruptan gelen hedefler dahil (doğrudan atama yoksa).
     effective_host_targets: Optional[List[str]] = []
     user_type: Optional[str] = "ad"  # Always "ad" for AD users
     
     class Config:
         from_attributes = True
+
+
+def _ad_user_direct_host_target_names(ad_user: ADUser) -> list[str]:
+    """AD kullanıcıya doğrudan atanmış host target isimleri (sıralı)."""
+    names: list[str] = []
+    for rel in getattr(ad_user, "host_targets", None) or []:
+        ht = getattr(rel, "host_target", None)
+        if ht is not None and getattr(ht, "name", None):
+            names.append(ht.name)
+    return sorted(set(names))
+
+
+def _ad_user_direct_and_effective_host_targets(ad_user: ADUser, db: Session) -> tuple[list[str], list[str]]:
+    """AD kullanıcı: doğrudan atanan hedefler + RBAC efektif küme (grup hedefleri dahil)."""
+    direct_sorted = _ad_user_direct_host_target_names(ad_user)
+    hts = HostTargetService(db)
+    effective_sorted = sorted(hts.get_effective_host_targets_for_ad_user(ad_user))
+    return direct_sorted, effective_sorted
+
+
+def _build_ad_user_response_from_model(ad_user: ADUser, db: Session) -> ADUserResponse:
+    """IAM listeleri için AD kullanıcı satırı (host_targets doğrudan, effective_host_targets birleşik)."""
+    user_groups: List[ADGroupBasicResponse] = []
+    if ad_user.groups:
+        user_groups = [
+            ADGroupBasicResponse(
+                id=group.id,
+                group_name=group.get_group_name or "Unknown",
+                group_role=group.group_role.value,
+            )
+            for group in ad_user.groups
+        ]
+    direct_ht, effective_ht = _ad_user_direct_and_effective_host_targets(ad_user, db)
+    return ADUserResponse(
+        id=ad_user.id,
+        username=ad_user.username,
+        email=ad_user.get_email,
+        display_name=ad_user.get_display_name,
+        user_role=ad_user.user_role.value,
+        is_active=ad_user.is_active,
+        last_sync_at=ad_user.last_sync_at.isoformat() if ad_user.last_sync_at else None,
+        groups=user_groups,
+        host_targets=direct_ht,
+        effective_host_targets=effective_ht,
+        user_type="ad",
+    )
 
 
 class UpdateUserRoleRequest(BaseModel):
@@ -762,7 +808,7 @@ async def get_ad_users(
     
     # Handle AD users (default behavior for backward compatibility)
     from app.models.ad_user import ADUser
-    from app.models.host_target import ADUserHostTarget
+    from app.models.host_target import ADUserHostTarget, ADGroupHostTarget
     from sqlalchemy.orm import joinedload
     from sqlalchemy import asc, desc, func
     
@@ -791,7 +837,7 @@ async def get_ad_users(
         )
     
     query = db.query(ADUser).options(
-        joinedload(ADUser.groups),
+        joinedload(ADUser.groups).joinedload(ADGroup.host_targets).joinedload(ADGroupHostTarget.host_target),
         joinedload(ADUser.host_targets).joinedload(ADUserHostTarget.host_target),
     )
     
@@ -820,8 +866,7 @@ async def get_ad_users(
     search_term = None
     if search:
         search_term = search.lower()
-        from app.models.ad_group import ADGroup
-        # Grup isimlerini de kontrol et
+        # Grup isimlerini de kontrol et (ADGroup modül düzeyinde import)
         matching_group_ids = set()
         for group in db.query(ADGroup).all():
             group_name = group.get_group_name or ""
@@ -860,39 +905,7 @@ async def get_ad_users(
     
     result = []
     for user in users:
-        # Get user's groups
-        user_groups: List[ADGroupBasicResponse] = []
-        if user.groups:
-            user_groups = [
-                ADGroupBasicResponse(
-                    id=group.id,
-                    group_name=group.get_group_name or "Unknown",
-                    group_role=group.group_role.value,
-                )
-                for group in user.groups
-            ]
-
-        # Host targets (doğrudan kullanıcıya atanmış olanlar)
-        user_host_targets: List[str] = []
-        for rel in getattr(user, "host_targets", []) or []:
-            host_target = getattr(rel, "host_target", None)
-            if host_target and host_target.name:
-                user_host_targets.append(host_target.name)
-
-        result.append(
-            ADUserResponse(
-                id=user.id,
-                username=user.username,
-                email=user.get_email,
-                display_name=user.get_display_name,
-                user_role=user.user_role.value,
-                is_active=user.is_active,
-                last_sync_at=user.last_sync_at.isoformat() if user.last_sync_at else None,
-                groups=user_groups,
-                host_targets=user_host_targets,
-                user_type="ad",
-            )
-        )
+        result.append(_build_ad_user_response_from_model(user, db))
     
     page = (skip // limit) + 1
     total_pages = (total + limit - 1) // limit if total > 0 else 1
@@ -960,29 +973,25 @@ async def update_user_role(
     except Exception:
         # WS hatası rol güncellemesini etkilemesin
         pass
-    
-    # Get user's groups
-    user_groups: List[ADGroupBasicResponse] = []
-    if user.groups:
-        user_groups = [
-            ADGroupBasicResponse(
-                id=group.id,
-                group_name=group.get_group_name or "Unknown",
-                group_role=group.group_role.value,
-            )
-            for group in user.groups
-        ]
-    
-    return ADUserResponse(
-        id=user.id,
-        username=user.username,
-        email=user.get_email,
-        display_name=user.get_display_name,
-        user_role=user.user_role.value,
-        is_active=user.is_active,
-        last_sync_at=user.last_sync_at.isoformat() if user.last_sync_at else None,
-        groups=user_groups,
+
+    from sqlalchemy.orm import joinedload
+    from app.models.host_target import ADUserHostTarget, ADGroupHostTarget
+
+    ad_user_loaded = (
+        db.query(ADUser)
+        .options(
+            joinedload(ADUser.groups).joinedload(ADGroup.host_targets).joinedload(ADGroupHostTarget.host_target),
+            joinedload(ADUser.host_targets).joinedload(ADUserHostTarget.host_target),
+        )
+        .filter(ADUser.id == user_id)
+        .first()
     )
+    if not ad_user_loaded:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Kullanıcı bulunamadı",
+        )
+    return _build_ad_user_response_from_model(ad_user_loaded, db)
 
 
 # ========== Local Users Endpoints ==========
@@ -2560,7 +2569,7 @@ async def get_user_vm_permissions(
         user_iso = user_permissions.iso_permission if user_permissions else False
         user_snapshot = user_permissions.snapshot_permission if user_permissions else False
     else:
-        # User has no direct targets, use group permissions (Kural 5)
+        # Doğrudan hedef yok: önce ilgili grupların ADGroupHostPermissions OR birleşimi.
         if ad_user.groups:
             for group in ad_user.groups:
                 gnames = HostTargetService.ad_group_host_target_name_set(group)
@@ -2574,7 +2583,18 @@ async def get_user_vm_permissions(
                     user_power = user_power or group_perm.power_permission
                     user_iso = user_iso or group_perm.iso_permission
                     user_snapshot = user_snapshot or group_perm.snapshot_permission
-    
+        # Grup satırı yokken üyede oluşturulan ADUserHostPermissions (ilk grup host target = Console vb.)
+        if user_permissions:
+            user_console = user_console or user_permissions.console_permission
+            user_power = user_power or user_permissions.power_permission
+            user_iso = user_iso or user_permissions.iso_permission
+            user_snapshot = user_snapshot or user_permissions.snapshot_permission
+        # Hiçbir kaynak yok ama efektif hedef var: kullanıcıya ilk atama ile aynı varsayılan (yalnızca Console)
+        if user_direct_targets and not (
+            user_console or user_power or user_iso or user_snapshot
+        ):
+            user_console = True
+
     # Get group permissions and targets
     group_permissions_map: Dict[int, Dict[str, bool]] = {}  # group_id -> {console, power, iso}
     group_targets_map: Dict[int, Set[str]] = {}  # group_id -> set of target names
@@ -2790,7 +2810,7 @@ async def assign_host_targets_to_user(
         resource_id=str(ad_user.id),
         details={
             "username": ad_user.username,
-            "added_targets": request.targets,
+            "requested_targets": request.targets,
             "had_no_targets_before": had_no_targets,
             "targets_count": len(targets),
             "auto_imported_permissions": had_no_targets and targets and ad_user.host_permissions is not None,
@@ -3009,12 +3029,13 @@ async def assign_host_targets_to_group(
                     # User has no direct targets, group update should reflect
                     effective_targets = service.get_effective_host_targets_for_ad_user(member)
                     
-                    # If user has no permissions yet, create from group permissions
+                    # Üyede henüz host_permissions yoksa oluştur: grupta ADGroupHostPermissions varsa kopyala;
+                    # yoksa kullanıcıya doğrudan ilk atamadaki gibi yalnızca Console (varsayılan).
                     if not member.host_permissions and effective_targets:
                         group_perm = db.query(ADGroupHostPermissions).filter(
                             ADGroupHostPermissions.ad_group_id == group.id
                         ).first()
-                        
+
                         if group_perm:
                             user_permissions = ADUserHostPermissions(
                                 ad_user_id=member.id,
@@ -3023,15 +3044,24 @@ async def assign_host_targets_to_group(
                                 iso_permission=group_perm.iso_permission,
                                 snapshot_permission=group_perm.snapshot_permission,
                             )
-                            db.add(user_permissions)
-                            
-                            logger.info(
-                                f"Created user permissions from group for {member.username}",
-                                user_id=member.id,
-                                username=member.username,
-                                group_id=group.id,
-                                group_name=group.group_name
+                        else:
+                            user_permissions = ADUserHostPermissions(
+                                ad_user_id=member.id,
+                                console_permission=True,
+                                power_permission=False,
+                                iso_permission=False,
+                                snapshot_permission=False,
                             )
+                        db.add(user_permissions)
+
+                        logger.info(
+                            "Created user host permissions from group host-target assignment",
+                            user_id=member.id,
+                            username=member.username,
+                            group_id=group.id,
+                            group_name=group.group_name,
+                            from_group_perm_row=bool(group_perm),
+                        )
         
         db.commit()  # Commit user permission updates
 
@@ -3173,9 +3203,6 @@ async def get_ad_groups(
     current_user: User = Depends(get_current_admin),
 ):
     """Tüm AD gruplarını getir (sayfalandırma, arama ve sıralama ile)"""
-    from app.models.ad_group import ADGroup
-    from sqlalchemy import asc, desc, func
-    
     # Aktif AD config kontrolü
     ad_service = ADService(db)
     config = ad_service.get_active_config()
@@ -3356,19 +3383,25 @@ async def get_group_members(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Grup bulunamadı",
         )
-    
-    return [
-        ADUserResponse(
-            id=member.id,
-            username=member.username,
-            email=member.email,
-            display_name=member.display_name,
-            user_role=member.user_role.value,
-            is_active=member.is_active,
-            last_sync_at=member.last_sync_at.isoformat() if member.last_sync_at else None,
+    if not members:
+        return []
+
+    from sqlalchemy.orm import joinedload
+    from app.models.host_target import ADUserHostTarget, ADGroupHostTarget
+
+    member_ids = [m.id for m in members]
+    order_index = {mid: i for i, mid in enumerate(member_ids)}
+    loaded = (
+        db.query(ADUser)
+        .options(
+            joinedload(ADUser.groups).joinedload(ADGroup.host_targets).joinedload(ADGroupHostTarget.host_target),
+            joinedload(ADUser.host_targets).joinedload(ADUserHostTarget.host_target),
         )
-        for member in members
-    ]
+        .filter(ADUser.id.in_(member_ids))
+        .all()
+    )
+    loaded.sort(key=lambda u: order_index.get(u.id, 0))
+    return [_build_ad_user_response_from_model(u, db) for u in loaded]
 
 
 # ============================================================================
