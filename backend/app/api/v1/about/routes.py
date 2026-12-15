@@ -52,7 +52,7 @@ async def get_about_info(
                     pass
         
         # Get frontend version from package.json (if available)
-        frontend_version = "1.0.0"  # Default
+        frontend_version = settings.APP_VERSION  # Default: frontend/package.json backend container'da yok; sürümler birlikte çıkar
         package_json_path = os.path.join(settings.APP_BASE_DIR, "frontend", "package.json")
         if os.path.exists(package_json_path):
             try:
@@ -88,7 +88,7 @@ async def get_about_info(
             "app_name": settings.APP_NAME,
             "app_version": settings.APP_VERSION,
             "backend_version": settings.APP_VERSION,
-            "frontend_version": "1.0.0",
+            "frontend_version": settings.APP_VERSION,
             "build_date": None,
             "license_status": "unknown",
             "license_type": None,

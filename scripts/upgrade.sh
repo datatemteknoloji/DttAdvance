@@ -117,10 +117,41 @@ validate_target_version() {
     fi
 }
 
+# VMware runtime config dosyaları (git takibinde değil; backend üretir, vCenter şifresi içerir).
+# git checkout sürüm geçişinde eski sürümde takipli bu dosyaları silebilir; Docker da eksik
+# bind-mount kaynağını DİZİN olarak oluşturup backend'i düşürür. Bu yüzden yedekle/geri yükle.
+VMWARE_RUNTIME_CONFIGS="prometheus-vmware.yml vmware-exporter-config.yml"
+
+backup_vmware_runtime_configs() {
+    mkdir -p "${BACKUP_DIR}/prometheus-vmware"
+    for cfg in $VMWARE_RUNTIME_CONFIGS; do
+        [ -f "${PROJECT_ROOT}/docker/prometheus-vmware/${cfg}" ] && cp "${PROJECT_ROOT}/docker/prometheus-vmware/${cfg}" "${BACKUP_DIR}/prometheus-vmware/${cfg}" || true
+    done
+}
+
+ensure_vmware_runtime_configs() {
+    local dir="${PROJECT_ROOT}/docker/prometheus-vmware"
+    [ -d "$dir" ] || return 0
+    for cfg in $VMWARE_RUNTIME_CONFIGS; do
+        # Docker'ın yanlışlıkla oluşturduğu boş dizini kaldır
+        [ -d "${dir}/${cfg}" ] && rmdir "${dir}/${cfg}" 2>/dev/null || true
+        if [ ! -f "${dir}/${cfg}" ]; then
+            if [ -f "${BACKUP_DIR}/prometheus-vmware/${cfg}" ]; then
+                cp "${BACKUP_DIR}/prometheus-vmware/${cfg}" "${dir}/${cfg}"
+                info "${cfg} yedekten geri yüklendi"
+            elif [ -f "${dir}/${cfg}.example" ]; then
+                cp "${dir}/${cfg}.example" "${dir}/${cfg}"
+                info "${cfg} şablondan oluşturuldu (backend vCenter kayıtlarından yeniden üretir)"
+            fi
+        fi
+    done
+}
+
 # Create backup
 create_backup() {
     log "Creating backup..."
     mkdir -p "${BACKUP_DIR}"
+    backup_vmware_runtime_configs
     
     # Backup database
     if docker compose ps postgres-auth-db | grep -q "Up"; then
@@ -328,6 +359,7 @@ main() {
     
     # Update code
     update_code
+    ensure_vmware_runtime_configs
     
     # Rebuild containers
     rebuild_containers

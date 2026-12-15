@@ -200,40 +200,24 @@ class PyVmomiAdapter(VCenterAdapter):
         self._tag_cache: Dict[str, Dict[str, str]] = {}
     
     def _resolve_hostname(self, hostname: str) -> str:
-        """Hostname'i çözümle - DNS yoksa host /etc/hosts'u kontrol et"""
+        """Hostname'i çözümle - DNS/yerel çözümleme başarısızsa host hosts dosyasına bak.
+
+        Hosts dosyası /etc/hosts_host (varsa) veya container'a mount edilen /etc/hosts'tur.
+        """
         import socket
-        
-        # Önce normal DNS ile dene
+        from app.core.hostname_resolver import resolve_via_hosts_files
+
         try:
             socket.gethostbyname(hostname)
-            return hostname  # DNS ile çözümlendi, hostname'i olduğu gibi kullan
+            return hostname  # Çözümlendi, hostname'i olduğu gibi kullan
         except socket.gaierror:
-            # DNS çözümlemesi başarısız, host /etc/hosts'u kontrol et
-            logger.info(f"DNS çözümlemesi başarısız: {hostname}, /etc/hosts_host kontrol ediliyor...")
-            
-            hosts_file = '/etc/hosts_host'
-            if not os.path.exists(hosts_file):
-                logger.warning(f"Host /etc/hosts dosyası mount edilmemiş: {hosts_file}")
-                return hostname  # Dosya yoksa hostname'i olduğu gibi döndür
-            
-            try:
-                with open(hosts_file, 'r') as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line or line.startswith('#'):
-                            continue
-                        parts = line.split()
-                        if len(parts) >= 2:
-                            ip = parts[0]
-                            aliases = parts[1:]
-                            if hostname in aliases:
-                                logger.info(f"Host /etc/hosts'ta bulundu: {hostname} → {ip}")
-                                return ip  # IP'yi döndür
-            except Exception as e:
-                logger.error(f"Host /etc/hosts okuma hatası: {e}")
-            
+            logger.info(f"DNS çözümlemesi başarısız: {hostname}, hosts dosyaları kontrol ediliyor...")
+            ip = resolve_via_hosts_files(hostname)
+            if ip:
+                logger.info(f"Hosts dosyasında bulundu: {hostname} → {ip}")
+                return ip
             return hostname  # Bulunamadıysa hostname'i olduğu gibi döndür
-    
+
     def _get_vcenter_ssl_context(self) -> ssl.SSLContext:
         """vCenter SSL context oluştur (CA sertifikası varsa kullan)"""
         # vCenter ID varsa, o vCenter'a özel sertifikayı kullan
