@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # ========== APPLICATION CONFIG ==========
     APP_NAME: str = Field(default="dttAdvance platform", description="Application name")
-    APP_VERSION: str = Field(default="1.2.1", description="Application version")
+    APP_VERSION: str = Field(default="1.2.2", description="Application version")
     APP_BASE_DIR: str = Field(default="/datacop", description="Application base directory")
     APP_HOSTNAME: Optional[str] = Field(default=None, description="Application hostname (auto-detect if None)")
     APP_IP: Optional[str] = Field(default=None, description="Application IP address (auto-detect if None)")
