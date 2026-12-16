@@ -1,3 +1,4 @@
+import secrets
 import asyncio
 import os
 import subprocess
@@ -204,7 +205,8 @@ async def prometheus_datacop_vcenter_catalog(
     Prometheus text exposition: aktif vCenter'ların environment_name değerleri (Grafana'daki vcenter_name ile aynı).
     prometheus-vmware bu endpoint'i INTERNAL_API_TOKEN ile scrape eder — stale vmware_* serilerinden bağımsız liste.
     """
-    if not token or token != settings.resolved_internal_api_token:
+    expected_token = settings.resolved_internal_api_token
+    if not token or not expected_token or not secrets.compare_digest(token.encode(), expected_token.encode()):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
 
     # Her scrape öncesi TSDB'deki eski serileri sil; isim değişince biriken vcenter_name hayaletleri kalmasın.

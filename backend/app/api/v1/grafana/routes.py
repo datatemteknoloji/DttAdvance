@@ -1,3 +1,4 @@
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
@@ -63,7 +64,8 @@ async def update_prometheus_targets_internal(
     """Prometheus hedeflerini güncelle (Internal; X-Internal-Token ile korunur)"""
     # Check internal token
     internal_token = request.headers.get("X-Internal-Token")
-    if settings.INTERNAL_API_TOKEN and internal_token != settings.INTERNAL_API_TOKEN:
+    expected_token = settings.resolved_internal_api_token
+    if not expected_token or not internal_token or not secrets.compare_digest(internal_token.encode(), expected_token.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid internal API token",
@@ -105,7 +107,8 @@ async def add_prometheus_target_internal(
     """Tek bir VM target'ı Prometheus vms.json dosyasına ekle (Internal; X-Internal-Token ile korunur)"""
     # Check internal token
     internal_token = request.headers.get("X-Internal-Token")
-    if settings.INTERNAL_API_TOKEN and internal_token != settings.INTERNAL_API_TOKEN:
+    expected_token = settings.resolved_internal_api_token
+    if not expected_token or not internal_token or not secrets.compare_digest(internal_token.encode(), expected_token.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid internal API token",
@@ -178,7 +181,8 @@ async def reload_prometheus_internal(
     """Prometheus konfigürasyonunu reload et (Internal; X-Internal-Token ile korunur)"""
     # Check internal token
     internal_token = request.headers.get("X-Internal-Token")
-    if settings.INTERNAL_API_TOKEN and internal_token != settings.INTERNAL_API_TOKEN:
+    expected_token = settings.resolved_internal_api_token
+    if not expected_token or not internal_token or not secrets.compare_digest(internal_token.encode(), expected_token.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid internal API token",
