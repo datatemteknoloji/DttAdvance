@@ -5,7 +5,7 @@ import api from './api';
 import { requiresLicenseRecovery } from '../utils/licenseRecovery';
 import { TOKEN_STALE_CHECK_MS } from '../config/appTimers';
 import { devLog } from '../utils/devLog';
-
+import { getEnv } from '../config/runtimeConfig';
 // Determine API base URL dynamically (same logic as api.ts)
 const getApiBaseUrl = (): string => {
   const hostname = window.location.hostname;
@@ -18,7 +18,7 @@ const getApiBaseUrl = (): string => {
     return `${protocol}//${hostname}${port}/api/v1`;
   }
   
-  return process.env.REACT_APP_API_URL || '/api/v1';
+  return getEnv('REACT_APP_API_URL') || '/api/v1';
 };
 
 const API_BASE_URL = getApiBaseUrl();

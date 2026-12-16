@@ -1,0 +1,9 @@
+# Yerel/derleme artıkları imaj bağlamına girmesin (bağımlılıklar Dockerfile içinde kurulur).
+# NOT: .npm-cache bilerek DIŞARIDA bırakıldı; offline derleme onu COPY ile kullanır.
+node_modules
+dist
+coverage
+playwright-report
+test-results
+e2e
+Dockerfile.backup

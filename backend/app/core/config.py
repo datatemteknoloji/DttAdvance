@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # ========== APPLICATION CONFIG ==========
     APP_NAME: str = Field(default="dttAdvance platform", description="Application name")
-    APP_VERSION: str = Field(default="1.2.3", description="Application version")
+    APP_VERSION: str = Field(default="1.2.4", description="Application version")
     APP_BASE_DIR: str = Field(default="/datacop", description="Application base directory")
     APP_HOSTNAME: Optional[str] = Field(default=None, description="Application hostname (auto-detect if None)")
     APP_IP: Optional[str] = Field(default=None, description="Application IP address (auto-detect if None)")
@@ -170,6 +170,12 @@ class Settings(BaseSettings):
     # ========== INTERNAL API SECURITY ==========
     # Backward compatibility: INTERNAL_API_TOKEN (plain) or ENCRYPTED_INTERNAL_API_TOKEN
     INTERNAL_API_TOKEN: str = "datacop-internal-token"
+
+    # Log seviyesi (DEBUG / INFO / WARNING / ERROR). Varsayılan INFO.
+    LOG_LEVEL: str = Field(default="INFO", description="Application log level")
+    # Swagger UI (/docs), ReDoc (/redoc) ve /openapi.json yalnızca geliştirme/destek için açılır.
+    # Varsayılan KAPALI: müşteri ortamında API şeması dışarıya sızdırılmaz.
+    ENABLE_API_DOCS: bool = Field(default=False, description="Expose Swagger/ReDoc/OpenAPI endpoints")
     ENCRYPTED_INTERNAL_API_TOKEN: Optional[str] = Field(default=None, description="Encrypted internal API token")
     
     # CORS - Phase 3.5: Whitelist-based CORS (install.sh sets CORS_ORIGINS from APP_HOSTNAME)

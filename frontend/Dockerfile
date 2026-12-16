@@ -1,4 +1,7 @@
-FROM node:20-alpine
+# ---------------------------------------------------------------------------
+# Aşama 1: derleme (production webpack build)
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS build
 
 WORKDIR /app
 
@@ -39,12 +42,24 @@ RUN if [ "$OFFLINE_BUILD" = "true" ]; then \
 # Copy source code
 COPY . .
 
-# Copy entrypoint script
-COPY docker-entrypoint.sh /usr/local/bin/
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+# Production build -> /app/dist (ortama özgü değerler build'e GÖMÜLMEZ; açılışta /config.js ile verilir)
+RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build
 
-# Expose port
+# ---------------------------------------------------------------------------
+# Aşama 2: çalışma imajı (nginx, statik dosyalar)
+# ---------------------------------------------------------------------------
+FROM nginx:alpine
+
+# public/ (favicon, assets, wmks, vendor) önce; derlenmiş dist (index.html, bundle.js) üstüne yazar
+COPY --from=build /app/public/ /usr/share/nginx/html/
+COPY --from=build /app/dist/ /usr/share/nginx/html/
+RUN rm -f /usr/share/nginx/html/50x.html
+
+COPY nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY nginx/40-runtime-config.sh /docker-entrypoint.d/40-runtime-config.sh
+RUN chmod +x /docker-entrypoint.d/40-runtime-config.sh
+
 EXPOSE 3000
 
-# Use entrypoint script for dynamic memory detection
-ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1

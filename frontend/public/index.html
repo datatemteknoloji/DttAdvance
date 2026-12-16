@@ -13,13 +13,9 @@
       } catch (e) { /* ignore */ }
     </script>
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <!-- xterm.js for terminal emulation -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
-    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
-    <!-- jQuery and jQuery UI for WMKS SDK -->
-    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <script src="https://code.jquery.com/ui/1.12.1/jquery-ui.min.js"></script>
+    <!-- Not: xterm/jQuery CDN bağımlılıkları kaldırıldı (uygulama bunları kullanmıyor; internete çıkamayan
+         ağlarda sayfa yüklemesini engelliyordu). HTML5 konsol sayfası jQuery'yi /vendor altından yükler. -->
+    <script src="/config.js"></script>
     
     <!-- Global WebSocket override - WMKS SDK yüklenmeden ÖNCE -->
     <!-- Sadece WMKS (vmware-plugin) URL'leri için çalışır, normal WebSocket bağlantılarını etkilemez -->

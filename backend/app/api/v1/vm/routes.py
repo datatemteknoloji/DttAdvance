@@ -2067,6 +2067,9 @@ async def get_html5_console_page(
     
     # WMKS SDK absolute URL
     wmks_sdk_url = f"{frontend_base_url}/wmks/wmks.min.js"
+    # jQuery / jQuery UI: internete çıkamayan kullanıcı tarayıcıları için CDN yerine yerel kopya (frontend/public/vendor)
+    jquery_url = f"{frontend_base_url}/vendor/jquery-3.6.0.min.js"
+    jquery_ui_url = f"{frontend_base_url}/vendor/jquery-ui-1.13.2.min.js"
     vm_name_html = html.escape(vm_name)
     proxy_ws_url_js = json.dumps(proxy_ws_url)
     vm_name_js = json.dumps(vm_name)
@@ -2212,8 +2215,8 @@ async def get_html5_console_page(
         }}
     </style>
     <!-- jQuery ve jQuery UI (WMKS SDK bağımlılıkları) -->
-    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <script src="https://code.jquery.com/ui/1.13.2/jquery-ui.min.js"></script>
+    <script src="{jquery_url}"></script>
+    <script src="{jquery_ui_url}"></script>
     <!-- WMKS SDK (absolute URL - blob URL'den açılan sayfada relative path çalışmaz) -->
     <script src="{wmks_sdk_url}"></script>
 </head>

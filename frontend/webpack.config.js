@@ -13,6 +13,10 @@ module.exports = {
   cache: {
     type: 'filesystem',
   },
+  // Tek bundle bilinçli (SPA + büyük plotly); boyut uyarıları build'i gürültülü yapmasın
+  performance: {
+    hints: false,
+  },
   resolve: {
     extensions: ['.ts', '.tsx', '.js', '.jsx'],
     alias: {

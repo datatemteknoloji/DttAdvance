@@ -52,6 +52,83 @@ class VCenterResponse(BaseModel):
         from_attributes = True
 
 
+class VCenterCredentialsTest(BaseModel):
+    """Kaydetmeden bağlantı/kimlik testi.
+
+    vcenter_id verilirse ve password boşsa kayıtlı şifre kullanılır (düzenleme diyaloğu için).
+    """
+    hostname: str
+    port: int = 443
+    username: str
+    password: str | None = None
+    vcenter_id: int | None = None
+
+
+class VCenterCredentialsTestResult(BaseModel):
+    success: bool
+    code: str | None = None
+    message: str
+
+
+VCENTER_CONNECT_TIMEOUT_SECONDS = 20
+
+
+def _probe_vcenter_credentials(hostname: str, port: int, username: str, password: str):
+    """Senkron: vCenter'a bağlanmayı dener. (başarılı mı, hata kodu, mesaj) döndürür."""
+    from app.adapters.vcenter.pyvmomi_adapter import PyVmomiAdapter
+    from app.adapters.vcenter.connection_errors import VCenterConnectionError
+
+    adapter = PyVmomiAdapter(hostname=hostname, port=port, username=username, password=password)
+    try:
+        adapter.connect_or_raise(timeout=VCENTER_CONNECT_TIMEOUT_SECONDS)
+        return True, None, "Bağlantı başarılı."
+    except VCenterConnectionError as e:
+        return False, e.code, e.message
+    finally:
+        try:
+            adapter.disconnect()
+        except Exception:
+            pass
+
+
+async def _verify_vcenter_credentials_or_400(hostname: str, port: int, username: str, password: str) -> None:
+    """Bağlantı/kimlik doğrulaması başarısızsa nedenini açıklayan 400 fırlatır."""
+    ok, code, message = await asyncio.to_thread(
+        _probe_vcenter_credentials, hostname, port, username, password
+    )
+    if not ok:
+        logger.warning(f"vCenter connection check failed for {hostname}:{port}: {code}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
+
+
+@router.post("/test-credentials", response_model=VCenterCredentialsTestResult)
+async def test_vcenter_credentials(
+    data: VCenterCredentialsTest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """Kaydetmeden vCenter hostname/port/kullanıcı/şifre testi (Admin only).
+
+    Her zaman 200 döner; sonuç `success` alanındadır (UI satır içi gösterir).
+    """
+    password = data.password
+    if not password and data.vcenter_id is not None:
+        existing = VCenterService(db).get_vcenter_by_id(data.vcenter_id)
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="vCenter bulunamadı")
+        from app.core.security import decrypt_secret
+        password = decrypt_secret(existing.encrypted_password)
+    if not password:
+        return VCenterCredentialsTestResult(
+            success=False, code="MISSING_PASSWORD", message="Şifre girilmedi."
+        )
+
+    ok, code, message = await asyncio.to_thread(
+        _probe_vcenter_credentials, data.hostname.strip(), data.port, data.username.strip(), password
+    )
+    return VCenterCredentialsTestResult(success=ok, code=code, message=message)
+
+
 class VCenterSummaryResponse(BaseModel):
     id: int
     environment_name: str
@@ -79,51 +156,20 @@ async def create_vcenter(
     """Yeni vCenter ekle - Önce şifre doğruluğu test edilir, sonra eklenir (Admin only)"""
     vcenter_service = VCenterService(db)
     
-    # ========== ÖNCE ŞİFRE DOĞRULUĞUNU TEST ET ==========
-    try:
-        # Geçici bir adapter oluştur ve bağlantıyı test et
-        from app.adapters.vcenter.pyvmomi_adapter import PyVmomiAdapter
-        test_adapter = PyVmomiAdapter(
-            hostname=vcenter_data.hostname,
-            port=vcenter_data.port,
-            username=vcenter_data.username,
-            password=vcenter_data.password,
-        )
-        
-        # Bağlantıyı test et
-        if not test_adapter.connect():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="vCenter bağlantısı başarısız. Lütfen hostname, port, kullanıcı adı ve şifrenin doğru olduğundan emin olun."
-            )
-        
-        # Bağlantı başarılı, adapter'ı kapat
-        test_adapter.disconnect()
-        logger.info(f"vCenter connection test successful for {vcenter_data.hostname}")
-    except HTTPException:
-        # HTTPException'ı tekrar fırlat
-        raise
-    except Exception as e:
-        # Diğer hatalar (authentication, connection timeout, vb.)
-        error_msg = str(e)
-        logger.error(f"vCenter connection test failed for {vcenter_data.hostname}: {error_msg}", exc_info=True)
-        
-        # Authentication hatası ise daha açıklayıcı mesaj
-        if "authentication" in error_msg.lower() or "password" in error_msg.lower() or "invalid credentials" in error_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Kimlik doğrulama başarısız. Lütfen kullanıcı adı ve şifrenin doğru olduğundan emin olun."
-            )
-        elif "connection" in error_msg.lower() or "timeout" in error_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"vCenter bağlantısı kurulamadı. Lütfen hostname ({vcenter_data.hostname}) ve port ({vcenter_data.port}) bilgilerini kontrol edin."
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"vCenter bağlantı testi başarısız: {error_msg}"
-            )
+    # Baş/son boşlukları temizle (test edilen değerle kaydedilen değer aynı olsun)
+    vcenter_data.hostname = vcenter_data.hostname.strip()
+    vcenter_data.username = vcenter_data.username.strip()
+    
+    # ========== ÖNCE BAĞLANTI + KİMLİK DOĞRULAMASINI TEST ET ==========
+    # Başarısızsa (port kapalı, DNS, zaman aşımı, SSL, yanlış şifre...) nedeni açıklayan 400 döner
+    # ve veritabanına HİÇBİR kayıt yazılmaz.
+    await _verify_vcenter_credentials_or_400(
+        vcenter_data.hostname,
+        vcenter_data.port,
+        vcenter_data.username,
+        vcenter_data.password,
+    )
+    logger.info(f"vCenter connection test successful for {vcenter_data.hostname}")
     
     # ========== ŞİFRE DOĞRU, ŞİMDİ VCENTER'I EKLE ==========
     # vCenter ekleme işlemini izole et - commit edildikten sonra exception olsa bile vCenter korunmalı
@@ -533,6 +579,32 @@ async def update_vcenter(
     if not update_data.get('password'):
         # If password is not provided, remove it from update data
         update_data.pop('password', None)
+    # Boş gelen alanlar "değiştirme" demektir (düzenleme formunda kullanıcı adı önceden doldurulmaz);
+    # aksi halde kayıtlı kullanıcı adı boş string ile ezilirdi.
+    for _field in ('hostname', 'username', 'environment_name'):
+        if isinstance(update_data.get(_field), str):
+            update_data[_field] = update_data[_field].strip()
+            if not update_data[_field]:
+                update_data.pop(_field)
+    
+    # Bağlantı bilgileri değişiyorsa KAYDETMEDEN ÖNCE yeni değerlerle test et. Yanlış şifre/port
+    # kaydedilirse arka plan oturumları sürekli başarısız giriş denemesi yapıp hesabı kilitleyebilir.
+    # (Yalnızca gerçekten değişen alan varsa: sadece ad/ISO yolu değişiyorsa vCenter'a bağlanılmaz.)
+    connection_fields_changed = (
+        'password' in update_data
+        or (update_data.get('hostname') not in (None, vcenter.hostname))
+        or (update_data.get('port') not in (None, vcenter.port))
+        or (update_data.get('username') not in (None, vcenter.username))
+    )
+    if connection_fields_changed:
+        from app.core.security import decrypt_secret
+        test_password = update_data.get('password') or decrypt_secret(vcenter.encrypted_password)
+        await _verify_vcenter_credentials_or_400(
+            update_data.get('hostname') or vcenter.hostname,
+            update_data.get('port') or vcenter.port,
+            update_data.get('username') or vcenter.username,
+            test_password,
+        )
     
     vcenter = vcenter_service.update_vcenter(vcenter_id, **update_data)
     

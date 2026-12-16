@@ -10,6 +10,10 @@ import os
 import time
 from datetime import datetime
 from app.adapters.vcenter.base import VCenterAdapter, VMInfo
+from app.adapters.vcenter.connection_errors import (
+    VCenterConnectionError,
+    classify_connection_error,
+)
 from app.core.logging import get_logger
 
 # CA sertifikası yolu (production'da otomatik mount edilir)
@@ -251,8 +255,12 @@ class PyVmomiAdapter(VCenterAdapter):
             # CA sertifikası yoksa, doğrulama yapmadan bağlan (mevcut davranış)
             return ssl._create_unverified_context()
     
-    def connect(self) -> bool:
-        """vCenter'a bağlan"""
+    def connect_or_raise(self, timeout: Optional[float] = None) -> None:
+        """vCenter'a bağlan; başarısızlıkta nedeni sınıflandırılmış VCenterConnectionError fırlat.
+
+        timeout: saniye cinsinden bağlantı zaman aşımı (None = pyvmomi varsayılanı). Yeni vCenter
+        ekleme/düzenleme/test akışlarında verilir; firewall paketi düşürüyorsa istek asılı kalmaz.
+        """
         try:
             # Hostname'i çözümle (DNS yoksa /etc/hosts_host kontrol et) - sadece log için
             resolved = self._resolve_hostname(self.hostname)
@@ -263,19 +271,44 @@ class PyVmomiAdapter(VCenterAdapter):
             
             # FQDN ile bağlan (SSL sertifikası FQDN için verilmiş, IP ise IP ile bağlanır)
             # check_hostname ayarı _get_vcenter_ssl_context içinde dinamik olarak yapıldı
-            self.service_instance = SmartConnect(
+            if timeout:
+                # pyvmomi'nin httpConnectionTimeout'u TCP bağlantı aşamasını sınırlamıyor (firewall paketi
+                # düşürürse işletim sistemi zaman aşımı ~2 dk sürüyor). Önce kısa zaman aşımlı bir TCP
+                # denemesi yapılır; hata, aşağıda sınıflandırılan istisna olarak fırlar.
+                import socket
+
+                socket.create_connection((self.hostname, self.port), timeout=timeout).close()
+            connect_kwargs = dict(
                 host=self.hostname,  # Orijinal hostname kullan (FQDN veya IP)
                 user=self.username,
                 pwd=self.password,
                 port=self.port,
                 sslContext=context,
             )
+            if timeout:
+                connect_kwargs["httpConnectionTimeout"] = timeout
+            self.service_instance = SmartConnect(**connect_kwargs)
             
             self.content = self.service_instance.RetrieveContent()
             logger.info("vcenter_connected", hostname=self.hostname)
-            return True
         except Exception as e:
-            logger.error("vcenter_connection_failed", hostname=self.hostname, error=str(e))
+            self.service_instance = None
+            self.content = None
+            classified = classify_connection_error(e, self.hostname, self.port)
+            logger.error(
+                "vcenter_connection_failed",
+                hostname=self.hostname,
+                error_code=classified.code,
+                error=str(e),
+            )
+            raise classified from e
+
+    def connect(self) -> bool:
+        """vCenter'a bağlan (geriye dönük uyumlu: başarısızlıkta False döner)"""
+        try:
+            self.connect_or_raise()
+            return True
+        except VCenterConnectionError:
             return False
     
     def disconnect(self) -> None:
@@ -2021,19 +2054,12 @@ class PyVmomiAdapter(VCenterAdapter):
                         # URL encoding yapmadan direkt kullan (eğer özel karakter varsa ve sorun olursa encoding eklenebilir)
                         vmrc_url_clone = f"vmrc://clone:{clone_ticket}@{self.hostname}/?moid={vm_moref}"
                         
-                        # Alternatif: vCenter username/password ile VMRC URL'i
-                        # Format: vmrc://username:password@vcenter_host/?moid=vm_id
-                        username_encoded = urllib.parse.quote(self.username, safe='')
-                        password_encoded = urllib.parse.quote(self.password, safe='')
-                        vmrc_url_userpass = f"vmrc://{username_encoded}:{password_encoded}@{self.hostname}/?moid={vm_moref}"
-                        
-                        # Clone ticket ile VMRC URL'i oluşturduk (birincil yöntem)
+                        # GÜVENLİK: vCenter servis hesabının kullanıcı adı/şifresini içeren bir VMRC URL'i
+                        # ASLA üretilmez veya istemciye döndürülmez (API yanıtı konsol yetkisi olan her
+                        # kullanıcıya gider). Yalnızca tek kullanımlık clone ticket kullanılır.
                         result['vmrc_url'] = vmrc_url_clone
                         result['vmrc_clone_ticket'] = clone_ticket
-                        # Alternatif olarak username/password ile URL'i de ekle (fallback)
-                        result['vmrc_url_username_password'] = vmrc_url_userpass
-                        logger.info(f"VMRC clone URL oluşturuldu (birincil): vmrc://clone:***@{self.hostname}/?moid={vm_moref}")
-                        logger.info(f"VMRC username/password URL hazırlandı (alternatif): vmrc://{username_encoded}:***@{self.hostname}/?moid={vm_moref}")
+                        logger.info(f"VMRC clone URL oluşturuldu: vmrc://clone:***@{self.hostname}/?moid={vm_moref}")
                         logger.debug(f"Clone ticket (ilk 50 karakter): {clone_ticket[:50]}...")
                         logger.debug(f"Clone ticket (uzunluk): {len(clone_ticket)} karakter")
                         

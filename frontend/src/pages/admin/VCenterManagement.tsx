@@ -54,6 +54,8 @@ const VCenterManagement: React.FC = () => {
     iso_path: '',
   });
   const [error, setError] = useState('');
+  const [testingCredentials, setTestingCredentials] = useState(false);
+  const [credentialsTestResult, setCredentialsTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' as 'success' | 'error' | 'info' | 'warning' });
   const [certStatuses, setCertStatuses] = useState<Record<number, boolean>>({});
   const [certFile, setCertFile] = useState<File | null>(null);
@@ -144,11 +146,12 @@ const VCenterManagement: React.FC = () => {
         showSnackbar(t('vcenter.updated'), 'success');
         newVcenterId = editingId;
       } else {
-        // Create new vCenter - önce dialog'u kapat, sonra işlemleri yap
-        setOpen(false);
+        // Create new vCenter - bağlantı backend'de doğrulanır; başarısızsa diyalog AÇIK kalır
+        // ve neden (port kapalı, şifre yanlış vb.) formda gösterilir, girilen veriler kaybolmaz.
         setCreatingVcenter(true);
         try {
           const response = await api.post('/vcenters', formData);
+          setOpen(false);
           // Warning varsa göster (vCenter eklenmiş ama sync başarısız)
           if (response.data.warning) {
             showSnackbar(response.data.warning, 'warning');
@@ -158,8 +161,8 @@ const VCenterManagement: React.FC = () => {
           // Yeni oluşturulan vCenter'ın ID'sini al
           newVcenterId = response.data.id;
         } catch (err: any) {
-          // Hata durumunda da dialog kapalı kalmalı
           const errorMsg = err.response?.data?.detail || t('vcenter.operationFailed');
+          setError(errorMsg);
           showSnackbar(errorMsg, 'error');
           setCreatingVcenter(false);
           // Hata durumunda bile vCenter listesini refresh et (vCenter eklenmiş olabilir)
@@ -250,6 +253,32 @@ const VCenterManagement: React.FC = () => {
     }
   };
 
+  const handleTestCredentials = async () => {
+    setCredentialsTestResult(null);
+    setTestingCredentials(true);
+    try {
+      const response = await api.post('/vcenters/test-credentials', {
+        hostname: formData.hostname,
+        port: formData.port,
+        username: formData.username,
+        password: formData.password || undefined,
+        vcenter_id: editingId || undefined,
+      });
+      setCredentialsTestResult({ success: !!response.data?.success, message: response.data?.message || '' });
+    } catch (err: any) {
+      setCredentialsTestResult({
+        success: false,
+        message: err.response?.data?.detail || t('vcenter.operationFailed'),
+      });
+    } finally {
+      setTestingCredentials(false);
+    }
+  };
+
+  const canTestCredentials = editingId
+    ? !!(formData.hostname.trim() && formData.username.trim())
+    : !!(formData.hostname.trim() && formData.username.trim() && formData.password);
+
   const handleEdit = (vc: VCenter) => {
     setEditingId(vc.id);
     setFormData({
@@ -261,6 +290,7 @@ const VCenterManagement: React.FC = () => {
       iso_path: vc.iso_path || '',
     });
     setError('');
+    setCredentialsTestResult(null);
     setOpen(true);
   };
 
@@ -322,6 +352,7 @@ const VCenterManagement: React.FC = () => {
     setOpen(false);
     setEditingId(null);
     setError('');
+    setCredentialsTestResult(null);
     setCertFile(null);
     setFormData({
       environment_name: '',
@@ -371,6 +402,7 @@ const VCenterManagement: React.FC = () => {
               iso_path: '',
             });
             setError('');
+            setCredentialsTestResult(null);
             setOpen(true);
           }}
         >
@@ -580,6 +612,11 @@ const VCenterManagement: React.FC = () => {
         <DialogTitle>{editingId ? t('vcenter.editTitle') : t('vcenter.addTitle')}</DialogTitle>
         <DialogContent>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {credentialsTestResult && (
+            <Alert severity={credentialsTestResult.success ? 'success' : 'error'} sx={{ mb: 2 }}>
+              {credentialsTestResult.message}
+            </Alert>
+          )}
           <Alert severity="info" sx={{ mb: 2 }}>
             {editingId 
               ? t('vcenter.passwordNote')
@@ -700,7 +737,16 @@ const VCenterManagement: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseDialog}>{t('common.cancel')}</Button>
-          <Button onClick={handleSubmit} variant="contained">
+          <Button
+            onClick={handleTestCredentials}
+            variant="outlined"
+            disabled={testingCredentials || creatingVcenter || !canTestCredentials}
+            startIcon={testingCredentials ? <CircularProgress size={16} /> : undefined}
+            title={canTestCredentials ? undefined : (editingId ? t('vcenter.testNeedFieldsEdit') : t('vcenter.testNeedFields'))}
+          >
+            {testingCredentials ? t('vcenter.testingCredentials') : t('vcenter.testCredentials')}
+          </Button>
+          <Button onClick={handleSubmit} variant="contained" disabled={testingCredentials || creatingVcenter}>
             {editingId ? t('dashboard.update') : t('dashboard.add')}
           </Button>
         </DialogActions>

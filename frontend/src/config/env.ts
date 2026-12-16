@@ -1,3 +1,5 @@
+import { getEnv } from './runtimeConfig';
+
 /**
  * Environment Configuration
  * Frontend environment variables with defaults for backward compatibility
@@ -12,7 +14,7 @@
 export const BACKEND_PORT: number = (() => {
   try {
     // @ts-ignore - process.env is injected by webpack DefinePlugin as string literals
-    const portStr = (typeof process !== 'undefined' && process.env && process.env.REACT_APP_BACKEND_PORT) || '8000';
+    const portStr = getEnv('REACT_APP_BACKEND_PORT') || '8000';
     const port = parseInt(portStr, 10);
     return isNaN(port) ? 8000 : port;
   } catch (e) {
@@ -24,7 +26,7 @@ export const BACKEND_PORT: number = (() => {
 export const FRONTEND_PORT: number = (() => {
   try {
     // @ts-ignore
-    const portStr = (typeof process !== 'undefined' && process.env && process.env.REACT_APP_FRONTEND_PORT) || '3000';
+    const portStr = getEnv('REACT_APP_FRONTEND_PORT') || '3000';
     const port = parseInt(portStr, 10);
     return isNaN(port) ? 3000 : port;
   } catch (e) {
@@ -36,7 +38,7 @@ export const FRONTEND_PORT: number = (() => {
 export const GRAFANA_PORT: number = (() => {
   try {
     // @ts-ignore
-    const portStr = (typeof process !== 'undefined' && process.env && process.env.REACT_APP_GRAFANA_PORT) || '3001';
+    const portStr = getEnv('REACT_APP_GRAFANA_PORT') || '3001';
     const port = parseInt(portStr, 10);
     return isNaN(port) ? 3001 : port;
   } catch (e) {
@@ -51,7 +53,7 @@ export const getAppHostname = (): string => {
   }
   try {
     // @ts-ignore
-    return (typeof process !== 'undefined' && process.env && process.env.REACT_APP_HOSTNAME) || 'localhost';
+    return getEnv('REACT_APP_HOSTNAME') || 'localhost';
   } catch (e) {
     return 'localhost';
   }
@@ -61,7 +63,7 @@ export const getAppHostname = (): string => {
 export const getAppIP = (): string => {
   try {
     // @ts-ignore
-    return (typeof process !== 'undefined' && process.env && process.env.REACT_APP_IP) || '';
+    return getEnv('REACT_APP_IP') || '';
   } catch (e) {
     return '';
   }
@@ -71,7 +73,7 @@ export const getAppIP = (): string => {
 export const getAppDomain = (): string => {
   try {
     // @ts-ignore
-    return (typeof process !== 'undefined' && process.env && process.env.REACT_APP_DOMAIN) || '';
+    return getEnv('REACT_APP_DOMAIN') || '';
   } catch (e) {
     return '';
   }
