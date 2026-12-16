@@ -3,20 +3,16 @@
 # DataCop Enterprise Platform - Offline Upgrade Script
 # Upgrades the platform using pre-downloaded offline dependencies
 #
-# Usage:
-#   cd /datacop
-#   chmod +x scripts/offline_upgrade.sh
-#   ./scripts/offline_upgrade.sh [TARGET_VERSION] [OFFLINE_DEPS_DIR] [--dry-run]
-#
-# Prerequisites:
-#   1. Extract offline dependencies package:
-#      tar -xzf DttAdvance-vX.X.X-offline-deps.tar.gz -C /datacop/offline-deps/
-#   2. Extract deployment package (code):
-#      tar -xzf DttAdvance-vX.X.X.tar.gz -C /datacop/
-#   3. Run this script
-#
-# Example:
-#   ./scripts/offline_upgrade.sh v2.0.0 /datacop/offline-deps/DttAdvance-v2.0.0-offline-deps
+# Usage (tam offline paket - DttAdvance-vX.Y.Z-offline-full.tar.gz):
+#   1. Paketi MEVCUT kurulum dizininin üzerine aç (ör. kurulum /data/app ise):
+#        tar -xzf DttAdvance-vX.Y.Z-offline-full.tar.gz --strip-components=1 -C /data/app
+#      (Paket .env ve SSL sertifikası içermez; mevcut .env / sertifika korunur.)
+#   2. Yükseltmeyi çalıştır (ikinci argüman = paketin açıldığı dizin = kurulum dizini):
+#        cd /data/app
+#        ./scripts/offline_upgrade.sh vX.Y.Z /data/app
+#   Betik: yedek alır (DB + .env), imajları yükler, hazır imaj etiketini .env'ye yazar,
+#   migration çalıştırır, servisleri yeniden başlatır ve sağlık kontrolü yapar.
+#   Dry-run: ./scripts/offline_upgrade.sh vX.Y.Z /data/app --dry-run
 #
 
 set -euo pipefail
@@ -51,6 +47,9 @@ fi
 # Configuration
 BACKUP_DIR="${PROJECT_ROOT}/backup/upgrade_$(date +%Y%m%d_%H%M%S)"
 LOG_FILE="${BACKUP_DIR}/offline_upgrade.log"
+# log() her satırı LOG_FILE'a tee'ler; dizin yoksa tee hata verir ve (pipefail + set -e) betik ilk
+# log satırında sessizce çıkardı. Bu yüzden dizin en başta oluşturulur.
+mkdir -p "${BACKUP_DIR}"
 
 # Functions
 log() {
@@ -111,24 +110,35 @@ check_prerequisites() {
 }
 
 # Detect current version
+# Not: Paket mevcut kurulumun üzerine açıldıktan sonra config.py/VERSION YENİ sürümü gösterir.
+# Bu yüzden çalışan kurulumun sürümü önce .env'deki DATACOP_IMAGE_TAG (offline-vX.Y.Z) veya
+# çalışan konteynerin imaj etiketinden okunur; config.py yalnızca son çare.
 detect_current_version() {
-    local version
-    
-    # Try to get version from config.py
-    if [ -f "${PROJECT_ROOT}/backend/app/core/config.py" ]; then
+    local version="" tag=""
+
+    if [ -f "${PROJECT_ROOT}/.env" ]; then
+        tag=$(grep -E '^DATACOP_IMAGE_TAG=' "${PROJECT_ROOT}/.env" 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d '"' || true)
+        version=$(printf '%s' "$tag" | sed -nE 's/^(offline-)?v?([0-9]+\.[0-9]+\.[0-9]+)$/\2/p')
+    fi
+
+    if [ -z "$version" ]; then
+        tag=$(docker inspect --format '{{.Config.Image}}' fastapi-backend 2>/dev/null | sed 's/.*://' || true)
+        version=$(printf '%s' "$tag" | sed -nE 's/^(offline-)?v?([0-9]+\.[0-9]+\.[0-9]+)$/\2/p')
+    fi
+
+    if [ -z "$version" ] && [ -f "${PROJECT_ROOT}/backend/app/core/config.py" ]; then
         version=$(grep -oP 'APP_VERSION:\s*str\s*=\s*Field\(default="\K[^"]+' "${PROJECT_ROOT}/backend/app/core/config.py" || echo "")
     fi
-    
-    # Try to get version from VERSION file
+
     if [ -z "$version" ] && [ -f "${PROJECT_ROOT}/VERSION" ]; then
         version=$(cat "${PROJECT_ROOT}/VERSION" | tr -d 'v' || echo "")
     fi
-    
+
     if [ -z "$version" ]; then
         warning "Could not detect current version. Assuming v1.0.0"
         version="1.0.0"
     fi
-    
+
     echo "$version"
 }
 
@@ -172,7 +182,7 @@ create_backup() {
     if docker compose ps postgres-auth-db | grep -q "Up"; then
         log "Backing up database..."
         if [ "$DRY_RUN" = false ]; then
-            docker compose exec -T postgres-auth-db pg_dump -U postgres datacop_db > "${BACKUP_DIR}/database.sql" 2>/dev/null || warning "Database backup failed"
+            docker compose exec -T postgres-auth-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "${BACKUP_DIR}/database.sql" 2>/dev/null || warning "Database backup failed"
         else
             info "DRY-RUN: Would backup database"
         fi
@@ -210,6 +220,42 @@ load_docker_images() {
     fi
 }
 
+# Pakete gömülü hazır uygulama imajlarının etiketini uygula (.env + ortam)
+PREBUILT_IMAGES_OK=false
+apply_prebuilt_image_tag() {
+    local meta="${OFFLINE_DEPS_DIR}/docker-images/.prebuilt_app_images"
+    [ -f "$meta" ] || return 0
+    [ "$DRY_RUN" = false ] || { info "DRY-RUN: Would apply pre-built image tag"; return 0; }
+
+    set -a
+    # shellcheck disable=SC1090
+    source "$meta"
+    set +a
+    [ -n "${DATACOP_IMAGE_TAG:-}" ] || return 0
+    export DATACOP_IMAGE_TAG
+
+    PREBUILT_IMAGES_OK=true
+    local svc
+    for svc in fastapi-backend celery-worker celery-beat react-frontend; do
+        if ! docker image inspect "dttadvance/${svc}:${DATACOP_IMAGE_TAG}" >/dev/null 2>&1; then
+            PREBUILT_IMAGES_OK=false
+        fi
+    done
+
+    if [ "$PREBUILT_IMAGES_OK" = true ]; then
+        if [ -f "${PROJECT_ROOT}/.env" ]; then
+            if grep -q '^DATACOP_IMAGE_TAG=' "${PROJECT_ROOT}/.env"; then
+                sed -i "s|^DATACOP_IMAGE_TAG=.*|DATACOP_IMAGE_TAG=${DATACOP_IMAGE_TAG}|" "${PROJECT_ROOT}/.env"
+            else
+                echo "DATACOP_IMAGE_TAG=${DATACOP_IMAGE_TAG}" >> "${PROJECT_ROOT}/.env"
+            fi
+        fi
+        success "Pre-built images found (DATACOP_IMAGE_TAG=${DATACOP_IMAGE_TAG}); .env updated"
+    else
+        warning "Pre-built images for tag ${DATACOP_IMAGE_TAG} not complete; images will be built locally"
+    fi
+}
+
 # Prepare offline dependencies (same as offline_install.sh)
 prepare_offline_dependencies() {
     log "Preparing offline dependencies..."
@@ -235,7 +281,9 @@ prepare_offline_dependencies() {
 build_docker_images() {
     log "Building Docker images (offline mode)..."
     
-    if [ "$DRY_RUN" = false ]; then
+    if [ "$PREBUILT_IMAGES_OK" = true ]; then
+        success "Using pre-built application images from the package (no local build needed)"
+    elif [ "$DRY_RUN" = false ]; then
         export OFFLINE_BUILD=true
         export NPM_CACHE_DIR="${PROJECT_ROOT}/.npm-cache"
         export OFFLINE_DEPS_DIR="${OFFLINE_DEPS_DIR}"
@@ -294,18 +342,29 @@ health_check() {
     log "Performing health check..."
     
     if [ "$DRY_RUN" = false ]; then
-        sleep 10
+        # Backend açılışta migration çalıştırdığı için hazır olması 1-2 dk sürebilir: 90 sn'ye kadar dene
+        local i backend_ok=false frontend_ok=false
+        for i in $(seq 1 18); do
+            if [ "$backend_ok" = false ] && curl -f -s http://localhost:8000/health > /dev/null 2>&1; then
+                backend_ok=true
+            fi
+            if [ "$frontend_ok" = false ] && curl -f -s http://localhost:3000 > /dev/null 2>&1; then
+                frontend_ok=true
+            fi
+            [ "$backend_ok" = true ] && [ "$frontend_ok" = true ] && break
+            sleep 5
+        done
         
-        if curl -f -s http://localhost:8000/health > /dev/null 2>&1; then
+        if [ "$backend_ok" = true ]; then
             success "Backend health check passed"
         else
-            warning "Backend health check failed (may need more time)"
+            warning "Backend health check failed (check: docker compose logs fastapi-backend)"
         fi
         
-        if curl -f -s http://localhost:3000 > /dev/null 2>&1; then
+        if [ "$frontend_ok" = true ]; then
             success "Frontend health check passed"
         else
-            warning "Frontend health check failed (may need more time)"
+            warning "Frontend health check failed (check: docker compose logs react-frontend)"
         fi
     else
         info "DRY-RUN: Would perform health check"
@@ -351,6 +410,9 @@ main() {
     
     # Load Docker images
     load_docker_images
+    
+    # Pre-built imaj etiketini uygula
+    apply_prebuilt_image_tag
     
     # Prepare offline dependencies
     prepare_offline_dependencies
