@@ -204,15 +204,19 @@ cleanup_existing_environment() {
     
     # Check if containers exist (running or stopped)
     local containers_exist
-    containers_exist=$(docker compose -p "${project_name}" ps -a -q 2>/dev/null | wc -l | tr -d ' \n' || echo "0")
-    containers_exist=$((containers_exist + 0))  # Convert to integer, remove any newlines
+    # Not: set -o pipefail altında compose hata verirse (ör. temiz kurulumda .env yok ve
+    # REDIS_PASSWORD zorunlu) eski "|| echo 0" çıktıya ikinci bir "0" ekleyip aritmetiği bozuyordu.
+    containers_exist=$(docker compose -p "${project_name}" ps -a -q 2>/dev/null | wc -l | tr -d ' \n' || true)
+    containers_exist=$(printf '%s' "${containers_exist}" | tail -n1 | tr -cd '0-9')
+    containers_exist=$(( ${containers_exist:-0} + 0 ))
     
     # Check if volumes exist (by checking docker compose config output)
     local volumes_exist
     volumes_exist=$(docker compose -p "${project_name}" config --volumes 2>/dev/null | while read vol; do
         docker volume ls -q --filter "name=${project_name}_${vol}" 2>/dev/null | wc -l
-    done | awk '{sum+=$1} END {print sum+0}' || echo "0")
-    volumes_exist=$((volumes_exist + 0))  # Convert to integer, remove any newlines
+    done | awk '{sum+=$1} END {print sum+0}' || true)
+    volumes_exist=$(printf '%s' "${volumes_exist}" | tail -n1 | tr -cd '0-9')
+    volumes_exist=$(( ${volumes_exist:-0} + 0 ))
     
     if [ "$containers_exist" -gt 0 ] || [ "$volumes_exist" -gt 0 ]; then
         echo "  → Stopping existing containers and removing volumes..."
