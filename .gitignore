@@ -148,3 +148,9 @@ PRODUCTION_INSTALLATION_GUIDE.pdf
 # VMware runtime config (backend üretir; vCenter şifresi / API token içerir) - şablonlar: *.example
 docker/prometheus-vmware/prometheus-vmware.yml
 docker/prometheus-vmware/vmware-exporter-config.yml
+
+# SSL sertifika/özel anahtarları (ortama özgü; asla repoya/pakete girmez)
+docker/nginx/ssl/*
+docker/grafana-vmware/ssl/*
+!docker/nginx/ssl/.gitkeep
+!docker/grafana-vmware/ssl/.gitkeep

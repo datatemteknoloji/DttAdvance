@@ -971,6 +971,19 @@ create_package() {
         rm -f "${package_file}"
     fi
     
+    # Gizli/ortama özgü dosyalar pakete GİRMESİN. Paket mevcut kurulumun üzerine açılabildiği için
+    # bu dosyalar müşterinin gerçek .env'sini ve kendi SSL sertifikasını EZERDİ:
+    #  - .env: build sırasında compose için oluşturulan boş dosya
+    #  - docker/nginx/ssl, docker/grafana-vmware/ssl: geliştirme ortamına ait sertifika/özel anahtar
+    # install.sh yeni kurulumda sertifikayı kendisi üretir; yükseltmede müşterinin sertifikası korunur.
+    log "  → Removing environment-specific secrets (.env, SSL keys/certs) from package..."
+    rm -f "${FULL_PACKAGE_DIR}/.env"
+    for ssl_dir in nginx/ssl grafana-vmware/ssl; do
+        rm -rf "${FULL_PACKAGE_DIR}/docker/${ssl_dir}"
+        mkdir -p "${FULL_PACKAGE_DIR}/docker/${ssl_dir}"
+        touch "${FULL_PACKAGE_DIR}/docker/${ssl_dir}/.gitkeep"
+    done
+    
     log "  → Compressing complete offline package (code + dependencies)..."
     timeout_cmd tar -czf "${package_file}" -C "${OUTPUT_DIR}" "${PACKAGE_NAME}-offline-full" || error "Failed to create package archive"
     
